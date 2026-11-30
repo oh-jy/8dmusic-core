@@ -31,6 +31,7 @@ import j5i.spatial8d.ui.AppLanguage
 import j5i.spatial8d.ui.exclusiveVisualModes
 import j5i.spatial8d.ui.visualModeGroups
 import j5i.spatial8d.ui.SPATIAL_CURVE_MODE
+import j5i.spatial8d.ui.SPATIAL_AVATAR_MODE
 import j5i.spatial8d.ui.visualizerPanel
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -489,14 +490,15 @@ internal fun MainActivity.curveCard(): LinearLayout {
                     1 -> true to SPATIAL_CURVE_MODE
                     2 -> true to 4
                     3 -> true to 1
-                    else -> false to 0
+                    else -> true to SPATIAL_AVATAR_MODE
                 })
-                onExpand = { showVisualizerSheet() }
-                onChooseEffect = { showVisualEffectPicker() }
+                onExpand = { if (!isPlayerPageVisible()) showVisualizerSheet() }
+                onChooseEffect = { if (!isPlayerPageVisible()) showVisualEffectPicker() }
                 onChooseSandImages = { openSandImages.launch("image/*") }
                 onVisualStateChanged = { state ->
                     val panel = visualizerPanel(state)
                     if (curvePanel != 4 && curvePanel != panel) selectCurvePanel(panel, restoreMode = false)
+                    refreshHomeVisualLabel()
                 }
             }
             curve = visualizerView.spatialCurve
@@ -514,8 +516,43 @@ internal fun MainActivity.showVisualEffectPicker() {
             dialog.dismiss()
             showVisualCreative()
         })
-        val analysisItems = listOf(t("curve") to -2, t("analysis") to -1,
-            t("visual.pcm") to 4, t("visual.spectral") to 1, t("visual.layers") to -3)
+        addView(ThemeUi.text(this@showVisualEffectPicker, t("visual.group.spatial"), 12f, palette,
+            bold = true, role = ThemeUi.ROLE_SUB).apply {
+            setPadding(0, ThemeUi.dp(context, 8f), 0, ThemeUi.dp(context, 4f))
+        })
+        addView(ThemeUi.row(this@showVisualEffectPicker).apply {
+            val selected = state.first && state.second == SPATIAL_AVATAR_MODE
+            addView(ThemeUi.text(this@showVisualEffectPicker, t("visual.spatial_avatar"), 12f, palette,
+                bold = selected, role = if (selected) ThemeUi.ROLE_ACCENT else ThemeUi.ROLE_TEXT).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(ThemeUi.dp(context, 10f), 0, ThemeUi.dp(context, 10f), 0)
+                background = ThemeUi.bgDrawable(context,
+                    if (selected) palette.surfaceAlt else palette.surface, 8f)
+                setOnClickListener {
+                    dialog.dismiss()
+                    selectCurvePanel(0, restoreMode = false)
+                    visualizerView.restoreVisualState(true to SPATIAL_AVATAR_MODE)
+                    refreshPlayback()
+                }
+            }, LinearLayout.LayoutParams(0, ThemeUi.dp(this@showVisualEffectPicker, 38f), 1f))
+            addView(View(this@showVisualEffectPicker), LinearLayout.LayoutParams(0, 1, 1f))
+        })
+        addView(ThemeUi.row(this@showVisualEffectPicker).apply {
+            addView(ThemeUi.text(this@showVisualEffectPicker, t("visual.spatial_overlay"), 12f, palette,
+                role = ThemeUi.ROLE_TEXT).apply {
+                layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+            })
+            addView(SwitchCompat(this@showVisualEffectPicker).apply {
+                buttonTintList = android.content.res.ColorStateList.valueOf(palette.accent)
+                isChecked = visualizerView.overlaySpatialAvatar
+                setOnCheckedChangeListener { _, checked ->
+                    visualizerView.overlaySpatialAvatar = checked
+                    refreshPlayback()
+                }
+            })
+        })
+        val analysisItems = listOf(t("analysis") to -1, t("visual.pcm") to 4,
+            t("visual.spectral") to 1, t("curve") to -2, t("visual.layers") to -3)
         visualModeGroups.forEachIndexed { groupIndex, (key, ids) ->
             addView(ThemeUi.text(this@showVisualEffectPicker, t(key), 12f, palette, bold = true, role = ThemeUi.ROLE_SUB).apply {
                 setPadding(0, ThemeUi.dp(context, 8f), 0, ThemeUi.dp(context, 4f))
@@ -892,16 +929,9 @@ internal fun MainActivity.selectCurvePanel(index: Int, restoreMode: Boolean = tr
     lyricsView.visibility = if (index == 4) View.VISIBLE else View.GONE
 }
 
-/** 点按播放栏当前歌词行时，直接切到歌词 tab 并滚动到卡片位置。 */
+/** 点按迷你播放栏歌词行时，进入播放页并选中歌词。 */
 internal fun MainActivity.openLyricsTab() {
-    if (isLive || currentLyrics == null) {
-        toast(t("ui.lyrics.empty"))
-        return
-    }
-    selectCurvePanel(4)
-    val scroll = root.parent as? android.widget.ScrollView ?: return
-    val card = curveContent.parent as? View ?: return
-    scroll.post { scroll.smoothScrollTo(0, card.top) }
+    openPlayerPage(2)
 }
 
 internal fun MainActivity.installPcmRenderer() {

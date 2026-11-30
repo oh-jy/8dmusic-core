@@ -1,0 +1,5 @@
+<resources>
+    <item type="drawable" name="ic_loop">@drawable/ic_mini_loop</item>
+    <item type="drawable" name="ic_loop1">@drawable/ic_mini_loop1</item>
+    <item type="drawable" name="ic_shuffle">@drawable/ic_mini_shuffle</item>
+</resources>

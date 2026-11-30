@@ -73,7 +73,7 @@ internal fun MainActivity.showImportPreview(
         orientation = LinearLayout.VERTICAL
         setPadding(dp(20f), dp(4f), dp(20f), dp(12f))
     }
-    content.addView(ThemeUi.text(this, subtitle, 13f, palette, role = ThemeUi.ROLE_SUB).apply {
+    content.addView(ThemeUi.text(this, subtitle, ThemeUi.TEXT_META, palette, role = ThemeUi.ROLE_SUB).apply {
         setPadding(0, 0, 0, dp(12f))
     })
     content.addView(ThemeUi.text(this, warning, 12f, palette).apply {
@@ -87,7 +87,7 @@ internal fun MainActivity.showImportPreview(
             setPadding(dp(14f), dp(10f), dp(14f), dp(10f))
             ThemeUi.bg(this, palette.surfaceAlt, 10f)
         }
-        card.addView(ThemeUi.text(this, item.name, 16f, palette, bold = true))
+        card.addView(ThemeUi.text(this, item.name, ThemeUi.TEXT_BODY, palette, bold = true))
         card.addView(ThemeUi.text(this, item.summary, 12f, palette, role = ThemeUi.ROLE_ACCENT))
         card.addView(ThemeUi.text(this, item.details, 12f, palette, role = ThemeUi.ROLE_SUB).apply {
             setLineSpacing(dp(2f).toFloat(), 1f)
@@ -118,38 +118,95 @@ internal fun MainActivity.showProviderManager() {
         return
     }
     lateinit var dialog: android.app.Dialog
-    dialog = ThemeUi.showSheet(this, palette, t("source.manager"), t("source.manager.hint")) {
-        fun action(label: String, run: () -> Unit) {
-            addView(ThemeUi.button(this@showProviderManager, palette, label) { dialog.dismiss(); run() })
-        }
-        action(t("source.import.file")) { openProviderFile.launch(arrayOf("*/*")) }
-        action(t("source.import.qr")) {
-            scanProvider.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-                .setPrompt(t("source.qr.prompt")).setBeepEnabled(false))
-        }
-        action(t("source.plugins")) { showPluginManager() }
-        if (entries.isNotEmpty()) addView(ThemeUi.text(this@showProviderManager, t("source.imported"), 12f, palette, bold = true))
-        entries.forEach { entry ->
-            action("${t(if (entry.enabled) "common.enabled" else "common.disabled")} · ${if (entry.definition.type == ProviderDefinition.Type.FM) "FM" else t("source.music")} · ${entry.definition.name}") {
-                    AlertDialog.Builder(this@showProviderManager).setTitle(entry.definition.name)
-                        .setItems(arrayOf(t(if (entry.enabled) "common.disable" else "common.enable"), t("delete"))) { _, choice ->
+    dialog = ThemeUi.showSheet(this, palette, t("source.manager"), t("source.manager.hint"),
+        cancelLabel = t("close"), fullHeight = true) {
+        addView(LinearLayout(this@showProviderManager).apply {
+            orientation = LinearLayout.VERTICAL
+            tag = "sourceManagerPage"
+            fun heading(label: String) {
+                addView(ThemeUi.text(this@showProviderManager, label, ThemeUi.TEXT_META, palette, bold = true, role = ThemeUi.ROLE_ACCENT).apply {
+                    setPadding(ThemeUi.space(this@showProviderManager, 2f), ThemeUi.space(this@showProviderManager, ThemeUi.SECTION_GAP),
+                        0, ThemeUi.space(this@showProviderManager, 2f))
+                    androidx.core.view.ViewCompat.setAccessibilityHeading(this, true)
+                })
+            }
+            fun action(key: String, label: String, detail: String, run: () -> Unit) {
+                addView(ThemeUi.row(this@showProviderManager).apply {
+                    tag = "sourceRow.$key"
+                    minimumHeight = ThemeUi.controlHeight(this@showProviderManager, 48f)
+                    setPadding(ThemeUi.space(this@showProviderManager, ThemeUi.PAGE_INSET), ThemeUi.space(this@showProviderManager, 8f),
+                        ThemeUi.space(this@showProviderManager, ThemeUi.PAGE_INSET), ThemeUi.space(this@showProviderManager, 8f))
+                    background = ThemeUi.bgDrawable(this@showProviderManager, palette.surfaceAlt, 12f)
+                    foreground = android.graphics.drawable.RippleDrawable(
+                        android.content.res.ColorStateList.valueOf(palette.control), null,
+                        ThemeUi.bgDrawable(this@showProviderManager, palette.surface, 12f))
+                    addView(LinearLayout(this@showProviderManager).apply {
+                        orientation = LinearLayout.VERTICAL
+                        addView(ThemeUi.text(this@showProviderManager, label, ThemeUi.TEXT_SECTION, palette, bold = true))
+                        addView(ThemeUi.text(this@showProviderManager, detail, ThemeUi.TEXT_META, palette, role = ThemeUi.ROLE_SUB))
+                    }, LinearLayout.LayoutParams(0, -2, 1f))
+                    addView(ThemeUi.text(this@showProviderManager, "›", 22f, palette, role = ThemeUi.ROLE_SUB).apply {
+                        gravity = android.view.Gravity.CENTER
+                        importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                        layoutParams = LinearLayout.LayoutParams(ThemeUi.dp(this@showProviderManager, 28f), -2).apply {
+                            marginStart = ThemeUi.dp(this@showProviderManager, 8f)
+                        }
+                    })
+                    contentDescription = "$label. $detail"
+                    isFocusable = true
+                    setOnClickListener { dialog.dismiss(); run() }
+                }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ThemeUi.space(this@showProviderManager, ThemeUi.ITEM_GAP) })
+            }
+            heading(t("source.import"))
+            action("import.file", t("source.import.file"), t("source.import.file.hint")) {
+                openProviderFile.launch(arrayOf("*/*"))
+            }
+            action("import.qr", t("source.import.qr"), t("source.qr.prompt")) {
+                scanProvider.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                    .setPrompt(t("source.qr.prompt")).setBeepEnabled(false))
+            }
+            listOf(ProviderDefinition.Type.FM, ProviderDefinition.Type.MUSIC).forEach { type ->
+                val grouped = entries.filter { it.definition.type == type }
+                heading("${t(if (type == ProviderDefinition.Type.FM) "source.radio.title" else "source.music.title")} · ${grouped.size}")
+                if (grouped.isEmpty()) addView(ThemeUi.text(this@showProviderManager,
+                    t(if (type == ProviderDefinition.Type.FM) "source.radio.empty" else "source.music.empty"),
+                    12f, palette, role = ThemeUi.ROLE_SUB))
+                grouped.forEach { entry ->
+                    action(entry.definition.id, entry.definition.name,
+                        "${t(if (entry.enabled) "common.enabled" else "common.disabled")} · ${entry.definition.id}") {
+                        pickOption(entry.definition.name,
+                            listOf(t(if (entry.enabled) "common.disable" else "common.enable"), t("delete")), -1) { choice ->
                             if (choice == 0) {
                                 runCatching { providerStore.setEnabled(entry.definition.id, !entry.enabled) }
                                     .onSuccess { if (entry.enabled) stopRemovedProvider(entry.definition.id) }
                                     .onFailure { toast("${t("common.operation_failed")}: ${errorDetail(it)}") }
                                 refreshProviderUi()
                                 showProviderManager()
-                            } else AlertDialog.Builder(this@showProviderManager).setMessage(t("source.delete.confirm"))
-                                .setNegativeButton(t("cancel"), null).setPositiveButton(t("delete")) { _, _ ->
-                                    runCatching { providerStore.remove(entry.definition.id) }
-                                        .onSuccess { stopRemovedProvider(entry.definition.id) }
-                                        .onFailure { toast("${t("common.delete_failed")}: ${errorDetail(it)}") }
-                                    refreshProviderUi()
-                                    showProviderManager()
-                                }.show()
-                        }.show()
+                            } else {
+                                lateinit var confirmation: android.app.Dialog
+                                confirmation = ThemeUi.showSheet(this@showProviderManager, palette, entry.definition.name,
+                                    t("source.delete.confirm"), cancelLabel = t("cancel")) {
+                                    addView(ThemeUi.button(this@showProviderManager, palette, t("delete"),
+                                        ThemeUi.ROLE_ACCENT_FILL, 48f).apply {
+                                        setOnClickListener {
+                                            confirmation.dismiss()
+                                            runCatching { providerStore.remove(entry.definition.id) }
+                                                .onSuccess { stopRemovedProvider(entry.definition.id) }
+                                                .onFailure { toast("${t("common.delete_failed")}: ${errorDetail(it)}") }
+                                            refreshProviderUi()
+                                            showProviderManager()
+                                        }
+                                    }, LinearLayout.LayoutParams(-1, -2))
+                                }
+                                confirmation.show()
+                            }
+                        }
+                    }
+                }
             }
-        }
+            heading(t("plugin.manager"))
+            action("plugins", t("source.plugins"), t("plugin.manager.hint")) { showPluginManager() }
+        }, LinearLayout.LayoutParams(-1, -2))
     }
     dialog.show()
 }
@@ -271,7 +328,9 @@ internal fun MainActivity.populateSourceSheet(body: LinearLayout, online: Boolea
     val plugins = try { pluginStore.list().filter { it.enabled && it.descriptor.id != "platform.guangbomi" && (if (online) "search" else "live") in it.descriptor.capabilities } }
         catch (e: Exception) { toast("${t("plugin.read_failed")}: ${errorDetail(e)}"); return }
     fun compactButton(label: String, selected: Boolean = false, action: () -> Unit) =
-        ThemeUi.button(this, palette, label, ThemeUi.ROLE_TEXT, 30f).apply {
+        ThemeUi.button(this, palette, label, if (selected) ThemeUi.ROLE_ACCENT else ThemeUi.ROLE_TEXT, 30f).apply {
+            textSize = 10f
+            isSelected = selected
             setTextColor(if (selected) palette.accent else palette.sub)
             setPadding(ThemeUi.dp(this@populateSourceSheet, 5f), 0, ThemeUi.dp(this@populateSourceSheet, 5f), 0)
             layoutParams = LinearLayout.LayoutParams(-2, ThemeUi.dp(this@populateSourceSheet, 30f)).apply {
@@ -280,27 +339,28 @@ internal fun MainActivity.populateSourceSheet(body: LinearLayout, online: Boolea
             setOnClickListener { action() }
         }
     val sourceHeader = ThemeUi.row(this).apply {
-        gravity = android.view.Gravity.CENTER_VERTICAL
-        addView(ThemeUi.text(this@populateSourceSheet, t(if (online) "source.music.title" else "source.radio.title"), 12f, palette, role = ThemeUi.ROLE_SUB),
-            LinearLayout.LayoutParams(0, -2, 1f))
+        gravity = android.view.Gravity.END or android.view.Gravity.CENTER_VERTICAL
         if (!online) plugins.forEach { entry ->
             addView(compactButton(entry.descriptor.name) { showLiveCatalog(entry, "fm") })
         }
-        addView(compactButton(t("source.manage")) { showProviderManager() })
     }
-    body.addView(sourceHeader)
+    if (online) body.addView(sourceHeader)
+    else if (plugins.isNotEmpty()) body.addView(HorizontalScrollView(this).apply {
+        isHorizontalScrollBarEnabled = false
+        addView(sourceHeader)
+    })
     if (entries.isEmpty() && plugins.isEmpty()) {
         body.addView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = android.view.Gravity.CENTER
-            addView(ThemeUi.text(this@populateSourceSheet, t(if (online) "source.music.empty" else "source.radio.empty"), 16f, palette, bold = true))
-            addView(ThemeUi.text(this@populateSourceSheet, t(if (online) "source.music.empty_hint" else "source.radio.empty_hint"), 12f, palette, role = ThemeUi.ROLE_SUB))
-            addView(ThemeUi.button(this@populateSourceSheet, palette, t("source.import"), ThemeUi.ROLE_ACCENT_FILL) { showProviderManager() })
+            addView(ThemeUi.text(this@populateSourceSheet, t(if (online) "source.music.empty" else "source.radio.empty"), 12f, palette, bold = true))
+            addView(ThemeUi.text(this@populateSourceSheet, t(if (online) "source.music.empty_hint" else "source.radio.empty_hint"), 10f, palette, role = ThemeUi.ROLE_SUB))
         }, LinearLayout.LayoutParams(-1, 0, 1f))
         return
     }
     if (!online) {
         val query = ThemeUi.input(this, palette, t("source.radio.search")).apply {
+            textSize = 11f
             layoutParams = LinearLayout.LayoutParams(-1, ThemeUi.dp(this@populateSourceSheet, 38f)).apply {
                 topMargin = ThemeUi.dp(this@populateSourceSheet, 4f)
                 bottomMargin = ThemeUi.dp(this@populateSourceSheet, 6f)
@@ -321,7 +381,7 @@ internal fun MainActivity.populateSourceSheet(body: LinearLayout, online: Boolea
                     bottomMargin = ThemeUi.dp(this@populateSourceSheet, 3f)
                 }
             }
-            line.addView(ThemeUi.text(this, label, 11f, palette, role = ThemeUi.ROLE_SUB).apply {
+            line.addView(ThemeUi.text(this, label, 10f, palette, role = ThemeUi.ROLE_SUB).apply {
                 layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
                     rightMargin = ThemeUi.dp(this@populateSourceSheet, 8f)
                 }
@@ -375,13 +435,13 @@ internal fun MainActivity.populateSourceSheet(body: LinearLayout, online: Boolea
                         orientation = LinearLayout.VERTICAL
                         val level = if (station.id in generatedLevels) t("source.radio.imported") else station.level
                         val type = if (station.id in generatedTypes) t("ui.radio.network") else station.type
-                        addView(ThemeUi.text(this@populateSourceSheet, "${if (station.id in pinnedStations) "📌 " else ""}${station.name} · $level", 13f, palette, bold = true, role = if (active) ThemeUi.ROLE_ACCENT else ThemeUi.ROLE_TEXT).apply {
+                        addView(ThemeUi.text(this@populateSourceSheet, "${if (station.id in pinnedStations) "📌 " else ""}${station.name} · $level", 11f, palette, bold = active, role = if (active) ThemeUi.ROLE_ACCENT else ThemeUi.ROLE_TEXT).apply {
                             ThemeUi.hideOverflow(this)
                         })
-                        addView(ThemeUi.text(this@populateSourceSheet, "${station.region} · ${station.city} · $type · ${t("source.radio.streams").format(station.sources.size)}", 10f, palette, role = ThemeUi.ROLE_SUB).apply {
+                        addView(ThemeUi.text(this@populateSourceSheet, "${station.region} · ${station.city} · $type · ${t("source.radio.streams").format(station.sources.size)}", 9f, palette, role = ThemeUi.ROLE_SUB).apply {
                             ThemeUi.hideOverflow(this)
                         })
-                        if (station.note.isNotBlank()) addView(ThemeUi.text(this@populateSourceSheet, station.note, 10f, palette, role = ThemeUi.ROLE_FAINT).apply {
+                        if (station.note.isNotBlank()) addView(ThemeUi.text(this@populateSourceSheet, station.note, 9f, palette, role = ThemeUi.ROLE_FAINT).apply {
                             ThemeUi.hideOverflow(this)
                         })
                     }, LinearLayout.LayoutParams(0, -2, 1f))
@@ -404,7 +464,7 @@ internal fun MainActivity.populateSourceSheet(body: LinearLayout, online: Boolea
                             menu.show()
                         }
                     })
-                    addView(ThemeUi.text(this@populateSourceSheet, if (active) "LIVE ▸" else "${t("play")} ▸", 12f, palette, role = ThemeUi.ROLE_ACCENT).apply {
+                    addView(ThemeUi.text(this@populateSourceSheet, if (active) "LIVE ▸" else "${t("play")} ▸", 10f, palette, role = ThemeUi.ROLE_ACCENT).apply {
                         gravity = android.view.Gravity.END or android.view.Gravity.CENTER_VERTICAL
                         minWidth = kotlin.math.ceil(maxOf(paint.measureText("LIVE ▸"), paint.measureText("${t("play")} ▸"))).toInt()
                     })
@@ -434,7 +494,7 @@ internal fun MainActivity.populateSourceSheet(body: LinearLayout, online: Boolea
     val sources = listOf("@aggregate" to t("source.aggregate")) + entries.map { it.definition.id to it.definition.name } + plugins.map { it.descriptor.id to it.descriptor.name }
     val selected = sources.firstOrNull { it.first == providerSelection } ?: sources.first()
     providerSelection = selected.first
-    sourceHeader.addView(compactButton(t("source.cache")) { showPlaybackCacheManager() }, 1)
+    sourceHeader.addView(compactButton(t("source.cache")) { showPlaybackCacheManager() })
     sourceHeader.layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
         bottomMargin = ThemeUi.dp(this@populateSourceSheet, 4f)
     }
@@ -484,11 +544,13 @@ internal fun MainActivity.populateSourceSheet(body: LinearLayout, online: Boolea
         sourceHeader.addView(compactButton(t("source.account")) { showPluginLogin(selected.first) }, sourceHeader.childCount - 1)
     }
     val query = ThemeUi.input(this, palette, t("plugin.search.hint")).apply {
+        textSize = 11f
         setText(onlineQuery)
         background = null
         imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
     }
     val searchButton = ThemeUi.button(this, palette, t("common.search"), ThemeUi.ROLE_ACCENT_FILL, 34f).apply {
+        textSize = 11f
         layoutParams = LinearLayout.LayoutParams(-2, ThemeUi.dp(this@populateSourceSheet, 34f)).apply {
             rightMargin = ThemeUi.dp(this@populateSourceSheet, 5f)
         }
@@ -564,7 +626,7 @@ internal fun MainActivity.populateSourceSheet(body: LinearLayout, online: Boolea
                 orientation = LinearLayout.VERTICAL
                 addView(ThemeUi.row(this@populateSourceSheet).apply {
                     badges.forEach { badge ->
-                        addView(ThemeUi.text(this@populateSourceSheet, badge, 10f, palette,
+                        addView(ThemeUi.text(this@populateSourceSheet, badge, 9f, palette,
                             bold = true, role = ThemeUi.ROLE_ACCENT).apply {
                             background = ThemeUi.bgDrawable(this@populateSourceSheet, palette.control, 4f)
                             setPadding(ThemeUi.dp(this@populateSourceSheet, 4f), 0,
@@ -576,14 +638,16 @@ internal fun MainActivity.populateSourceSheet(body: LinearLayout, online: Boolea
                         })
                     }
                     addView(ThemeUi.text(this@populateSourceSheet, (if (active) "▶ " else "") + title,
-                        13f, palette, bold = true, role = if (active) ThemeUi.ROLE_ACCENT else ThemeUi.ROLE_TEXT).apply {
+                        11f, palette, bold = active, role = if (active) ThemeUi.ROLE_ACCENT else ThemeUi.ROLE_TEXT).apply {
                         ThemeUi.hideOverflow(this)
                         layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
                     })
                 })
                 val duration = if (item.duration > 0) " · ${item.duration / 60000}:${"%02d".format(item.duration / 1000 % 60)}" else ""
-                addView(ThemeUi.text(this@populateSourceSheet, "$artist · ${sources.firstOrNull { it.first == sourceId }?.second ?: sourceId}$duration", 11f, palette, role = ThemeUi.ROLE_SUB))
-                if (details.isNotBlank()) addView(ThemeUi.text(this@populateSourceSheet, details, 10f, palette, role = ThemeUi.ROLE_FAINT).apply {
+                addView(ThemeUi.text(this@populateSourceSheet, "$artist · ${sources.firstOrNull { it.first == sourceId }?.second ?: sourceId}$duration", 9f, palette, role = ThemeUi.ROLE_SUB).apply {
+                    ThemeUi.hideOverflow(this)
+                })
+                if (details.isNotBlank()) addView(ThemeUi.text(this@populateSourceSheet, details, 9f, palette, role = ThemeUi.ROLE_FAINT).apply {
                     ThemeUi.hideOverflow(this)
                 })
             }, LinearLayout.LayoutParams(0, -2, 1f))
@@ -592,7 +656,7 @@ internal fun MainActivity.populateSourceSheet(body: LinearLayout, online: Boolea
                 setPadding(ThemeUi.dp(this@populateSourceSheet, 10f), 0, ThemeUi.dp(this@populateSourceSheet, 10f), 0)
                 setOnClickListener { showOnlineTrackActions(item) }
             })
-            addView(ThemeUi.text(this@populateSourceSheet, if (available) "${t("play")} ▸" else t("source.no_audio"), 12f, palette, role = ThemeUi.ROLE_ACCENT))
+            addView(ThemeUi.text(this@populateSourceSheet, if (available) "${t("play")} ▸" else t("source.no_audio"), 10f, palette, role = ThemeUi.ROLE_ACCENT))
             setOnClickListener { play() }
         })
     }
@@ -895,6 +959,25 @@ internal fun MainActivity.refreshProviderUi() {
         onlineDialog?.isShowing == true -> populateSourceSheet(body, true)
         fmDialog?.isShowing == true -> populateSourceSheet(body, false)
     }
+}
+
+/** 本地歌曲里的“搜同名/歌手/专辑/MV”统一跳转到独立在线页。 */
+internal fun MainActivity.openOnlineSearch(query: String, mvOnly: Boolean = false) {
+    playlistDialog?.dismiss()
+    providerRequest++
+    providerSelection = "@aggregate"
+    onlineQuery = query
+    onlineResourceFilter = if (mvOnly) OnlineResourceFilter.MV else OnlineResourceFilter.ALL
+    providerResults = emptyList()
+    pluginResults = emptyList()
+    onlinePage = 1
+    onlineAutoSource = null
+    pendingNfcOnlineSearch = query
+    appPages?.switchTo(AppPage.ONLINE)
+    val page = appPages?.view(AppPage.ONLINE) as? LinearLayout ?: return
+    val body = page.getChildAt(0) as? LinearLayout ?: return
+    sourceSheetBody = body
+    populateSourceSheet(body, true)
 }
 
 private fun MainActivity.searchPluginProvider(body: LinearLayout, entry: j5i.spatial8d.provider.ProviderPluginStore.Entry, append: Boolean) {

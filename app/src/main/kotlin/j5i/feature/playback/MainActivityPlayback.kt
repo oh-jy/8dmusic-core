@@ -128,7 +128,8 @@ private fun highestMvOption(options: List<j5i.spatial8d.provider.ProviderTrackRe
 internal fun MainActivity.playProviderMv(item: MusicItem, audioOnly: Boolean, autoSelectHighestQuality: Boolean = false,
     fallbackToAudio: (() -> Unit)? = null) {
     if (recordingKind.isNotEmpty()) { toast(t("playback.stop_recording_mv")); return }
-    val returnToOnline = !audioOnly && onlineDialog?.isShowing == true
+    val returnToOnline = !audioOnly &&
+        (onlineDialog?.isShowing == true || appPages?.currentPage == AppPage.ONLINE)
     val generation = prepareOnlineSelection(item, t("playback.mv.resolving"))
     dismissSource()
     Thread {
@@ -229,6 +230,8 @@ private fun MainActivity.resolveOnlineAudio(item: MusicItem, autoplay: Boolean, 
 }
 
 internal fun MainActivity.load(item: MusicItem, autoplay: Boolean) {
+    val requestedQueue = pendingQueue
+    pendingQueue = null
     if (j5i.spatial8d.provider.ProviderTrackRef.isOnline(item)) {
         if (recordingKind.isNotEmpty()) { toast(t("plugin.stop_recording")); return }
         val uri = Uri.parse(item.uri)
@@ -290,9 +293,12 @@ internal fun MainActivity.load(item: MusicItem, autoplay: Boolean) {
         service?.player?.stop()
         currentItem = item
         loadLyrics(item)
-        queue = musicStore.view(songs)
+        queue = requestedQueue ?: musicStore.view(songs)
         val keepProviderQueue = onlineQueue.any { it.id == item.id }
         currentQueue = if (keepProviderQueue) onlineQueue else queue
+        if (requestedQueue != null) {
+            Log.i("8DQueue", "load override index=${currentQueue.indexOfFirst { it.id == item.id }} size=${currentQueue.size}")
+        }
         currentIndex = currentQueue.indexOfFirst { it.id == item.id }
         currentUri = item.uri
         playbackStatus = t("status.preparing")
@@ -501,6 +507,7 @@ internal fun MainActivity.next(auto: Boolean = false) {
             else -> (current + 1 + items.size) % items.size
         }
         currentQueue = items
+        pendingQueue = items
         Log.i("8DQueue", "next auto=$auto index=$nextIndex title=${items[nextIndex].name}")
         load(items[nextIndex])
     }
@@ -518,15 +525,21 @@ internal fun MainActivity.previous() {
         val current = items.indexOfFirst { it.id == currentItem?.id }
         val target = if (current < 0) items.lastIndex else (current - 1 + items.size) % items.size
         currentQueue = items
+        pendingQueue = items
         load(items[target])
     }
 
-internal fun MainActivity.showPlaylist(requestedTab: Int? = null) {
+internal fun MainActivity.showPlaylist() {
         // 弹层回调的视图队列会成为切歌快照，过滤/排序改变时同步更新。
         playlistDialog = PlaylistDialog(this, musicStore, dark, currentItem?.id ?: -1L,
             { item ->
                 onlinePlayingUri = null
-                if (onlineQueue.none { it.id == item.id }) currentQueue = queue
+                if (onlineQueue.none { it.id == item.id }) {
+                    playlistDialog?.currentSongs()?.takeIf { it.isNotEmpty() }?.let { visible ->
+                        pendingQueue = visible
+                        currentQueue = visible
+                    }
+                }
                 load(item)
             }, {
                 queue = it
@@ -534,32 +547,10 @@ internal fun MainActivity.showPlaylist(requestedTab: Int? = null) {
                     currentQueue = it
                     service?.syncQueue(it, currentUri)
                 }
-            }, songs, initialTab = requestedTab ?: when {
-                isLive -> 1
-                onlinePlayingUri != null -> 2
-                else -> 0
-            }, onOnlineSearch = { query, mvOnly ->
-                onlineQuery = query
-                onlineResourceFilter = if (mvOnly) j5i.spatial8d.feature.source.OnlineResourceFilter.MV else j5i.spatial8d.feature.source.OnlineResourceFilter.ALL
-                providerResults = emptyList()
-                pluginResults = emptyList()
-                onlineAutoSource = null
-            }) { tab, body, dialog ->
-                // FM and online share one body; invalidate delayed online
-                // callbacks before rebuilding the selected tab.
-                providerRequest++
-                fmDialog = if (tab == 1) dialog else null
-                onlineDialog = if (tab == 2) dialog else null
-                sourceSheetBody = if (tab == 0) null else body
-                if (tab == 0) body.tag = "local"
-                if (tab == 1) {
-                    populateSourceSheet(body, false)
-                    sourceStatusView = j5i.spatial8d.ui.ThemeUi.text(this, "", 11f, palette,
-                        role = j5i.spatial8d.ui.ThemeUi.ROLE_SUB).also { body.addView(it) }
-                } else if (tab == 2) {
-                    populateSourceSheet(body, true)
-                }
+            }, songs, onSearchOnline = { query, mvOnly ->
+                openOnlineSearch(query, mvOnly)
             }
+        )
         playlistDialog?.show()
     }
 

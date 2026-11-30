@@ -136,9 +136,13 @@ internal fun MainActivity.showLyricsEditor(item: MusicItem, result: LyricsResult
 internal fun MainActivity.scheduleLyricsPrefetch() {
         main.removeCallbacks(prefetchLyrics)
         if (providerStore.list().none { it.enabled }) return
+        val lastPrefetch = preferences.getLong("lyricsPrefetchLastAt", 0L)
+        if (System.currentTimeMillis() - lastPrefetch < LYRICS_PREFETCH_INTERVAL_MS) return
         // 冷启动先完成恢复与当前歌词请求，再串行补曲库缓存，避免争抢首屏网络。
         main.postDelayed(prefetchLyrics, 8_000)
     }
+
+private const val LYRICS_PREFETCH_INTERVAL_MS = 6 * 60 * 60 * 1000L
 
 internal fun MainActivity.loadLyrics(item: MusicItem, manualTitle: String? = null) {
         val generation = ++lyricsGeneration

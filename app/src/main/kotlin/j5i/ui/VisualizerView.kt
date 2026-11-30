@@ -6,6 +6,8 @@ import android.graphics.Color
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffColorFilter
 import android.graphics.Path
 import android.graphics.RadialGradient
 import android.graphics.LinearGradient
@@ -193,9 +195,58 @@ class VisualizerView(context: Context) : LinearLayout(context) {
         updateMode()
     }
     var dark = true
-        set(value) { field = value; canvas.dark = value; restyle() }
+        set(value) { field = value; canvas.dark = value; updateMode() }
     private val canvas = AudioCanvas(context, pcmClock)
+    private val stage = object : FrameLayout(context) {
+        private val edgePaint = Paint()
+        private var edgeWidth = 0
+        private var edgeHeight = 0
+        private var edgeColor = 0
+        private var edgeBounds = emptyArray<RectF>()
+        private var edgeShaders = emptyArray<LinearGradient>()
+
+        override fun dispatchDraw(target: Canvas) {
+            super.dispatchDraw(target)
+            if (!compact || fullScreen || canvas.exporting || width <= 0 || height <= 0) return
+            val color = ThemeUi.palette(dark).background
+            if (edgeWidth != width || edgeHeight != height || edgeColor != color) {
+                edgeWidth = width
+                edgeHeight = height
+                edgeColor = color
+                val w = width.toFloat()
+                val h = height.toFloat()
+                val horizontal = min(w * .06f, dp(16f).toFloat())
+                val vertical = min(h * .06f, dp(10f).toFloat())
+                val clear = color and 0x00ffffff
+                edgeBounds = arrayOf(
+                    RectF(0f, 0f, horizontal, h), RectF(w - horizontal, 0f, w, h),
+                    RectF(0f, 0f, w, vertical), RectF(0f, h - vertical, w, h)
+                )
+                edgeShaders = arrayOf(
+                    LinearGradient(0f, 0f, horizontal, 0f, color, clear, Shader.TileMode.CLAMP),
+                    LinearGradient(w, 0f, w - horizontal, 0f, color, clear, Shader.TileMode.CLAMP),
+                    LinearGradient(0f, 0f, 0f, vertical, color, clear, Shader.TileMode.CLAMP),
+                    LinearGradient(0f, h, 0f, h - vertical, color, clear, Shader.TileMode.CLAMP)
+                )
+            }
+            edgeBounds.forEachIndexed { index, bounds ->
+                edgePaint.shader = edgeShaders[index]
+                target.drawRect(bounds, edgePaint)
+            }
+        }
+    }
+    val spatialAvatar = SpatialVisualization(context).apply { drawStarfield = true }
+    /** 首页合并卡片只保留动效画布，隐藏图例、说明和悬浮按钮。 */
+    var compact = false
+        set(value) { field = value; canvas.compact = value; updateMode() }
     private val creativePreferences = context.getSharedPreferences("visual_creative", Context.MODE_PRIVATE)
+    var overlaySpatialAvatar = creativePreferences.getBoolean("spatial_overlay", false)
+        set(value) {
+            if (field == value) return
+            field = value
+            creativePreferences.edit().putBoolean("spatial_overlay", value).apply()
+            updateMode()
+        }
     private var creativeBackground = creativePreferences.getString("background", null)
     internal var creative = runCatching { VisualCreative.decode(creativePreferences.getString("settings", "") ?: "") }.getOrDefault(VisualCreative())
         private set
@@ -243,6 +294,11 @@ class VisualizerView(context: Context) : LinearLayout(context) {
 
         override fun onDoubleTap(e: MotionEvent): Boolean {
             onExpand?.invoke()
+            return true
+        }
+
+        override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+            if (spatialAvatar.visibility == View.VISIBLE) onChooseEffect?.invoke()
             return true
         }
 
@@ -376,6 +432,7 @@ class VisualizerView(context: Context) : LinearLayout(context) {
             effectButton.alpha = 1f
             canvas.immersive = value
             canvas.invalidate()
+            stage.invalidate()
             effectButton.visibility = if (value) View.VISIBLE else View.INVISIBLE
             if (value) postDelayed(hideControls, 3500L)
         }
@@ -392,17 +449,19 @@ class VisualizerView(context: Context) : LinearLayout(context) {
     }
     var drivingLyrics = false
         set(value) { field = value; updateMode() }
-    val showsLyrics: Boolean get() = exclusive && visualMode != SPATIAL_CURVE_MODE && visualMode != 1 && visualMode != 39
+    val showsLyrics: Boolean get() = exclusive && visualMode != SPATIAL_CURVE_MODE &&
+        visualMode != SPATIAL_AVATAR_MODE && visualMode != 1 && visualMode != 39
 
     init {
         orientation = VERTICAL
         addView(spatialHeader, LayoutParams(-1, -2))
         addView(spatialInfo, LayoutParams(-1, -2))
-        val stage = FrameLayout(context)
         addView(stage, LayoutParams(-1, 0, 1f))
         stage.addView(canvas, FrameLayout.LayoutParams(-1, -1))
         stage.addView(spatialCurve, FrameLayout.LayoutParams(-1, -1))
+        stage.addView(spatialAvatar, FrameLayout.LayoutParams(-1, -1))
         spatialCurve.setOnTouchListener { _, event -> handleCanvasTouch(event) }
+        spatialAvatar.setOnTouchListener { _, event -> handleCanvasTouch(event) }
         canvas.setOnTouchListener { _, event -> handleCanvasTouch(event) }
         graphView.setOnTouchListener { _, event -> handleCanvasTouch(event) }
         stage.addView(graphView, FrameLayout.LayoutParams(-1, -1))
@@ -521,7 +580,12 @@ class VisualizerView(context: Context) : LinearLayout(context) {
     }
     fun restoreVisualState(state: Pair<Boolean, Int>, single: Int = -1) {
         exclusive = state.first
-        visualMode = state.second.takeIf { mode -> mode == SPATIAL_CURVE_MODE || exclusiveVisualModes.any { it.second == mode } } ?: 3
+        visualMode = when {
+            !state.first -> 0
+            state.second == SPATIAL_CURVE_MODE ||
+                exclusiveVisualModes.any { it.second == state.second } -> state.second
+            else -> SPATIAL_AVATAR_MODE
+        }
         if (single in singleModes.indices) {
             singleModes.fill(false)
             singleModes[single] = true
@@ -610,7 +674,12 @@ class VisualizerView(context: Context) : LinearLayout(context) {
             removeCallbacks(hideGraphStyle)
             graphStyle.visibility = View.GONE
         }
-        canvas.visibility = if (graphView.visibility == View.VISIBLE || spatialCurve.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+        val avatarOnly = exclusive && visualMode == SPATIAL_AVATAR_MODE
+        val avatar = avatarOnly || overlaySpatialAvatar
+        spatialAvatar.dark = dark
+        spatialAvatar.visibility = if (avatar) View.VISIBLE else View.GONE
+        canvas.visibility = if (graphView.visibility == View.VISIBLE ||
+            spatialCurve.visibility == View.VISIBLE || avatarOnly) View.GONE else View.VISIBLE
         lyricOverlay.dark = dark
         lyricOverlay.visibility = if (showsLyrics && !drivingLyrics) View.VISIBLE else View.GONE
         val sand = exclusive && visualMode == 39
@@ -620,9 +689,20 @@ class VisualizerView(context: Context) : LinearLayout(context) {
         sandLiveLabel.visibility = if (sand && sandLive) View.VISIBLE else View.GONE
         sandLiveLabel.text = t("visual.sand.live")
         sandLiveLabel.setTextColor(ThemeUi.palette(dark).text)
+        if (avatar) spatialAvatar.bringToFront()
         if (showsLyrics) lyricOverlay.bringToFront()
         canvas.invalidate()
+        stage.invalidate()
         effectButton.bringToFront()
+        if (compact) {
+            spatialHeader.visibility = View.GONE
+            spatialInfo.visibility = View.GONE
+            graphStyle.visibility = View.GONE
+            sandButton.visibility = View.GONE
+            sandLiveLabel.visibility = View.GONE
+            effectButton.visibility = View.GONE
+            lyricOverlay.visibility = View.GONE
+        }
         restyle()
     }
 
@@ -663,6 +743,7 @@ class VisualizerView(context: Context) : LinearLayout(context) {
     private class AudioCanvas(context: Context, private val pcmClock: PcmVisualClock) : View(context) {
         var dark = true
         var mode = 0
+        var compact = false
         var sampleRate = 44100
         var immersive = false
         var exportPalette: ThemeUi.Palette? = null
@@ -674,6 +755,8 @@ class VisualizerView(context: Context) : LinearLayout(context) {
         var sandLive = false
         private var sandFrame: SandImage? = null
         private var sandFrameProgress = 0f
+        private var sandInkColor = 0
+        private var sandInkFilter: PorterDuffColorFilter? = null
         private val sandHand by lazy { BitmapFactory.decodeResource(resources, j5i.spatial8d.R.drawable.sand_hand) }
 
         fun updateSand() {
@@ -941,12 +1024,14 @@ class VisualizerView(context: Context) : LinearLayout(context) {
                 consumeDelayedSamples()
                 frameSeconds = frameDeltaSeconds()
                 if (pcmClock.active) effectTime += frameSeconds
-                // 背景与卡片 surface 一致，避免独立"纯黑/纯白"造成视觉割裂。
-                val surface = (exportPalette ?: ThemeUi.palette(dark)).surface
+                val palette = exportPalette ?: ThemeUi.palette(dark)
+                val embedded = compact && !immersive && !exporting
+                val blendBackground = embedded && creativeBackground == null
+                val surface = if (embedded) palette.background else palette.surface
                 c.drawColor(surface)
                 if (mode == 39) {
                     if (!sandLive) sandFrame?.let { sand ->
-                        c.drawColor(sand.background)
+                        if (!embedded) c.drawColor(sand.background)
                         val image = sand.bitmap
                         val scale = min(width.toFloat() / image.width, height.toFloat() / image.height)
                         val imageWidth = image.width * scale
@@ -956,6 +1041,11 @@ class VisualizerView(context: Context) : LinearLayout(context) {
                         paint.alpha = 255
                         paint.shader = null
                         paint.isFilterBitmap = true
+                        if (embedded && sandInkColor != palette.text) {
+                            sandInkColor = palette.text
+                            sandInkFilter = PorterDuffColorFilter(sandInkColor, PorterDuff.Mode.SRC_IN)
+                        }
+                        paint.colorFilter = if (embedded) sandInkFilter else null
                         val rowHeight = imageHeight / 8f
                         for (row in 0 until 8) {
                             val fraction = sandRowProgress(sandFrameProgress, row)
@@ -978,6 +1068,7 @@ class VisualizerView(context: Context) : LinearLayout(context) {
                                     visibleWidth - feather + feather * (strip + 1) / 8f, 255 * (8 - strip) / 9)
                             }
                         }
+                        paint.colorFilter = null
                         paint.alpha = 255
                         if (sandFrameProgress > 0f && sandFrameProgress < 1f) {
                             val row = (sandFrameProgress * 8f).toInt().coerceIn(0, 7)
@@ -988,7 +1079,7 @@ class VisualizerView(context: Context) : LinearLayout(context) {
                             val handWidth = min(width, height) * .24f
                             val handHeight = handWidth * sandHand.height / sandHand.width
                             val sway = sin(visualPositionMs / 260.0).toFloat() * handWidth * .035f
-                            paint.color = Color.rgb(45, 27, 17)
+                            paint.color = if (embedded) palette.text else Color.rgb(45, 27, 17)
                             for (grain in 0 until 24) {
                                 val hash = (grain * 73 + (visualPositionMs / 80).toInt() * 19).mod(101)
                                 val offsetX = (hash / 100f - .5f) * handWidth * .23f
@@ -1035,13 +1126,23 @@ class VisualizerView(context: Context) : LinearLayout(context) {
                 paint.alpha = 255
                 paint.textSize = dp(9f)
                 paint.color = (exportPalette ?: ThemeUi.palette(dark)).sub
-                val layer = if (creative.hue != 0) {
-                    val matrix = ColorMatrix().apply { setRotate(0, creative.hue.toFloat()); postConcat(ColorMatrix().apply { setRotate(1, creative.hue.toFloat()) }); postConcat(ColorMatrix().apply { setRotate(2, creative.hue.toFloat()) }) }
+                val layer = if (creative.hue != 0 || (blendBackground && creative.brightness != 100)) {
+                    val matrix = ColorMatrix().apply {
+                        if (creative.hue != 0) {
+                            setRotate(0, creative.hue.toFloat())
+                            postConcat(ColorMatrix().apply { setRotate(1, creative.hue.toFloat()) })
+                            postConcat(ColorMatrix().apply { setRotate(2, creative.hue.toFloat()) })
+                        }
+                        if (blendBackground) {
+                            val brightness = creative.brightness / 100f
+                            postConcat(ColorMatrix().apply { setScale(brightness, brightness, brightness, 1f) })
+                        }
+                    }
                     creativePaint.colorFilter = ColorMatrixColorFilter(matrix)
                     c.saveLayer(0f, 0f, width.toFloat(), height.toFloat(), creativePaint)
                 } else -1
                 when (mode) {
-                    1 -> drawSpectrogram(c)
+                    1 -> drawSpectrogram(c, blendBackground)
                     2 -> drawParticles(c)
                     3 -> drawTravel(c)
                     34 -> drawDream(c)
@@ -1061,16 +1162,20 @@ class VisualizerView(context: Context) : LinearLayout(context) {
                     16 -> drawOrbits(c)
                     17 -> drawSeasons(c)
                     in 18..33 -> additionalVisuals.draw(c, width.toFloat(), height.toFloat(), mode, effectTime, delayedSpectrum,
-                        delayedRms, beatPulse(), pcmClock.beatAtNs, resources.displayMetrics.density, dark, surface, creative.density / 100f)
+                        delayedRms, beatPulse(), pcmClock.beatAtNs, resources.displayMetrics.density, dark, surface, creative.density / 100f,
+                        blendBackground)
                     else -> drawCombined(c)
                 }
                 if (creative.overlay != 0 && creative.overlay != mode) {
                     additionalVisuals.draw(c, width.toFloat(), height.toFloat(), creative.overlay, effectTime, delayedSpectrum,
-                        delayedRms, beatPulse(), pcmClock.beatAtNs, resources.displayMetrics.density, dark, surface, creative.density / 100f)
+                        delayedRms, beatPulse(), pcmClock.beatAtNs, resources.displayMetrics.density, dark, surface, creative.density / 100f,
+                        blendBackground)
                 }
                 if (layer >= 0) c.restoreToCount(layer)
-                if (creative.brightness < 100) c.drawColor(Color.argb((100 - creative.brightness) * 255 / 100, 0, 0, 0))
-                if (creative.brightness > 100) c.drawColor(Color.argb((creative.brightness - 100) * 128 / 100, 255, 255, 255))
+                if (!blendBackground) {
+                    if (creative.brightness < 100) c.drawColor(Color.argb((100 - creative.brightness) * 255 / 100, 0, 0, 0))
+                    if (creative.brightness > 100) c.drawColor(Color.argb((creative.brightness - 100) * 128 / 100, 255, 255, 255))
+                }
                 paint.shader = null
                 paint.style = Paint.Style.STROKE
                 paint.strokeWidth = dp(1.2f)
@@ -1102,34 +1207,17 @@ class VisualizerView(context: Context) : LinearLayout(context) {
                     c.drawText(creative.watermarkText, if (right) width - dp(10f) else dp(10f), if (bottom) height - dp(10f) else dp(36f), paint)
                     paint.textAlign = Paint.Align.LEFT
                 }
-                val title = when (mode) {
-                    1 -> "visual.spectrogram"
-                    2 -> "visual.particles"
-                    3 -> "visual.travel"
-                    34 -> "visual.dream"
-                    in 35..38, 40 -> exclusiveVisualModes.first { it.second == mode }.first
-                    5 -> "visual.3d.title"
-                    6 -> "visual.water.title"
-                    7 -> "visual.strings.title"
-                    8 -> "visual.stars.title"
-                    10 -> "visual.constellation.title"
-                    11 -> "visual.radial.title"
-                    12 -> "visual.ribbon.title"
-                    13 -> "visual.rain.title"
-                    14 -> "visual.starburst.title"
-                    15 -> "visual.filaments.title"
-                    16 -> "visual.orbits.title"
-                    17 -> "visual.seasons.title"
-                    in 18..33 -> exclusiveVisualModes.first { it.second == mode }.first
-                    else -> "analysis"
-                }
-                drawEffectTitle(c, title)
+                drawEffectTitle(c, visualTitleKey(mode))
                 if (mode >= 2 && mode != 4 && pcmClock.active && isShown &&
                     getGlobalVisibleRect(visibleBounds)) postInvalidateDelayed(33L)
             }
         }
 
         private fun drawCombined(c: Canvas) {
+            if (compact) {
+                drawCompactVisualizer(c)
+                return
+            }
             val drawOrder = listOf(3, 0, 1, 2)
             val enabled = if (singleLayer >= 0) listOf(singleLayer) else drawOrder.filter { layers[it] }
             if (enabled.isEmpty()) {
@@ -1150,7 +1238,102 @@ class VisualizerView(context: Context) : LinearLayout(context) {
             }
         }
 
+        /** 首页合并态把四类分析等分成四条横带：波形、频谱、响度、相位。 */
+        private fun drawCompactVisualizer(c: Canvas) {
+            val available = min(total / 2, 1024).toInt()
+            val palette = exportPalette ?: ThemeUi.palette(dark)
+            val band = height / 4f
+
+            // 波形
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = dp(1.1f)
+            if (available > 0) {
+                val center = band / 2f
+                val amplitude = band * .44f
+                val gain = 1f / max(.15f, smoothPeak * 1.05f)
+                for (channel in 0..1) {
+                    val path = Path()
+                    paint.color = if (channel == 0) 0xff54a8ff.toInt() else 0xffff916d.toInt()
+                    paint.alpha = 175
+                    for (x in 0 until width) {
+                        val frame = (total - available * 2 + x.toLong() * available * 2 / width + channel).toInt()
+                        val value = history[(frame % history.size + history.size) % history.size] / 32768f
+                        val y = center - (value * gain).coerceIn(-1f, 1f) * amplitude
+                        if (x == 0) path.moveTo(x.toFloat(), y) else path.lineTo(x.toFloat(), y)
+                    }
+                    c.drawPath(path, paint)
+                }
+            } else {
+                paint.color = 0xff54a8ff.toInt()
+                paint.alpha = 90
+                c.drawLine(0f, band / 2f, width.toFloat(), band / 2f, paint)
+            }
+            compactDivider(c, palette, band)
+
+            // 频谱
+            val spectrumTop = band
+            val spectrumBottom = band * 2
+            val spectrumPad = dp(8f)
+            val baseline = spectrumBottom - spectrumPad
+            val maxBar = (spectrumBottom - spectrumTop) - spectrumPad * 2
+            val bar = width / 64f
+            paint.style = Paint.Style.FILL
+            paint.color = palette.divider
+            paint.alpha = 140
+            c.drawRect(0f, baseline - dp(.5f), width.toFloat(), baseline + dp(.5f), paint)
+            for (i in 0 until 64) {
+                val level = spectrum[i * 4].toFloat().coerceAtLeast(.015f)
+                paint.color = Color.HSVToColor(floatArrayOf(215f - level * 150f, .75f, .95f))
+                paint.alpha = 195
+                val barHeight = maxOf(level * maxBar, dp(2f))
+                c.drawRect(i * bar + 1, baseline - barHeight, (i + 1) * bar - 1, baseline, paint)
+            }
+            compactDivider(c, palette, spectrumBottom)
+
+            // 响度
+            val loudnessTop = band * 2
+            val loudnessHeight = min(band * .32f, dp(12f)).coerceAtLeast(dp(8f))
+            val loudnessY = loudnessTop + (band - loudnessHeight) / 2f
+            paint.style = Paint.Style.FILL
+            paint.color = 0xff54a8ff.toInt()
+            paint.alpha = 45
+            c.drawRoundRect(0f, loudnessY, width.toFloat(), loudnessY + loudnessHeight,
+                loudnessHeight / 2f, loudnessHeight / 2f, paint)
+            paint.alpha = 225
+            c.drawRoundRect(0f, loudnessY, width * smoothRms.coerceIn(0f, 1f), loudnessY + loudnessHeight,
+                loudnessHeight / 2f, loudnessHeight / 2f, paint)
+            compactDivider(c, palette, band * 3)
+
+            // 相位：全宽相关线 + 端点刻度，指示点随相位移动。
+            val phaseY = band * 3 + band / 2f
+            val phaseCenter = width / 2f
+            val half = width * .46f
+            val tick = min(band * .2f, dp(8f))
+            val dotRadius = min(band * .34f, dp(10f)).coerceAtLeast(dp(6f))
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = maxOf(dp(1.1f), band * .03f)
+            paint.color = palette.divider
+            paint.alpha = 180
+            c.drawLine(phaseCenter - half, phaseY, phaseCenter + half, phaseY, paint)
+            c.drawLine(phaseCenter - half, phaseY - tick, phaseCenter - half, phaseY + tick, paint)
+            c.drawLine(phaseCenter + half, phaseY - tick, phaseCenter + half, phaseY + tick, paint)
+            paint.style = Paint.Style.FILL
+            paint.color = if (correlation < 0) 0xffff775f.toInt() else 0xff68c7ff.toInt()
+            paint.alpha = 235
+            c.drawCircle(phaseCenter + correlation.toFloat().coerceIn(-1f, 1f) * half, phaseY, dotRadius, paint)
+            paint.alpha = 255
+        }
+
+        private fun compactDivider(c: Canvas, palette: ThemeUi.Palette, y: Float) {
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = dp(.7f)
+            paint.color = palette.divider
+            paint.alpha = 105
+            c.drawLine(0f, y, width.toFloat(), y, paint)
+        }
+
         private fun label(c: Canvas, text: String, bottom: Float) {
+            if (compact) return
             val oldAlign = paint.textAlign
             paint.textAlign = Paint.Align.LEFT
             c.drawText(text, dp(6f), bottom - dp(4f), paint)
@@ -1218,7 +1401,7 @@ class VisualizerView(context: Context) : LinearLayout(context) {
             c.drawCircle(x, y, dp(6f), paint)
         }
 
-        private fun drawSpectrogram(c: Canvas) {
+        private fun drawSpectrogram(c: Canvas, blendBackground: Boolean) {
             val top = 0f
             if (spectrogramGeneration != pcmClock.generation) {
                 spectrogramGeneration = pcmClock.generation
@@ -1230,13 +1413,20 @@ class VisualizerView(context: Context) : LinearLayout(context) {
             spectrogramRows.forEachIndexed { y, source ->
                 for (x in 0 until 128) {
                     paint.color = source[x]
+                    if (blendBackground) {
+                        val color = source[x]
+                        val brightness = max(Color.red(color), max(Color.green(color), Color.blue(color))) / 255f
+                        paint.alpha = (((brightness - .12f) / .88f).coerceIn(0f, 1f) * 255).toInt()
+                    }
                     c.drawRect(x * cellW, top + y * cellH, (x + 1) * cellW + 1,
                         top + (y + 1) * cellH + 1, paint)
                 }
             }
+            paint.alpha = 255
         }
 
         private fun drawEffectTitle(c: Canvas, key: String) {
+            if (compact) return
             paint.shader = null
             paint.style = Paint.Style.FILL
             paint.alpha = 255

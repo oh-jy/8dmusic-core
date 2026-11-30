@@ -5,6 +5,16 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class AppLanguageTest {
+    @Test fun playerResourceAndMotionLabelsExistInEveryLanguage() {
+        val keys = listOf("player.search.custom", "player.image.motion", "player.image.motion.on",
+            "player.image.motion.off", "cover.search", "cover.search_hint", "cover.saved_linked")
+        for (language in listOf(AppLanguage.SIMPLIFIED, AppLanguage.TRADITIONAL, AppLanguage.ENGLISH)) {
+            for (key in keys) kotlin.test.assertNotEquals(key, AppLanguage.textForLanguage(language, key))
+            kotlin.test.assertTrue(AppLanguage.textForLanguage(language, "player.sleep_timer.remaining").format(60L).contains("60"))
+            kotlin.test.assertTrue(AppLanguage.textForLanguage(language, "cover.found").format(8).contains("8"))
+        }
+    }
+
     @Test fun systemLanguagesUseChineseFallback() {
         assertEquals(AppLanguage.SIMPLIFIED, AppLanguage.systemLanguage(Locale.SIMPLIFIED_CHINESE))
         assertEquals(AppLanguage.TRADITIONAL, AppLanguage.systemLanguage(Locale.TRADITIONAL_CHINESE))

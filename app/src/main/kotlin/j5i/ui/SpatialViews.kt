@@ -104,6 +104,9 @@ private class Clock {
 class SpatialVisualization(context: Context) : AnimatedCanvasView(context) {
     lateinit var pcmClock: PcmVisualClock
     private fun t(key: String) = AppLanguage.text(context, key)
+    /** 合并到首页可视化卡片时，底图交给 VisualizerView，这里只保留小人、轨道和声源。 */
+    var drawStarfield = true
+        set(value) { field = value; invalidate() }
     var preset: SpacePreset? = null
         set(value) { field = value; clock.sync(clock.seconds); invalidate() }
     var position: Double = 0.0
@@ -164,7 +167,7 @@ class SpatialVisualization(context: Context) : AnimatedCanvasView(context) {
         val now = SystemClock.uptimeMillis() / 1000.0
         val cx = w / 2f
         val cy = h * 0.50f
-        drawSky(canvas, w, h, now)
+        if (drawStarfield) drawSky(canvas, w, h, now)
         val elevMax = min(80.0, max(0.0, p.elev)) * Math.PI / 180.0
         val vSpan = (SIN_T + COS_T * sin(elevMax)).toFloat()
         paint.typeface = android.graphics.Typeface.DEFAULT_BOLD

@@ -24,7 +24,10 @@ internal val graphStyleKeys = listOf("graph.style.original", "graph.style.wave",
     "graph.style.spectrumdots", "graph.style.mirrorspectrum", "graph.style.ribbon",
     "graph.style.multiline", "graph.style.particles", "graph.style.envelope")
 
+internal const val SPATIAL_AVATAR_MODE = -4
+
 internal val exclusiveVisualModes = listOf(
+    "visual.spatial_avatar" to SPATIAL_AVATAR_MODE,
     "visual.spectral" to 1, "visual.pcm" to 4, "visual.particles" to 2, "visual.travel" to 3, "visual.dream" to 34,
     "visual.stardustforms" to 38, "visual.gourd" to 40, "visual.morphmesh" to 35, "visual.ringtunnel" to 36, "visual.field" to 37,
     "visual.rain" to 13, "visual.starburst" to 14, "visual.filaments" to 15,
@@ -90,20 +93,52 @@ internal fun isVerticalGraphSwipe(deltaX: Float, deltaY: Float, threshold: Float
 internal fun nextGraphStyle(current: Int, forward: Boolean): Int =
     (current + if (forward) 1 else -1).mod(graphStyleKeys.size)
 
+internal fun visualTitleKey(mode: Int): String = when (mode) {
+    1 -> "visual.spectrogram"
+    2 -> "visual.particles"
+    3 -> "visual.travel"
+    34 -> "visual.dream"
+    in 35..38, 40 -> exclusiveVisualModes.firstOrNull { it.second == mode }?.first ?: "analysis"
+    5 -> "visual.3d.title"
+    6 -> "visual.water.title"
+    7 -> "visual.strings.title"
+    8 -> "visual.stars.title"
+    10 -> "visual.constellation.title"
+    11 -> "visual.radial.title"
+    12 -> "visual.ribbon.title"
+    13 -> "visual.rain.title"
+    14 -> "visual.starburst.title"
+    15 -> "visual.filaments.title"
+    16 -> "visual.orbits.title"
+    17 -> "visual.seasons.title"
+    in 18..33 -> exclusiveVisualModes.firstOrNull { it.second == mode }?.first ?: "analysis"
+    else -> "analysis"
+}
+
 internal const val SPATIAL_CURVE_MODE = -2
 
 internal fun visualizerPanel(state: Pair<Boolean, Int>): Int = when {
     !state.first -> 0
     state.second == SPATIAL_CURVE_MODE -> 1
+    state.second == SPATIAL_AVATAR_MODE -> 0
     state.second == 1 -> 3
     else -> 2
 }
 
+/** 首页左右滑动的固定顺序：立体空间、音频分析、图谱、声谱，之后是其余效果。 */
+internal val visualizerSwipeStates = listOf(
+    true to SPATIAL_AVATAR_MODE,
+    false to 0,
+    true to 4,
+    true to 1
+) + exclusiveVisualModes.map { true to it.second }
+    .filter { it.second !in setOf(SPATIAL_AVATAR_MODE, 4, 1, 39) } +
+    listOf(true to 39, true to SPATIAL_CURVE_MODE)
+
 internal fun nextVisualizerState(exclusive: Boolean, mode: Int, forward: Boolean): Pair<Boolean, Int> {
-    val modes = listOf(4, 1) + exclusiveVisualModes.map { it.second }.filter { it !in setOf(4, 1, 39) } + listOf(39, SPATIAL_CURVE_MODE)
-    val index = if (exclusive) modes.indexOf(mode).takeIf { it >= 0 }?.plus(1) ?: 0 else 0
-    val next = (index + if (forward) 1 else -1).mod(modes.size + 1)
-    return if (next == 0) false to 0 else true to modes[next - 1]
+    val current = exclusive to mode
+    val index = visualizerSwipeStates.indexOf(current).takeIf { it >= 0 } ?: 0
+    return visualizerSwipeStates[(index + if (forward) 1 else -1).mod(visualizerSwipeStates.size)]
 }
 
 internal fun videoFrameCount(durationUs: Long): Long = (durationUs * 30 + 999_999) / 1_000_000

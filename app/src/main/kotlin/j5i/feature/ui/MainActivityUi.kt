@@ -14,6 +14,7 @@ import android.os.Build
 import android.os.SystemClock
 import android.provider.MediaStore
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsetsController
@@ -46,125 +47,213 @@ import kotlin.math.roundToInt
 import kotlin.math.pow
 
 internal fun MainActivity.buildUi() {
-        val scroll = ScrollView(this)
-        scroll.isFillViewport = true
+        val frame = FrameLayout(this)
+        frame.setBackgroundColor(palette.background)
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(palette.background)
         }
         root.addView(navbar())
-        visualization = SpatialVisualization(this).apply {
-            val available = (resources.displayMetrics.heightPixels / resources.displayMetrics.density - 52 - 184 - 216).coerceAtLeast(200f)
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ThemeUi.dp(this@buildUi, available * 0.62f))
+        val home = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
         }
-        root.addView(card { addView(visualization) }.apply {
-            (layoutParams as LinearLayout.LayoutParams).topMargin = ThemeUi.dp(this@buildUi, 6f)
+        curveCard()
+        hiddenLyricsHost = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(1, 1)
+            visibility = View.INVISIBLE
+        }
+        val hiddenLyricsHost = this.hiddenLyricsHost!!
+        (lyricsView.parent as? ViewGroup)?.removeView(lyricsView)
+        hiddenLyricsHost.addView(lyricsView)
+        home.addView(hiddenLyricsHost)
+
+        visualization = visualizerView.spatialAvatar.apply {
+            preset = this@buildUi.preset
+            dark = this@buildUi.dark
+            isClickable = true
+            contentDescription = t("player.visualize")
+            setOnClickListener { if (!isPlayerPageVisible()) showVisualEffectPicker() }
+            setOnLongClickListener {
+                if (!isPlayerPageVisible()) showVisualizerSheet()
+                true
+            }
+        }
+        (visualizerView.parent as? ViewGroup)?.removeView(visualizerView)
+        visualizerView.compact = true
+        visualizerView.visibility = View.VISIBLE
+        visualizerView.isClickable = false
+        val reclaimedNavbarHeight = ThemeUi.dp(this, 52f) - ThemeUi.dp(this, 40f)
+        val visualStage = object : FrameLayout(this) {
+            override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+                if (ev.actionMasked == MotionEvent.ACTION_DOWN) showHomeVisualControls()
+                return super.dispatchTouchEvent(ev)
+            }
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(-1, ThemeUi.dp(this@buildUi, 168f) + reclaimedNavbarHeight).apply {
+                setMargins(
+                    ThemeUi.dp(this@buildUi, 10f), ThemeUi.dp(this@buildUi, 6f),
+                    ThemeUi.dp(this@buildUi, 10f), 0
+                )
+            }
+            background = null
+            clipToOutline = false
+            clipChildren = true
+        }
+        visualStage.addView(visualizerView, FrameLayout.LayoutParams(-1, -1))
+        homeVisualFullscreenButton = ImageButton(this).apply {
+            setImageResource(j5i.spatial8d.R.drawable.ic_fullscreen)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            imageTintList = ColorStateList.valueOf(palette.accent)
+            tag = "homeAccentIcon"
+            background = ThemeUi.bgDrawable(this@buildUi, palette.control, 15f)
+            setPadding(ThemeUi.dp(this@buildUi, 7f), ThemeUi.dp(this@buildUi, 7f),
+                ThemeUi.dp(this@buildUi, 7f), ThemeUi.dp(this@buildUi, 7f))
+            contentDescription = t("player.visualize.fullscreen")
+            setOnClickListener { showVisualizerSheet() }
+        }
+        visualStage.addView(homeVisualFullscreenButton, FrameLayout.LayoutParams(
+            ThemeUi.dp(this@buildUi, 30f), ThemeUi.dp(this@buildUi, 30f),
+            Gravity.TOP or Gravity.END).apply {
+            topMargin = ThemeUi.dp(this@buildUi, 8f)
+            rightMargin = ThemeUi.dp(this@buildUi, 8f)
         })
+        homeVisualLabel = ThemeUi.text(this, t("player.visualize"), 9f, palette,
+            role = ThemeUi.ROLE_ACCENT).apply {
+            tag = "visualPill"
+            gravity = Gravity.CENTER
+            includeFontPadding = false
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setPadding(ThemeUi.dp(this@buildUi, 9f), 0, ThemeUi.dp(this@buildUi, 9f), 0)
+            background = ThemeUi.bgDrawable(this@buildUi, softAccent(42), 9f)
+            contentDescription = t("visual.choose")
+            setOnClickListener { if (!isPlayerPageVisible()) showVisualEffectPicker() }
+        }
+        visualStage.addView(homeVisualLabel, FrameLayout.LayoutParams(-2, ThemeUi.dp(this@buildUi, 26f),
+            Gravity.BOTTOM or Gravity.START).apply {
+            leftMargin = ThemeUi.dp(this@buildUi, 8f)
+            bottomMargin = ThemeUi.dp(this@buildUi, 8f)
+        })
+        refreshHomeVisualLabel()
+        showHomeVisualControls(4200L)
+        home.addView(visualStage)
         status = ThemeUi.text(this, t("ui.audio.select"), 13f, palette.copy(faint = palette.sub), role = ThemeUi.ROLE_SUB)
         val panelHost = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
         val spaceCard = spaceSettingsCard()
         val effectsCard = transformCard()
         panelHost.addView(spaceCard)
         panelHost.addView(effectsCard)
-        root.addView(ThemeUi.row(this).apply {
-            setPadding(ThemeUi.dp(this@buildUi, 10f), ThemeUi.dp(this@buildUi, 6f),
-                ThemeUi.dp(this@buildUi, 10f), 0)
-            fun openPanel(view: View, title: String) {
-                if (service?.dualTracks != null) { toast(dualText("disabled")); return }
-                (view.parent as? ViewGroup)?.removeView(view)
-                val dialog = ThemeUi.showSheet(this@buildUi, palette, title, fullHeight = true) {
-                    addView(view)
+        home.addView(homeControlCard(spaceCard, effectsCard, panelHost))
+        homeQueuePanel = HomeQueuePanel(this)
+        home.addView(homeQueuePanel!!.root)
+        val pager = AppPageHost(this).apply {
+            layoutParams = FrameLayout.LayoutParams(-1, -1)
+        }
+        appPages = pager
+        pager.pageChangeListener = { page ->
+            if (page == AppPage.HOME) homeQueuePanel?.scrollToTop()
+        }
+        pager.register(AppPage.HOME, home)
+        val fm = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(palette.background)
+        }
+        val fmBody = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        fm.addView(fmBody, LinearLayout.LayoutParams(-1, 0, 1f))
+        populateSourceSheet(fmBody, false)
+        pager.register(AppPage.FM, fm)
+        val online = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(palette.background)
+        }
+        val onlineBody = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        online.addView(onlineBody, LinearLayout.LayoutParams(-1, 0, 1f))
+        populateSourceSheet(onlineBody, true)
+        pager.register(AppPage.ONLINE, online)
+        val video = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        var videoCatalogKey: Pair<String, String>? = null
+        var loadVideoCatalog: () -> Unit = {}
+        val previousPageChange = pager.pageChangeListener
+        pager.pageChangeListener = { page ->
+            previousPageChange?.invoke(page)
+            if (page == AppPage.VIDEO) {
+                val liveEntry = runCatching { pluginStore.list().firstOrNull {
+                    it.enabled && it.descriptor.id == "platform.iyouhun" && "live-tv" in it.descriptor.capabilities
+                } }.getOrNull()
+                val key = liveEntry?.descriptor?.let { it.id to it.fileSha256 }
+                if (video.childCount == 0 || key != videoCatalogKey) {
+                    val (catalog, loadCatalog) = buildLiveCatalog(liveEntry, "tv")
+                    video.removeAllViews()
+                    video.addView(catalog, LinearLayout.LayoutParams(-1, -1))
+                    videoCatalogKey = key
+                    loadVideoCatalog = loadCatalog
                 }
-                if (view === spaceCard) {
-                    val header = dialog.findViewById<ViewGroup>(android.R.id.content)?.findViewWithTag<FrameLayout>("sheetHeader")
-                    presetSheetSave = ThemeUi.text(this@buildUi, t("preset.save"), 12f, palette, role = ThemeUi.ROLE_ACCENT).apply {
-                        gravity = Gravity.CENTER
-                        minHeight = ThemeUi.dp(this@buildUi, 48f)
-                        setPadding(ThemeUi.dp(this@buildUi, 8f), 0, ThemeUi.dp(this@buildUi, 8f), 0)
-                        setOnClickListener { saveCustomPreset() }
-                    }
-                    header?.addView(presetSheetSave, FrameLayout.LayoutParams(-2, -2, Gravity.END or Gravity.CENTER_VERTICAL).apply {
-                        rightMargin = ThemeUi.dp(this@buildUi, 58f)
-                    })
-                }
-                dialog.setOnDismissListener {
-                    if (view === spaceCard) presetSheetSave = null
-                    (view.parent as? ViewGroup)?.removeView(view)
-                    panelHost.addView(view)
-                }
-                if (view === spaceCard) parameterOpen = true else transformOpen = true
-                refreshCardState()
-                refreshAll()
-                dialog.show()
+                loadVideoCatalog()
             }
-            addView(LinearLayout(this@buildUi).apply {
-                orientation = LinearLayout.VERTICAL
-                addView(ThemeUi.button(this@buildUi, palette, t("space.style"), ThemeUi.ROLE_HOME_CONTROL) {
-                    openPanel(spaceCard, t("space.style"))
-                }, LinearLayout.LayoutParams(-1, ThemeUi.dp(this@buildUi, 42f)))
-                homePresetButton = ThemeUi.button(this@buildUi, palette, t("space.style"), ThemeUi.ROLE_HOME_CONTROL) {
-                    if (service?.dualTracks != null) toast(dualText("disabled")) else presetPicker.performClick()
-                }
-                homePresetButton.maxLines = 1
-                homePresetButton.ellipsize = android.text.TextUtils.TruncateAt.END
-                addView(homePresetButton, LinearLayout.LayoutParams(-1, ThemeUi.dp(this@buildUi, 42f)).apply {
-                    topMargin = ThemeUi.dp(this@buildUi, 2f)
-                })
-            }, LinearLayout.LayoutParams(0, -2, 1f))
-            addView(LinearLayout(this@buildUi).apply {
-                orientation = LinearLayout.VERTICAL
-                addView(ThemeUi.button(this@buildUi, palette, t("transform"), ThemeUi.ROLE_HOME_CONTROL) {
-                    openPanel(effectsCard, t("transform"))
-                }, LinearLayout.LayoutParams(-1, ThemeUi.dp(this@buildUi, 42f)))
-                homePitchButton = ThemeUi.button(this@buildUi, palette, t("pitch"), ThemeUi.ROLE_HOME_CONTROL) {
-                    if (service?.dualTracks != null) toast(dualText("disabled")) else pitchPicker.performClick()
-                }
-                homePitchButton.maxLines = 1
-                homePitchButton.ellipsize = android.text.TextUtils.TruncateAt.END
-                addView(homePitchButton, LinearLayout.LayoutParams(-1, ThemeUi.dp(this@buildUi, 42f)).apply {
-                    topMargin = ThemeUi.dp(this@buildUi, 2f)
-                })
-            }, LinearLayout.LayoutParams(0, -2, 1f).apply {
-                leftMargin = ThemeUi.dp(this@buildUi, 8f)
-            })
-        })
-        root.addView(panelHost)
-        root.addView(curveCard().apply {
-            (layoutParams as LinearLayout.LayoutParams).topMargin = ThemeUi.dp(this@buildUi, 6f)
-        })
-        root.setPadding(0, ThemeUi.dp(this, 52f), 0, ThemeUi.dp(this, 176f))
-        scroll.addView(root)
-        val frame = FrameLayout(this)
-        frame.setBackgroundColor(palette.background)
-        frame.addView(scroll, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        frame.addView(nowPlayingBar())
+        }
+        pager.register(AppPage.VIDEO, video)
+        root.addView(pager, LinearLayout.LayoutParams(-1, 0, 1f))
+        frame.addView(root, FrameLayout.LayoutParams(-1, -1))
+        frame.addView(buildMiniPlayerBar())
+        val player = PlayerPage(this)
+        playerPage = player
+        player.root.visibility = View.GONE
+        frame.addView(player.root, FrameLayout.LayoutParams(-1, -1))
+        rememberFullscreenHost(visualizerView, visualStage)
+        rememberFullscreenHost(lyricsView, hiddenLyricsHost)
         playerBar.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
-            if (bottom - top != oldBottom - oldTop) {
-                // Keep the final card above the overlay and retain the same gap as other sections.
-                root.setPadding(root.paddingLeft, root.paddingTop, root.paddingRight,
-                    bottom - top + ThemeUi.dp(this@buildUi, 6f))
-                root.post { resizeCurveToRemainingSpace() }
+            val barHeight = bottom - top
+            if (barHeight > 0 && barHeight != oldBottom - oldTop) {
+                playerBarHeight = barHeight
+                root.setPadding(
+                    root.paddingLeft,
+                    root.paddingTop,
+                    root.paddingRight,
+                    barHeight + ThemeUi.dp(this@buildUi, 6f)
+                )
             }
         }
         setContentView(frame)
-        // 首屏用实际测量值分配曲线剩余空间，避免按屏幕高度硬减常量留下空白。
-        curveContent.post { resizeCurveToRemainingSpace() }
-        frame.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
-            if (bottom - top == oldBottom - oldTop) return@addOnLayoutChangeListener
-            frame.post { resizeCurveToRemainingSpace() }
-        }
         refreshPlayback()
         tint(root, palette.text)
         ThemeUi.applyTheme(playerBar, palette)
     }
 
+internal fun MainActivity.showHomeVisualControls(delayMs: Long = 3600L) {
+        val views = listOfNotNull(homeVisualFullscreenButton, homeVisualLabel)
+        if (views.isEmpty()) return
+        homeVisualHideTask?.let(main::removeCallbacks)
+        views.forEach { view ->
+            view.animate().cancel()
+            view.alpha = 1f
+            view.visibility = View.VISIBLE
+        }
+        val task = Runnable {
+            views.forEach { view ->
+                view.animate().alpha(0f).setDuration(450).withEndAction {
+                    if (view.alpha <= 0.01f) view.visibility = View.INVISIBLE
+                }.start()
+            }
+        }
+        homeVisualHideTask = task
+        if (delayMs > 0) main.postDelayed(task, delayMs) else task.run()
+    }
+
+internal fun MainActivity.hideHomeVisualControls() {
+        homeVisualHideTask?.let(main::removeCallbacks)
+        homeVisualHideTask = null
+        listOfNotNull(homeVisualFullscreenButton, homeVisualLabel).forEach { view ->
+            view.animate().cancel()
+            view.alpha = 0f
+            view.visibility = View.INVISIBLE
+        }
+    }
+
 internal fun MainActivity.resizeCurveToRemainingSpace() {
         if (!isViewReady(this@resizeCurveToRemainingSpace::curveContent)) return
-        val card = curveContent.parent as? View ?: return
-        val scroll = root.parent as? ScrollView ?: return
-        val available = scroll.height - root.paddingBottom
-        val height = (curveContent.height + available - card.bottom).coerceAtLeast(ThemeUi.dp(this, 140f))
-        if (height == curveContent.height) return
+        val available = resources.displayMetrics.heightPixels - ThemeUi.dp(this, 420f)
+        val height = available.coerceAtLeast(ThemeUi.dp(this, 96f))
         curveContent.layoutParams = curveContent.layoutParams.apply { this.height = height }
     }
 
@@ -346,6 +435,7 @@ internal fun MainActivity.refreshTheme() {
         ThemeUi.applyTheme(root, palette, previous)
         if (isViewReady(this@refreshTheme::playerBar)) ThemeUi.applyTheme(playerBar, palette, previous)
         tint(root, palette.text)
+        tintHomeControlIcons()
         root.setBackgroundColor(palette.background)
         (root.parent?.parent as? FrameLayout)?.setBackgroundColor(palette.background)
         root.findViewWithTag<View>("navbar")?.setBackgroundColor(palette.background)
@@ -355,15 +445,18 @@ internal fun MainActivity.refreshTheme() {
         visualizerView.dark = dark
         popupVisualizer?.dark = dark
         if (isViewReady(this@refreshTheme::lyricsView)) lyricsView.dark = dark
-        if (isViewReady(this@refreshTheme::playerBar)) ThemeUi.bg(playerBar, palette.surface, 0f)
+        if (isViewReady(this@refreshTheme::playerBar)) ThemeUi.bg(playerBar, palette.surface, 16f)
         // 透明圆形应用图标自带颜色，深浅模式下都不叠 tint。
         if (isViewReady(this@refreshTheme::disc)) disc.imageTintList = null
         tint(root, palette.text)
         if (isViewReady(this@refreshTheme::playerBar)) ThemeUi.applyTheme(playerBar, palette)
-        // PNG 图标不经过 Button 主题回刷；播放键白色，普通控制键随主题切换。
+        if (isViewReady(this@refreshTheme::favoriteButton)) favoriteButton.tag = null
         fun tintIcons(view: View) {
             if (view is ImageButton && !(isViewReady(this@refreshTheme::favoriteButton) && view === favoriteButton)) {
-                if (view.tag == ThemeUi.ROLE_ACCENT_FILL) {
+                if (view.tag == "miniPlayButton") {
+                    view.backgroundTintList = ColorStateList.valueOf(palette.accent)
+                    view.imageTintList = ColorStateList.valueOf(palette.darkInk)
+                } else if (view.tag == ThemeUi.ROLE_ACCENT_FILL) {
                     ThemeUi.bg(view, palette.accent, 26f)
                     view.imageTintList = ColorStateList.valueOf(palette.darkInk)
                 } else view.imageTintList = ColorStateList.valueOf(palette.controlText)
@@ -372,6 +465,9 @@ internal fun MainActivity.refreshTheme() {
         }
         root.findViewWithTag<View>("navbar")?.let(::tintIcons)
         if (isViewReady(this@refreshTheme::playerBar)) tintIcons(playerBar)
+        playerPage?.root?.let { ThemeUi.applyTheme(it, palette, previous) }
+        playerPage?.root?.setBackgroundColor(palette.background)
+        playerPage?.refreshTheme()
         tint(root, palette.text)
         for (i in 0 until root.childCount) {
             val child = root.getChildAt(i)
@@ -387,6 +483,9 @@ internal fun MainActivity.refreshTheme() {
                 if (content != null) ThemeUi.applyTheme(content, palette)
             }
         }
+        appPages?.view(AppPage.FM)?.let { ThemeUi.applyTheme(it, palette, previous) }
+        appPages?.view(AppPage.ONLINE)?.let { ThemeUi.applyTheme(it, palette, previous) }
+        appPages?.view(AppPage.VIDEO)?.let { ThemeUi.applyTheme(it, palette, previous) }
         // 状态栏/导航栏图标随背景切换，浅色的时间、电量必须保持深色可读。
         preferences.edit().putInt("themeMode", themeMode).putBoolean("dark", dark).apply()
     }
@@ -486,6 +585,7 @@ internal fun MainActivity.refreshPlayback() {
         val dualLabel = dualText(if (dual == null) "title" else "active")
         if (modeTextView.text != dualLabel) modeTextView.text = dualLabel
         modeTextView.visibility = if (isLive) View.GONE else View.VISIBLE
+        playerBar.findViewWithTag<View>("dualAction")?.visibility = if (isLive) View.GONE else View.VISIBLE
         playerBar.findViewWithTag<View>("radioSchedule")?.visibility = if (isLive) View.VISIBLE else View.GONE
         val effectiveStatus = when {
             playing -> t("status.playing")
@@ -493,15 +593,17 @@ internal fun MainActivity.refreshPlayback() {
             else -> playbackStatus
         }
         status.text = effectiveStatus
-        // 歌词只允许出现在一个位置：同步歌词，或可视化的图谱/粒子/穿梭及其弹窗。
-        val visualLyrics = curvePanel != 1 && curvePanel != 4 && visualizerView.showsLyrics || popupVisualizer?.showsLyrics == true
-        val currentLine = if (!isLive && curvePanel != 4 && !visualLyrics) {
+        // 迷你播放条始终展示歌词，不随可视化模式切换；可视化默认不再展示歌词。
+        val currentLine = if (!isLive) {
             val lines = currentLyrics?.lines
             lines?.let { ls ->
                 val idx = ls.indexOfLast { it.timeMs <= lyricPositionMs }
                 if (idx >= 0) ls[idx].text else null
             }?.takeIf { it.isNotBlank() }
         } else null
+        playerBar.findViewWithTag<TextView>("miniArtist")?.let { artist ->
+            artist.visibility = View.GONE
+        }
         val statusLine = if (isLive) "● LIVE · ${asrTranscript.takeIf { it.isNotBlank() } ?: "${t("ui.radio.processing")} · $effectiveStatus"}"
             else if (dual != null) {
                 val leftDuration = player?.dualLeftDuration?.takeIf { it > 0 } ?: dual.first.duration / 1000.0
@@ -516,30 +618,25 @@ internal fun MainActivity.refreshPlayback() {
                 val right = remaining ?: if (player?.dualSwapped == true) dual.first else dual.second
                 "${dualText("left")} · ${Lyrics.displayTitle(left.name)}  |  ${dualText("right")} · ${Lyrics.displayTitle(right.name)}"
             } else currentLine ?: effectiveStatus
-        val album = currentItem?.album?.takeUnless { it.isBlank() || it in listOf("未知专辑", "<unknown>") }.orEmpty()
         (playerBar.findViewWithTag<TextView>("playerStatus"))?.let { subtitle ->
             val newText = if (isLive) SpannableString(statusLine).apply {
                 setSpan(ForegroundColorSpan(if (dark) 0xff66d990.toInt() else 0xff168345.toInt()), 0, "● LIVE".length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            } else if (playing && currentLine == null)
-                playbackStatusWithInfo(statusLine, trackTechnicalInfo, album) else statusLine
+            } else statusLine
             val oldColor = (subtitle.text as? Spanned)?.getSpans(0, subtitle.text.length, ForegroundColorSpan::class.java)?.firstOrNull()?.foregroundColor
             val newColor = (newText as? Spanned)?.getSpans(0, newText.length, ForegroundColorSpan::class.java)?.firstOrNull()?.foregroundColor
             if (!android.text.TextUtils.equals(subtitle.text, newText) || oldColor != newColor) subtitle.text = newText
-            val showingCaption = isLive && asrTranscript.isNotBlank()
-            val lines = if (showingCaption) 2 else 1
-            if (subtitle.maxLines != lines) {
-                subtitle.textSize = if (showingCaption) 12f else 11f
-                subtitle.isSingleLine = !showingCaption
-                subtitle.maxLines = lines
-                subtitle.ellipsize = if (showingCaption) null else android.text.TextUtils.TruncateAt.MARQUEE
-            }
         }
         recordingLabel.visibility = if (recordingKind.isEmpty()) View.GONE else View.VISIBLE
         val recordingText = if (recordingKind.isEmpty()) "" else "● REC ${time((SystemClock.elapsedRealtime() - recordingStartedAt) / 1000.0)}"
         if (recordingLabel.text != recordingText) recordingLabel.text = recordingText
         recordingLabel.setTextColor(0xffff5d5d.toInt())
         if (isViewReady(this@refreshPlayback::liveTimeline)) {
-            seek.visibility = if (isLive) View.GONE else View.VISIBLE
+            seek.visibility = if (isLive) View.INVISIBLE else View.VISIBLE
+            seek.isEnabled = !isLive
+            playerBar.findViewWithTag<TextView>("miniLiveStatus")?.let { live ->
+                live.visibility = if (isLive) View.VISIBLE else View.GONE
+                live.text = effectiveStatus
+            }
             currentTime.visibility = if (isLive) View.GONE else View.VISIBLE
             durationTime.visibility = if (isLive) View.GONE else View.VISIBLE
             liveTimeline.visibility = View.GONE
@@ -551,19 +648,28 @@ internal fun MainActivity.refreshPlayback() {
         }
         if (isViewReady(this@refreshPlayback::favoriteButton)) {
             favoriteButton.background = null
-            favoriteButton.imageTintList = null
             val item = currentItem
-            val canFavorite = !isLive && item != null && item.uri.isNotBlank()
-            favoriteButton.visibility = if (canFavorite) View.VISIBLE else View.GONE
+            val canFavorite = if (isLive) currentStationId.isNotBlank() else item != null && item.uri.isNotBlank()
+            favoriteButton.visibility = View.VISIBLE
+            favoriteButton.isEnabled = canFavorite
+            favoriteButton.alpha = if (canFavorite) 1f else 0.4f
             if (canFavorite && item != null) {
-                val favorite = musicStore.isFavorite(item.id)
+                val favorite = if (isLive) {
+                    val pinned = runCatching { org.json.JSONArray(preferences.getString("pinnedRadioStations", "[]")) }
+                        .getOrDefault(org.json.JSONArray())
+                    (0 until pinned.length()).any { pinned.optString(it) == currentStationId }
+                } else musicStore.isFavorite(item.id)
                 val color = if (favorite) 0xffff5c7a.toInt() else palette.controlText
                 val appearance = favorite to color
                 if (favoriteButton.tag != appearance) {
-                    favoriteButton.setImageDrawable(j5i.spatial8d.ui.HeartDrawable(favorite, color))
+                    favoriteButton.setImageResource(if (favorite)
+                        j5i.spatial8d.R.drawable.ic_mini_heart_filled else j5i.spatial8d.R.drawable.ic_mini_heart)
+                    favoriteButton.imageTintList = ColorStateList.valueOf(color)
                     favoriteButton.tag = appearance
                 }
-                favoriteButton.contentDescription = t(if (favorite) "ui.favorite.remove" else "ui.favorite.add")
+                favoriteButton.contentDescription = t(if (isLive) {
+                    if (favorite) "source.radio.unpin" else "source.radio.pin"
+                } else if (favorite) "ui.favorite.remove" else "ui.favorite.add")
             }
         }
         if (!seeking) seek.progress = if (player?.duration ?: 0.0 > 0)
@@ -575,15 +681,25 @@ internal fun MainActivity.refreshPlayback() {
         // 应用图标旋转（约 30 秒一圈），跟随播放状态。
         if (playing) disc.rotation = (SystemClock.uptimeMillis() / 83f) % 360f
         refreshCover()
-        (transportRow.getChildAt(0) as? LinearLayout)?.let {
-            val icon = (it.getChildAt(0) as? ImageButton) ?: return@let
+        miniLoopButton?.let { icon ->
             icon.setImageResource(when (currentMode()) {
-                PlayMode.LOOP_ONE -> j5i.spatial8d.R.drawable.ic_loop1
-                PlayMode.SHUFFLE -> j5i.spatial8d.R.drawable.ic_shuffle
-                else -> j5i.spatial8d.R.drawable.ic_loop
+                PlayMode.LOOP_ONE -> j5i.spatial8d.R.drawable.ic_mini_loop1
+                PlayMode.SHUFFLE -> j5i.spatial8d.R.drawable.ic_mini_shuffle
+                else -> j5i.spatial8d.R.drawable.ic_mini_loop
             })
-            icon.contentDescription = modeText()
+            if (isLive) icon.setImageResource(j5i.spatial8d.R.drawable.ic_mini_loop)
+            icon.contentDescription = if (isLive) t("live.lines") else modeText()
+            icon.isEnabled = !isLive || radioSources.isNotEmpty()
+            icon.alpha = if (icon.isEnabled) 1f else 0.4f
         }
+        playerBar.findViewWithTag<ImageButton>("miniQueue")?.contentDescription =
+            t(if (isLive) "fm" else "player.song_list")
+        playerPage?.refresh()
+        homeQueuePanel?.refresh()
+        refreshHomeVisualLabel()
+        root.findViewWithTag<TextView>("homeEqualizerPreset")?.text =
+            "${equalizer.presetName} ▾"
+        equalizer.sync(service?.player, service?.radio)
     }
 
 internal fun MainActivity.applyPreset() {
@@ -667,7 +783,10 @@ internal fun MainActivity.togglePlaylist() {
 internal fun MainActivity.showVisualizerSheet() {
         if (drivingDialog?.isShowing == true) return
         if (visualizerDialog?.isShowing == true) { visualizerDialog?.dismiss(); return }
+        rememberCurrentFullscreenHost(visualizerView)
+        setPageSwipeEnabled(false)
         (visualizerView.parent as? ViewGroup)?.removeView(visualizerView)
+        visualizerView.compact = false
         visualizerView.fullScreen = true
         visualizerView.visibility = View.VISIBLE
         popupVisualizer = visualizerView
@@ -678,9 +797,13 @@ internal fun MainActivity.showVisualizerSheet() {
         dialog.setOnDismissListener {
             popupVisualizer = null
             (visualizerView.parent as? ViewGroup)?.removeView(visualizerView)
-            curveContent.addView(visualizerView, FrameLayout.LayoutParams(-1, -1))
+            restoreFullscreenHost(visualizerView)
             visualizerView.fullScreen = false
+            visualizerView.compact = true
             visualizerView.visibility = if (curvePanel != 4) View.VISIBLE else View.GONE
+            setPageSwipeEnabled(!isPlayerPageVisible())
+            homeQueuePanel?.scrollToCurrent()
+            showHomeVisualControls(2600L)
         }
         visualizerDialog = dialog
         dialog.show()
@@ -691,6 +814,8 @@ internal fun MainActivity.showLyricsFullScreen() {
         lyricsFullscreenDialog?.dismiss()
         return
     }
+    rememberCurrentFullscreenHost(lyricsView)
+    setPageSwipeEnabled(false)
     (lyricsView.parent as? ViewGroup)?.removeView(lyricsView)
     lyricsView.dark = dark
     lyricsView.fullScreen = true
@@ -724,10 +849,12 @@ internal fun MainActivity.showLyricsFullScreen() {
     }
     dialog.setOnDismissListener {
         (lyricsView.parent as? ViewGroup)?.removeView(lyricsView)
-        curveContent.addView(lyricsView, FrameLayout.LayoutParams(-1, -1))
+        restoreFullscreenHost(lyricsView)
         lyricsView.fullScreen = false
-        lyricsView.visibility = if (curvePanel == 4) View.VISIBLE else View.GONE
+        lyricsView.visibility = if (curvePanel == 4 || playerPage?.containsLyrics(lyricsView) == true) View.VISIBLE else View.GONE
         lyricsFullscreenDialog = null
+        setPageSwipeEnabled(!isPlayerPageVisible())
+        homeQueuePanel?.scrollToCurrent()
     }
     lyricsFullscreenDialog = dialog
     dialog.show()
@@ -835,7 +962,7 @@ internal fun MainActivity.navbar(): LinearLayout {
             setPadding(ThemeUi.dp(this@navbar, 10f), 0, ThemeUi.dp(this@navbar, 10f), 0)
             setBackgroundColor(palette.background)
             tag = "navbar"
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ThemeUi.dp(this@navbar, 52f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ThemeUi.dp(this@navbar, 40f))
         }
         bar.addView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -851,7 +978,6 @@ internal fun MainActivity.navbar(): LinearLayout {
                     setOnClickListener { showInfoSheet() }
                 })
             })
-            addView(ThemeUi.text(this@navbar, t("app.subtitle"), 10f, palette, role = ThemeUi.ROLE_FAINT))
         }.apply {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
@@ -860,24 +986,6 @@ internal fun MainActivity.navbar(): LinearLayout {
             setPadding(ThemeUi.dp(this@navbar, 8f), 0, ThemeUi.dp(this@navbar, 8f), 0)
             setOnClickListener { action() }
         }
-        onlineButton = navButton(t("library")) { showSourceSheet(true) }.apply {
-            visibility = if (onlineUnlocked) View.VISIBLE else View.GONE
-            layoutParams = LinearLayout.LayoutParams(-2, ThemeUi.dp(this@navbar, 30f)).apply { leftMargin = ThemeUi.dp(this@navbar, 4f) }
-        }
-        fmButton = navButton("FM") { showSourceSheet(false) }.apply {
-            visibility = if (fmUnlocked) View.VISIBLE else View.GONE
-            layoutParams = LinearLayout.LayoutParams(-2, ThemeUi.dp(this@navbar, 30f)).apply { leftMargin = ThemeUi.dp(this@navbar, 4f) }
-        }
-        bar.addView(ImageButton(this).apply {
-            setImageResource(android.R.drawable.ic_menu_view)
-            scaleType = ImageView.ScaleType.CENTER_INSIDE
-            imageTintList = ColorStateList.valueOf(palette.controlText)
-            background = ThemeUi.bgDrawable(this@navbar, palette.control, 15f)
-            setPadding(ThemeUi.dp(this@navbar, 6f), 0, ThemeUi.dp(this@navbar, 6f), 0)
-            contentDescription = t("live.tv")
-            layoutParams = LinearLayout.LayoutParams(ThemeUi.dp(this@navbar, 30f), ThemeUi.dp(this@navbar, 30f)).apply { leftMargin = ThemeUi.dp(this@navbar, 4f) }
-            setOnClickListener { showTvLive() }
-        })
         bar.addView(ImageButton(this).apply {
             setImageResource(j5i.spatial8d.R.drawable.ic_driving)
             scaleType = ImageView.ScaleType.CENTER_INSIDE
@@ -923,7 +1031,7 @@ internal fun MainActivity.nowPlayingBar(): LinearLayout {
         val meta = ThemeUi.row(this)
         disc = ImageView(this).apply {
             // 透明圆形应用图标：深浅模式下不再依赖 tint 或背景。
-            setImageResource(j5i.spatial8d.R.drawable.ic_app_round_xxxhdpi)
+            setImageResource(j5i.spatial8d.R.drawable.ic_app_round)
             imageTintList = null
             scaleType = ImageView.ScaleType.CENTER_INSIDE
             setPadding(0, 0, 0, 0)
@@ -931,7 +1039,7 @@ internal fun MainActivity.nowPlayingBar(): LinearLayout {
             contentDescription = t("playlist")
             layoutParams = LinearLayout.LayoutParams(ThemeUi.dp(this@nowPlayingBar, 48f), ThemeUi.dp(this@nowPlayingBar, 48f))
         }
-        disc.setOnClickListener { showPlaylist() }
+        disc.setOnClickListener { openPlayerPage() }
         disc.setOnLongClickListener { showCoverActions(); true }
         meta.addView(disc)
         songTitle = ThemeUi.text(this, t("ui.audio.unloaded"), 14f, palette, bold = true).apply {
@@ -1015,13 +1123,6 @@ internal fun MainActivity.nowPlayingBar(): LinearLayout {
         }
         val actions = ThemeUi.row(this)
         actions.addView(favoriteButton)
-        actions.addView(ThemeUi.text(this, t("source.radio.schedule"), 12f, palette, role = ThemeUi.ROLE_ACCENT).apply {
-            tag = "radioSchedule"
-            gravity = Gravity.CENTER
-            contentDescription = t("ui.schedule.open")
-            setPadding(ThemeUi.dp(this@nowPlayingBar, 8f), 0, ThemeUi.dp(this@nowPlayingBar, 8f), 0)
-            setOnClickListener { openCurrentRadioSchedule() }
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ThemeUi.dp(this, 48f)))
         exportButton = ImageButton(this).apply {
             background = null
             scaleType = ImageView.ScaleType.CENTER_INSIDE
@@ -1033,6 +1134,12 @@ internal fun MainActivity.nowPlayingBar(): LinearLayout {
             }
         }
         actions.addView(exportButton)
+        actions.addView(ThemeUi.text(this, "⋯", 18f, palette, role = ThemeUi.ROLE_ACCENT).apply {
+            gravity = Gravity.CENTER
+            contentDescription = t("player.more")
+            setPadding(ThemeUi.dp(this@nowPlayingBar, 8f), 0, ThemeUi.dp(this@nowPlayingBar, 4f), 0)
+            setOnClickListener { showMiniPlayerMoreSheet() }
+        })
         meta.addView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL

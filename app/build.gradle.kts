@@ -42,7 +42,7 @@ android {
         targetSdk = 34
         // yyMMddHH + 当小时发布序号，例如 261104101；九位数始终处于 Int 范围。
         versionCode = 1
-        versionName = "3.3.0"
+        versionName = "3.3.5"
         buildConfigField("boolean", "WITH_ASR", withAsr.toString())
         ndk { abiFilters += listOf("arm64-v8a") }
     }
@@ -74,6 +74,7 @@ dependencies {
     else compileOnly("com.github.k2-fsa.sherpa-onnx:sherpa-onnx:v1.13.8")
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.appcompat:appcompat:1.7.0")
+    implementation("androidx.viewpager2:viewpager2:1.1.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.squareup:gifencoder:0.10.1")
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")

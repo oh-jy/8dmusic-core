@@ -140,6 +140,14 @@ class SpatialPlayer(context: Context) {
     private var remoteDurationSec = 0.0
     private var sampleRate = 44100
     private var track: AudioTrack? = null
+    internal val audioSessionId: Int get() = track?.audioSessionId ?: -1
+    @Volatile private var equalizerGains = IntArray(5)
+    internal fun setEqualizerGains(gains: IntArray) {
+        val next = gains.copyOf(5)
+        if (next.contentEquals(equalizerGains)) return
+        equalizerGains = next
+        Log.i("8DEqualizer", "apply gains=${next.joinToString(",")}")
+    }
     @Volatile private var cache: RenderCache? = null
     private var prepared = false
     private var paused = true
@@ -412,6 +420,7 @@ class SpatialPlayer(context: Context) {
         try {
             val output = ByteArray(OUTPUT_CHUNK * 4)
             val swapFader = DualSwapFader(sampleRate, fadeMillis = 40)
+            val softwareEqualizer = SoftwareEqualizer()
             while (own == generation && prepared) {
                 if (paused) { Thread.sleep(12); continue }
                 if (reverse && decoded?.isDiskBacked == true) {
@@ -455,6 +464,8 @@ class SpatialPlayer(context: Context) {
                     }
                     publishDualSwap(manual xor timeline.swappedAt(firstFrame.toLong()))
                 }
+                val gains = equalizerGains
+                softwareEqualizer.process(output, count, sampleRate, gains)
                 var written = 0
                 while (written < count * 4 && own == generation && !paused) {
                     val n = synchronized(trackLock) {

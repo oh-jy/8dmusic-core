@@ -14,8 +14,18 @@ import j5i.spatial8d.ui.ThemeUi
 
 internal fun MainActivity.dualText(key: String) = t("dual.$key")
 
-internal fun MainActivity.showDualMode() {
-    val player = service?.player ?: return
+internal fun MainActivity.showDualMode(retry: Boolean = true) {
+    val player = service?.player
+    if (player == null) {
+        if (retry) {
+            toast(dualText("preparing"))
+            startService(android.content.Intent(this, j5i.spatial8d.audio.PlaybackService::class.java))
+            main.postDelayed({ if (!isFinishing && !isDestroyed) showDualMode(retry = false) }, 350L)
+        } else {
+            toast(dualText("unavailable"))
+        }
+        return
+    }
     val available = songs.filterNot { it.isOnlineAudio() }
     if (available.isEmpty()) { toast(dualText("empty")); return }
     val active = service?.dualTracks

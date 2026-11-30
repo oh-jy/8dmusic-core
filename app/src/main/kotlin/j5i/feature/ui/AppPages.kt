@@ -1,0 +1,77 @@
+package j5i.spatial8d.feature.ui
+
+import android.content.Context
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import androidx.recyclerview.widget.RecyclerView
+import androidx.viewpager2.widget.ViewPager2
+import j5i.spatial8d.ui.ThemeUi
+
+internal enum class AppPage(val label: String) {
+    HOME("首页"),
+    FM("FM"),
+    ONLINE("在线音频"),
+    VIDEO("在线视频")
+}
+
+internal class AppPageHost(context: Context) : FrameLayout(context) {
+    internal var currentPage = AppPage.HOME
+    internal var pageChangeListener: ((AppPage) -> Unit)? = null
+
+    private val pageViews = mutableMapOf<AppPage, View>()
+    private val pager = ViewPager2(context)
+    private val pagerAdapter = object : RecyclerView.Adapter<PageHolder>() {
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): PageHolder =
+            PageHolder(FrameLayout(parent.context).apply {
+                layoutParams = FrameLayout.LayoutParams(-1, -1)
+            })
+
+        override fun onBindViewHolder(holder: PageHolder, position: Int) {
+            val page = AppPage.entries[position]
+            val view = pageViews[page] ?: return
+            val container = holder.itemView as ViewGroup
+            container.removeAllViews()
+            (view.parent as? ViewGroup)?.removeView(view)
+            container.addView(view, FrameLayout.LayoutParams(-1, -1))
+        }
+
+        override fun getItemCount(): Int = AppPage.entries.size
+    }
+
+    init {
+        setBackgroundColor(android.graphics.Color.TRANSPARENT)
+        pager.adapter = pagerAdapter
+        pager.registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
+            override fun onPageSelected(position: Int) {
+                currentPage = AppPage.entries[position]
+                pageChangeListener?.invoke(currentPage)
+            }
+        })
+        addView(pager, FrameLayout.LayoutParams(-1, -1))
+    }
+
+    fun register(page: AppPage, view: View) {
+        if (page != AppPage.HOME) {
+            view.setBackgroundColor(android.graphics.Color.TRANSPARENT)
+            view.setPadding(ThemeUi.dp(context, 10f), ThemeUi.dp(context, 6f), ThemeUi.dp(context, 10f), 0)
+        }
+        pageViews[page] = view
+        pagerAdapter.notifyDataSetChanged()
+    }
+
+    fun view(page: AppPage): View? = pageViews[page]
+
+    fun switchTo(page: AppPage, animate: Boolean = true) {
+        if (page == currentPage) return
+        currentPage = page
+        pager.setCurrentItem(AppPage.entries.indexOf(page), animate)
+        pageChangeListener?.invoke(page)
+    }
+
+    fun setSwipeEnabled(enabled: Boolean) {
+        pager.isUserInputEnabled = enabled
+    }
+
+    internal class PageHolder(view: View) : RecyclerView.ViewHolder(view)
+}

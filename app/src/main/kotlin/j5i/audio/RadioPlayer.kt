@@ -65,6 +65,9 @@ class RadioPlayer(private val context: android.content.Context, private val prob
     private val trackLock = Any()
     private var renderer = 0L
     private val rendererLock = Any()
+    @Volatile private var equalizerGains = IntArray(5)
+    private val softwareEqualizer = SoftwareEqualizer()
+    internal fun setEqualizerGains(gains: IntArray) { equalizerGains = gains.copyOf(5) }
     private var recorder: PcmWavRecorder? = null
     // FM 与 UTS 一样使用持续 SpaceEngine，而不是本地整轨渲染的淡出/输出限幅链。
     private var engine: SpaceEngine? = null
@@ -434,7 +437,11 @@ class RadioPlayer(private val context: android.content.Context, private val prob
             if (paused) { Thread.sleep(15); continue }
             val frames = minOf(CHUNK, (pcm.size - offset) / bpf)
             val chunk = if (offset == 0 && frames * bpf == pcm.size) pcm else pcm.copyOfRange(offset, offset + frames * bpf)
-            val output = synchronized(rendererLock) { renderChunk(chunk, bpf, channels, floating, frames) }
+            val output = synchronized(rendererLock) {
+                renderChunk(chunk, bpf, channels, floating, frames).also {
+                    softwareEqualizer.process(it, frames, sampleRate, equalizerGains)
+                }
+            }
             if (playedFrames == 0L) android.util.Log.i("8DRadio", "dsp first chunk frames=$frames")
             val audio = track ?: return
             var written = 0

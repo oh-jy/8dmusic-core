@@ -353,20 +353,7 @@ internal fun MainActivity.importPluginLogin(id: String, uri: android.net.Uri) {
 
 private fun MainActivity.savePluginCookie(id: String, raw: String) {
     val normalized = j5i.spatial8d.provider.ProviderCookie.normalize(raw)
-    val fields = normalized.split(';').mapNotNull {
-        val split = it.trim().indexOf('=')
-        if (split <= 0) null else it.trim().substring(0, split) to it.trim().substring(split + 1)
-    }.toMap()
-    fun has(key: String) = fields[key]?.isNotBlank() == true
-    val valid = when (id) {
-        "platform.qq" -> has("qqmusic_key") && (has("wxuin") || has("uin"))
-        "platform.bilibili" -> has("SESSDATA")
-        "platform.netease" -> has("MUSIC_U")
-        "platform.kugou" -> has("KugooID") || has("KugooSID")
-        else -> fields.isNotEmpty()
-    }
-    require(valid) { t("plugin.login.missing_fields") }
-    val cookie = fields.entries.joinToString("; ") { "${it.key}=${it.value}" }
-    ProviderCredentials(this).save(id, cookie)
-    j5i.spatial8d.provider.ProviderLoginBackup.save(this, id, cookie)
+    require(j5i.spatial8d.provider.ProviderLogin.hasCredentials(id, normalized)) { t("plugin.login.missing_fields") }
+    ProviderCredentials(this).save(id, normalized)
+    j5i.spatial8d.provider.ProviderLoginBackup.save(this, id, normalized)
 }

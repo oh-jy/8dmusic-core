@@ -1,6 +1,13 @@
 package j5i.spatial8d.ui
 
 import android.app.Dialog
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.Gravity
@@ -8,57 +15,51 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
-import android.view.ViewConfiguration
+import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
+import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.content.Intent
-import android.content.pm.PackageManager
-import android.graphics.Canvas
-import android.graphics.Paint
-import android.graphics.RectF
-import android.os.Build
-import android.provider.Settings
-import android.net.Uri
-import androidx.core.content.ContextCompat
 import android.widget.TextView
-import android.widget.ImageButton
 import android.widget.Toast
+import androidx.core.content.ContextCompat
 import j5i.spatial8d.data.FAVORITES_INDEX
-import j5i.spatial8d.data.FAVORITES_NAME
 import j5i.spatial8d.data.MusicItem
 import j5i.spatial8d.data.MusicStore
-import kotlin.math.abs
 
-/** 底部播放列表：过滤、排序、自建列表和权限引导均操作 MusicStore 的同一份状态。 */
+/**
+ * 本地歌曲列表：底部弹窗和首页“本地歌曲”页签共用同一套列表与操作。
+ * 弹窗只保留本地歌曲，FM 与在线内容由独立页面承接。
+ */
 class PlaylistDialog(
     private val context: android.content.Context,
     private val store: MusicStore,
-    private val dark: Boolean,
-    private val currentId: Long,
+    private var dark: Boolean,
+    private var currentId: Long,
     private val onPlay: (MusicItem) -> Unit,
     private val onChanged: (List<MusicItem>) -> Unit,
     private var source: List<MusicItem>,
-    private val initialTab: Int = 0,
-    private val onOnlineSearch: (String, Boolean) -> Unit = { _, _ -> },
-    private val onSourceTab: (Int, LinearLayout, Dialog) -> Unit = { _, _, _ -> }
+    private val onSearchOnline: (String, Boolean) -> Unit = { _, _ -> },
+    private val embedded: Boolean = false
 ) {
+    private val compact = embedded
     private var dialog: Dialog? = null
     private val p get() = ThemeUi.palette(dark)
     private lateinit var root: LinearLayout
-    private lateinit var localBody: LinearLayout
-    private lateinit var sourceBody: LinearLayout
-    private lateinit var sourceTabs: LinearLayout
     private lateinit var list: LinearLayout
     private lateinit var listScroll: ScrollView
     private lateinit var tabs: LinearLayout
     private lateinit var count: TextView
     private lateinit var status: TextView
-    private lateinit var sortRow: LinearLayout
+    private lateinit var sortButton: Button
+    private lateinit var locate: TextView
     private lateinit var search: EditText
-    private lateinit var saveButton: View
+    private lateinit var filterArea: LinearLayout
+    private lateinit var filterToggle: TextView
+    private lateinit var saveButton: Button
+    private lateinit var cleanupButton: Button
     private var songs = emptyList<MusicItem>()
     private var dragging = -1
     private var dragTarget = -1
@@ -86,17 +87,15 @@ class PlaylistDialog(
         }
     }
     private var saveOpen = false
-    private var selectedSourceTab = 0
     private var reorderMode = false
-    private lateinit var recordButton: View
-    private lateinit var cleanupButton: View
+    private var filtersExpanded = !embedded
     private fun t(key: String) = AppLanguage.text(context, key)
 
     fun isShowing(): Boolean = dialog?.isShowing == true
 
     fun dismiss() {
         resetDrag()
-        dialog?.dismiss()
+        if (!embedded) dialog?.dismiss()
     }
 
     fun refreshContent() {
@@ -104,125 +103,154 @@ class PlaylistDialog(
     }
 
     fun relayout() {
-        dialog?.takeIf { it.isShowing }?.let { ThemeUi.layoutSheet(it) }
+        if (!embedded) dialog?.takeIf { it.isShowing }?.let { ThemeUi.layoutSheet(it) }
+    }
+
+    fun content(): View {
+        if (!::root.isInitialized) buildContent()
+        return root
+    }
+
+    fun updateLibrary(items: List<MusicItem>, playingId: Long, isDark: Boolean = dark) {
+        source = items
+        currentId = playingId
+        dark = isDark
+        if (::root.isInitialized) refresh(scrollToPlaying = false)
+    }
+
+    fun currentSongs(): List<MusicItem> = songs
+
+    fun scrollToCurrent(quiet: Boolean = false) {
+        scrollToCurrentRow(quiet = quiet)
     }
 
     fun show() {
-        dialog = createDialog().also {
-            it.show()
-            ThemeUi.layoutSheet(it)
+        if (embedded) return
+        if (!::root.isInitialized) buildContent()
+        dialog = Dialog(context).apply {
+            setContentView(root, ViewGroup.LayoutParams(-1, -1))
+            window?.setBackgroundDrawable(null)
+            window?.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            window?.setDimAmount(0.45f)
+            window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         }
-        if (initialTab in 1..2) selectSourceTab(initialTab)
+        dialog?.show()
+        dialog?.let { ThemeUi.layoutSheet(it) }
     }
 
     private fun close() {
         resetDrag()
-        dialog?.dismiss()
+        if (!embedded) dialog?.dismiss()
     }
 
-    private fun createDialog(): Dialog {
+    private fun buildContent() {
         val c = context
-        root = object : LinearLayout(c) {
-            private var downX = 0f
-            private var downY = 0f
-            private var horizontalChild = false
-            private val slop = ViewConfiguration.get(c).scaledTouchSlop
-
-            private fun hasHorizontalScroller(view: View, x: Float, y: Float): Boolean {
-                if (view.visibility != View.VISIBLE || x < 0 || y < 0 || x >= view.width || y >= view.height) return false
-                if (view is HorizontalScrollView) return true
-                if (view is ViewGroup) for (index in view.childCount - 1 downTo 0) {
-                    val child = view.getChildAt(index)
-                    if (hasHorizontalScroller(child, x + view.scrollX - child.left, y + view.scrollY - child.top)) return true
-                }
-                return false
-            }
-
-            override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
-                when (event.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> {
-                        downX = event.x; downY = event.y
-                        horizontalChild = hasHorizontalScroller(this, downX, downY)
-                    }
-                    MotionEvent.ACTION_MOVE -> if (!horizontalChild && dragging < 0 &&
-                        abs(event.x - downX) > slop * 2 && abs(event.x - downX) > abs(event.y - downY) * 1.5f) return true
-                }
-                return super.onInterceptTouchEvent(event)
-            }
-
-            override fun onTouchEvent(event: MotionEvent): Boolean {
-                if (event.actionMasked == MotionEvent.ACTION_UP) {
-                    val distance = event.x - downX
-                    if (abs(distance) >= dp(72) && abs(distance) > abs(event.y - downY) * 1.5f) {
-                        selectSourceTab((selectedSourceTab + if (distance > 0) 1 else 2) % 3)
-                    }
-                }
-                return true
-            }
-        }.apply {
+        root = LinearLayout(c).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), 0, dp(14), dp(12))
-            background = ThemeUi.bgDrawable(c, p.surface, 18f)
+            if (!embedded) {
+                setPadding(gap(12), 0, gap(12), gap(12))
+                background = ThemeUi.bgDrawable(c, p.surface, 18f)
+            }
         }
-        root.addView(FrameLayout(c).apply {
-            layoutParams = LinearLayout.LayoutParams(-1, dp(22))
-            addView(View(c).apply {
-                background = ThemeUi.bgDrawable(c, if (dark) 0xff4a4f57.toInt() else 0xffd5d9df.toInt(), 2f)
-                layoutParams = FrameLayout.LayoutParams(dp(36), dp(4), Gravity.CENTER)
+        if (!embedded) {
+            root.addView(FrameLayout(c).apply {
+                layoutParams = LinearLayout.LayoutParams(-1, dp(22))
+                addView(View(c).apply {
+                    background = ThemeUi.bgDrawable(c, if (dark) 0xff4a4f57.toInt() else 0xffd5d9df.toInt(), 2f)
+                    layoutParams = FrameLayout.LayoutParams(dp(36), dp(4), Gravity.CENTER)
+                })
+                setOnClickListener { close() }
             })
-            setOnClickListener { close() }
-        })
-        sourceTabs = ThemeUi.row(c)
-        root.addView(sourceTabs)
-        localBody = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
-        sourceBody = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
-        root.addView(localBody, LinearLayout.LayoutParams(-1, 0, 1f))
-        root.addView(sourceBody, LinearLayout.LayoutParams(-1, 0, 1f))
-        renderSourceTabs(0)
-        count = ThemeUi.text(c, "", 11f, p, role = ThemeUi.ROLE_SUB)
+        }
         tabs = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL }
-        localBody.addView(ThemeUi.row(c).apply {
-            addView(HorizontalScrollView(c).apply {
+        if (!compact) {
+            root.addView(HorizontalScrollView(c).apply {
                 isHorizontalScrollBarEnabled = false
                 addView(tabs)
-                layoutParams = LinearLayout.LayoutParams(0, dp(40), 1f)
+                layoutParams = LinearLayout.LayoutParams(-1, dp(40))
             })
-            saveButton = button(t("playlist.save")) { toggleSave() }
-            addView(saveButton)
-            addView(count)
-            recordButton = button(t("playlist.record")) { (context as? PlaylistHost)?.toggleMicRecording() }
-            addView(recordButton)
-            cleanupButton = button(t("playlist.clear_online")) { (context as? PlaylistHost)?.pruneOnlineReferences() }
-            addView(cleanupButton)
-            addView(button(t("scan")) { (context as? PlaylistHost)?.scanMusic(); close() })
-        })
+        }
+        val actions = LinearLayout(c).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        count = ThemeUi.text(c, "", ThemeUi.TEXT_META, p, role = ThemeUi.ROLE_SUB).apply {
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setPadding(gap(6), gap(2), gap(4), gap(2))
+        }
+        saveButton = actionChip(t("playlist.save")) { toggleSave() }
+        cleanupButton = actionChip(t("playlist.clear_online")) { (context as? PlaylistHost)?.pruneOnlineReferences() }
+        if (!compact) {
+            actions.addView(saveButton)
+            actions.addView(cleanupButton)
+            root.addView(HorizontalScrollView(c).apply {
+                isHorizontalScrollBarEnabled = false
+                addView(actions)
+                layoutParams = LinearLayout.LayoutParams(-1, -2)
+            })
+        }
+        sortButton = actionChip("${t("playlist.sort")} ⌄") { showSortOptions() }.apply {
+            setSingleLine()
+        }
+        filterToggle = ThemeUi.text(c, "", ThemeUi.TEXT_META, p, role = ThemeUi.ROLE_SUB).apply {
+            gravity = Gravity.CENTER
+            setSingleLine()
+            setPadding(gap(8), 0, gap(8), 0)
+            setOnClickListener {
+                filtersExpanded = !filtersExpanded
+                applyFilterVisibility()
+            }
+        }
+        locate = locateButton()
+        root.addView(ThemeUi.row(c).apply {
+            addView(sortButton)
+            addView(count, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(filterToggle, LinearLayout.LayoutParams(-2, ThemeUi.controlHeight(c)))
+            addView(locate)
+        }, LinearLayout.LayoutParams(-1, -2))
         search = ThemeUi.input(c, p, t("playlist.filter")).apply {
+            textSize = ThemeUi.TEXT_BODY
             setText(store.query)
             addTextChangedListener(object : TextWatcher {
-                override fun afterTextChanged(s: Editable?) { store.query = s.toString(); refresh() }
+                override fun afterTextChanged(s: Editable?) {
+                    store.query = s.toString()
+                    refresh()
+                }
+
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
             })
         }
-        localBody.addView(search)
-        sortRow = ThemeUi.row(c)
-        localBody.addView(sortRow)
+        filterArea = LinearLayout(c).apply {
+            orientation = LinearLayout.VERTICAL
+            if (compact) {
+                addView(LinearLayout(c).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    addView(saveButton)
+                    addView(cleanupButton)
+                })
+            }
+            addView(search)
+        }
+        root.addView(filterArea)
         list = DropIndicatorList(c, this).apply { orientation = LinearLayout.VERTICAL }
-        // 在子 View 上层画插入线；拖动时其他行让位，拖动的行随手移动。
         list.setWillNotDraw(false)
-        val needsPermission = !hasAudioPermission()
-        if (needsPermission) {
-            // 无权限也保留手动添加入口；引导按钮与系统设置都可操作。
+        if (!hasAudioPermission()) {
             list.addView(LinearLayout(c).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
                 setPadding(dp(18), dp(36), dp(18), dp(24))
-                addView(ThemeUi.text(c, t("playlist.permission"), 13f, p, bold = true))
-                addView(ThemeUi.text(c, t("playlist.permission.hint"), 11f, p, role = ThemeUi.ROLE_SUB))
+                addView(ThemeUi.text(c, t("playlist.permission"), if (compact) 12f else 13f, p, bold = true))
+                addView(ThemeUi.text(c, t("playlist.permission.hint"), if (compact) 10f else 11f, p, role = ThemeUi.ROLE_SUB))
                 addView(ThemeUi.row(c).apply {
                     gravity = Gravity.CENTER
-                    addView(button(t("playlist.permission.retry")) { (context as? PlaylistHost)?.scanMusic(); dismiss() })
-                    addView(button(t("playlist.permission.settings")) {
+                    addView(inlineButton(t("playlist.permission.retry")) {
+                        (context as? PlaylistHost)?.scanMusic()
+                        if (!embedded) dismiss()
+                    })
+                    addView(inlineButton(t("playlist.permission.settings")) {
                         context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                             android.net.Uri.parse("package:${context.packageName}")))
                     })
@@ -233,39 +261,26 @@ class PlaylistDialog(
             layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
             addView(list)
         }
-        localBody.addView(listScroll)
-        status = ThemeUi.text(c, t("playlist.instructions"), 11f, p, role = ThemeUi.ROLE_SUB)
-        localBody.addView(status)
-        refresh(scrollToPlaying = true)
-        return Dialog(c).apply {
-            setContentView(root, ViewGroup.LayoutParams(-1, -1))
-            window?.setBackgroundDrawable(null)
-            window?.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-            window?.setDimAmount(0.45f)
-            window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        root.addView(listScroll)
+        status = ThemeUi.text(c, t("playlist.instructions"), ThemeUi.TEXT_META, p, role = ThemeUi.ROLE_SUB).apply {
+            if (compact) {
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            }
         }
+        root.addView(status)
+        applyFilterVisibility()
+        refresh(scrollToPlaying = !embedded)
     }
 
-    private fun renderSourceTabs(selected: Int) {
-        sourceTabs.removeAllViews()
-        listOf(t("playlist.local"), "FM", t("playlist.online")).forEachIndexed { index, label ->
-            sourceTabs.addView(chip(label, index == selected) {
-                selectSourceTab(index)
-            }.apply { layoutParams = LinearLayout.LayoutParams(0, dp(42), 1f) })
+    private fun applyFilterVisibility() {
+        if (!::filterArea.isInitialized) return
+        filterArea.visibility = if (filtersExpanded) View.VISIBLE else View.GONE
+        if (::filterToggle.isInitialized) {
+            val active = filtersExpanded || store.query.isNotBlank()
+            filterToggle.text = "${t("playlist.filter.toggle")} ${if (filtersExpanded) "⌃" else "⌄"}"
+            filterToggle.setTextColor(if (active) p.accent else p.sub)
         }
-    }
-
-    private fun selectSourceTab(index: Int) {
-        selectedSourceTab = index
-        localBody.visibility = if (index == 0) View.VISIBLE else View.GONE
-        sourceBody.visibility = if (index == 0) View.GONE else View.VISIBLE
-        renderSourceTabs(index)
-        dialog?.let { onSourceTab(index, sourceBody, it) }
-    }
-
-    private fun searchOnline(query: String, mvOnly: Boolean = false) {
-        onOnlineSearch(query, mvOnly)
-        selectSourceTab(2)
     }
 
     private fun drawInsertionLine(canvas: Canvas) {
@@ -280,79 +295,106 @@ class PlaylistDialog(
         canvas.drawCircle(dp(24).toFloat(), gap, dp(3).toFloat(), paint)
     }
 
-
     private fun refresh(scrollToPlaying: Boolean = true) {
         if (!::list.isInitialized) return
+        if (compact) store.playlistIndex = -1
         songs = store.view(source)
-        if (::recordButton.isInitialized) {
-            (recordButton as? TextView)?.text =
-                t(if ((context as? PlaylistHost)?.isMicRecording() == true) "playlist.record.stop" else "playlist.record")
-        }
-        if (::cleanupButton.isInitialized) {
-            cleanupButton.visibility = if (source.any { it.uri.startsWith("online://") }) View.VISIBLE else View.GONE
-        }
+        cleanupButton.visibility = if (source.any { it.uri.startsWith("online://") }) View.VISIBLE else View.GONE
         saveButton.visibility = if (store.query.isNotBlank() && songs.isNotEmpty()) View.VISIBLE else View.GONE
-        count.text = t("playlist.count").format(if (songs.size == source.size) "${source.size}" else "${songs.size} / ${source.size}")
+        count.text = t("playlist.count").format(
+            if (songs.size == source.size) "${source.size}" else "${songs.size} / ${source.size}"
+        )
         tabs.removeAllViews()
-        tabs.addView(chip(t("playlist.all"), store.playlistIndex == -1) { store.playlistIndex = -1; refresh() })
-        tabs.addView(chip("♥ ${t("playlist.favorites")}", store.playlistIndex == FAVORITES_INDEX) { store.playlistIndex = FAVORITES_INDEX; refresh() })
-        store.playlists.forEachIndexed { index, playlist ->
-            tabs.addView(chip(playlist.name, store.playlistIndex == index) { store.playlistIndex = index; refresh() }.apply {
-                // 内置收藏列表不在 playlists 集合内，只有用户自建列表可删除。
-                setOnLongClickListener {
-                    lateinit var sheet: Dialog
-                    sheet = ThemeUi.showSheet(context, p, t("playlist.delete.title"), t("playlist.delete.confirm").format(playlist.name)) {
-                        addView(sheetButton(t("delete"), ThemeUi.ROLE_ACCENT_FILL) {
-                            sheet.dismiss(); store.deletePlaylist(index); refresh()
-                        })
-                    }
-                    sheet.show()
-                    true
-                }
+        if (!compact) {
+            tabs.addView(chip(t("playlist.all"), store.playlistIndex == -1) {
+                store.playlistIndex = -1
+                refresh()
+            })
+            tabs.addView(chip("♥ ${t("playlist.favorites")}", store.playlistIndex == FAVORITES_INDEX) {
+                store.playlistIndex = FAVORITES_INDEX
+                refresh()
             })
         }
-        sortRow.removeAllViews()
-        val actions = ThemeUi.row(context)
-        actions.addView(ThemeUi.text(context, t("playlist.sort"), 11f, p, role = ThemeUi.ROLE_SUB))
-        listOf("name" to t("sort.name"), "artist" to t("sort.artist"), "duration" to t("sort.duration"), "size" to t("sort.size"), "time" to t("sort.time"), "folder" to t("sort.folder"), "manual" to t("sort.manual")).forEach { (key, label) ->
-            actions.addView(sortOption(label, store.sort == key) { store.setSort(key); refresh() })
+        if (!compact) {
+            store.playlists.forEachIndexed { index, playlist ->
+                tabs.addView(chip(playlist.name, store.playlistIndex == index) {
+                    store.playlistIndex = index
+                    refresh()
+                }.apply {
+                    setOnLongClickListener {
+                        lateinit var sheet: Dialog
+                        sheet = ThemeUi.showSheet(context, p, t("playlist.delete.title"),
+                            t("playlist.delete.confirm").format(playlist.name)) {
+                            addView(sheetButton(t("delete"), ThemeUi.ROLE_ACCENT_FILL) {
+                                sheet.dismiss(); store.deletePlaylist(index); refresh()
+                            })
+                        }
+                        sheet.show()
+                        true
+                    }
+                })
+            }
         }
-        // The trailing action pair remains fixed after Custom in the UTS order row.
-        val trailing = ThemeUi.row(context)
-        if (store.sort != "manual") trailing.addView(chip(if (store.ascending) "↑" else "↓", false) { store.toggleAscending(); refresh() })
-        else trailing.addView(chip(t(if (reorderMode) "playlist.order.finish" else "playlist.order.organize"), false) {
-            reorderMode = !reorderMode
-            status.text = t(if (reorderMode) "playlist.order.hint" else "playlist.order.done")
-            refresh()
-        })
+        sortButton.contentDescription = "${t("playlist.sort")}: ${t("sort.${store.sort}")}" +
+            if (store.sort == "manual") "" else if (store.ascending) " ↑" else " ↓"
+        val localPlaying = (context as? PlaylistHost)?.isLocalMusicPlaying() == true
+        locate.alpha = if (localPlaying) 1f else 0.4f
         list.removeAllViews()
         rowTops.clear()
         songs.forEachIndexed { index, song -> list.addView(row(song, index)) }
         val active = songs.indexOfFirst { it.id == currentId }
-        // 等底部弹层完成布局后再滚动，提前 scrollTo 拿不到有效高度。
-        if (scrollToPlaying && active >= 0) scrollToCurrent(active)
-        if (songs.isEmpty() && hasAudioPermission()) list.addView(ThemeUi.text(context,
-            t(if (store.playlistIndex == FAVORITES_INDEX) "playlist.empty.favorites"
-            else if (source.isEmpty()) "playlist.empty.library" else "playlist.empty.filter"), 12f, p, role = ThemeUi.ROLE_SUB).apply {
-            gravity = Gravity.CENTER; setPadding(dp(16), dp(40), dp(16), dp(40))
-        })
+        if (scrollToPlaying && active >= 0) scrollToCurrentRow(active)
+        if (songs.isEmpty() && hasAudioPermission()) {
+            list.addView(ThemeUi.text(context,
+                t(if (store.playlistIndex == FAVORITES_INDEX) "playlist.empty.favorites"
+                else if (source.isEmpty()) "playlist.empty.library" else "playlist.empty.filter"),
+                if (compact) 11f else 12f, p, role = ThemeUi.ROLE_SUB).apply {
+                gravity = Gravity.CENTER
+                setPadding(dp(16), dp(40), dp(16), dp(40))
+            })
+        }
         if (songs.isEmpty() && store.query.isNotBlank()) {
             list.addView(ThemeUi.button(context, p, t("playlist.search_online"), ThemeUi.ROLE_CONTROL) {
                 searchOnline(store.query.trim())
             })
         }
-        sortRow.addView(HorizontalScrollView(context).apply {
-            isHorizontalScrollBarEnabled = false
-            addView(actions)
-        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        sortRow.addView(trailing)
-        sortRow.addView(locateButton((context as? PlaylistHost)?.isLocalMusicPlaying() == true))
+        applyFilterVisibility()
         onChanged(songs)
     }
 
-    private fun scrollToCurrent(active: Int = songs.indexOfFirst { it.id == currentId }) {
+    private fun showSortOptions() {
+        lateinit var sheet: Dialog
+        sheet = ThemeUi.showSheet(context, p, t("playlist.sort")) {
+            listOf("name", "artist", "duration", "size", "time", "folder", "manual").forEach { key ->
+                addView(sheetButton(t("sort.$key"),
+                    if (store.sort == key) ThemeUi.ROLE_ACCENT_FILL else ThemeUi.ROLE_CONTROL) {
+                    store.setSort(key)
+                    sheet.dismiss()
+                    refresh()
+                })
+            }
+            if (store.sort != "manual") {
+                addView(sheetButton(if (store.ascending) "↑" else "↓", ThemeUi.ROLE_CONTROL) {
+                    store.toggleAscending()
+                    sheet.dismiss()
+                    refresh()
+                })
+            } else {
+                addView(sheetButton(t(if (reorderMode) "playlist.order.finish" else "playlist.order.organize"),
+                    ThemeUi.ROLE_CONTROL) {
+                    reorderMode = !reorderMode
+                    status.text = t(if (reorderMode) "playlist.order.hint" else "playlist.order.done")
+                    sheet.dismiss()
+                    refresh()
+                })
+            }
+        }
+        sheet.show()
+    }
+
+    private fun scrollToCurrentRow(active: Int = songs.indexOfFirst { it.id == currentId }, quiet: Boolean = false) {
         if (active < 0) {
-            Toast.makeText(context, t("playlist.locate.missing"), Toast.LENGTH_SHORT).show()
+            if (!quiet) Toast.makeText(context, t("playlist.locate.missing"), Toast.LENGTH_SHORT).show()
             return
         }
         listScroll.post {
@@ -362,14 +404,14 @@ class PlaylistDialog(
         }
     }
 
-    private fun locateButton(localPlaying: Boolean): TextView =
-        ThemeUi.text(context, "◎", 20f, p, role = ThemeUi.ROLE_ACCENT).apply {
+    private fun locateButton(): TextView =
+        ThemeUi.text(context, "◎", 16f, p, role = ThemeUi.ROLE_ACCENT).apply {
             contentDescription = t("playlist.locate")
             gravity = Gravity.CENTER
-            alpha = if (localPlaying) 1f else 0.4f
-            minWidth = dp(48); minHeight = dp(48)
+            minWidth = ThemeUi.controlHeight(context)
+            minHeight = ThemeUi.controlHeight(context)
             setOnClickListener {
-                if (localPlaying) scrollToCurrent()
+                if ((context as? PlaylistHost)?.isLocalMusicPlaying() == true) scrollToCurrentRow()
                 else Toast.makeText(context, t("playlist.locate.local"), Toast.LENGTH_SHORT).show()
             }
         }
@@ -377,27 +419,33 @@ class PlaylistDialog(
     private fun row(song: MusicItem, index: Int): View {
         val c = context
         val active = song.id == currentId
+        val height = ThemeUi.controlHeight(c)
         val row = ThemeUi.row(c).apply {
             setPadding(dp(2), 0, 0, 0)
             background = ThemeUi.alternatingRowBackground(this, p, index, active)
-            layoutParams = LinearLayout.LayoutParams(-1, dp(54)).apply { bottomMargin = dp(2) }
+            layoutParams = LinearLayout.LayoutParams(-1, height).apply { bottomMargin = gap(2) }
             isSelected = active
         }
-        row.addView(ThemeUi.text(c, "☰", 13f, p, role = ThemeUi.ROLE_FAINT).apply {
+        row.addView(ThemeUi.text(c, "☰", ThemeUi.TEXT_META, p, role = ThemeUi.ROLE_FAINT).apply {
             tag = "dragHandle"
             gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(dp(30), dp(54))
+            layoutParams = LinearLayout.LayoutParams(dp(if (compact) 22 else 30), height)
         })
         row.addView(LinearLayout(c).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, dp(54), 1f)
+            layoutParams = LinearLayout.LayoutParams(0, height, 1f)
             // 列表中去掉 .mp3 / .flac 等扩展名，保持标题干净；原始 song.name 仍用于播放与检索。
             val displayName = song.name.replace(Regex("\\.[A-Za-z0-9]{1,8}$"), "")
-            addView(ThemeUi.text(c, (if (active) "▶ " else "") + displayName, 13f, p, bold = active, role = if (active) ThemeUi.ROLE_ACCENT else ThemeUi.ROLE_TEXT).apply { ThemeUi.hideOverflow(this) })
+            addView(ThemeUi.text(c, (if (active) "▶ " else "") + displayName,
+                ThemeUi.TEXT_BODY, p,
+                bold = active, role = if (active) ThemeUi.ROLE_ACCENT else ThemeUi.ROLE_TEXT).apply {
+                ThemeUi.hideOverflow(this)
+            })
             addView(ThemeUi.row(c).apply {
                 if (song.album == "B站音频" || song.uri.startsWith("file://") && song.uri.contains("/files/bili/")) {
-                    addView(ThemeUi.text(c, t("playlist.bili.badge"), 9f, p, role = ThemeUi.ROLE_ACCENT).apply {
+                    addView(ThemeUi.text(c, t("playlist.bili.badge"), if (compact) 8f else 9f, p,
+                        role = ThemeUi.ROLE_ACCENT).apply {
                         background = ThemeUi.bgDrawable(c, p.control, 4f)
                         setPadding(dp(4), 0, dp(4), 0)
                         contentDescription = t("playlist.bili.audio")
@@ -406,25 +454,31 @@ class PlaylistDialog(
                 val folder = song.folder.trimEnd('/').substringAfterLast('/').ifBlank {
                     Uri.parse(song.uri).path?.let { java.io.File(it).parentFile?.name }.orEmpty()
                 }.ifBlank { t("metadata.unknown_album") }
-                addView(ThemeUi.text(c, "${AppLanguage.artist(c, song.artist)} · $folder · ${clock(song.duration)} · ${fileSize(song.size)}", 10f, p, role = ThemeUi.ROLE_SUB).apply { ThemeUi.hideOverflow(this) }, LinearLayout.LayoutParams(0, -2, 1f))
+                addView(ThemeUi.text(c,
+                    "${AppLanguage.artist(c, song.artist)} · $folder · ${clock(song.duration)} · ${fileSize(song.size)}",
+                    ThemeUi.TEXT_CAPTION, p, role = ThemeUi.ROLE_SUB).apply {
+                    ThemeUi.hideOverflow(this)
+                }, LinearLayout.LayoutParams(0, -2, 1f))
             })
         })
         row.addView(ImageButton(c).apply {
             val favorite = store.isFavorite(song.id)
             background = null
-            setPadding(dp(19), dp(17), dp(11), dp(17))
+            setPadding(dp(10), dp(10), dp(10), dp(10))
             setImageDrawable(HeartDrawable(favorite, if (favorite) 0xffff5c7a.toInt() else p.controlText))
             contentDescription = t(if (favorite) "ui.favorite.remove" else "ui.favorite.add")
-            layoutParams = LinearLayout.LayoutParams(dp(44), dp(48))
+            layoutParams = LinearLayout.LayoutParams(dp(if (compact) 36 else 44), height)
             setOnClickListener { store.toggleFavorite(song.id); refresh(scrollToPlaying = false) }
         })
-        row.addView(ThemeUi.text(c, "⋯", 18f, p, role = ThemeUi.ROLE_ACCENT).apply {
+        row.addView(ThemeUi.text(c, "⋯", 16f, p, role = ThemeUi.ROLE_ACCENT).apply {
             contentDescription = "${song.name}, ${t("playlist.more")}"
             gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
+            layoutParams = LinearLayout.LayoutParams(dp(if (compact) 34 else 48), height)
             setOnClickListener { showRowActions(song) }
         })
-        row.setOnClickListener { if (!reorderMode && dragging < 0) { onPlay(song); dismiss() } }
+        row.setOnClickListener {
+            if (!reorderMode && dragging < 0) play(song)
+        }
         row.findViewWithTag<TextView>("dragHandle")?.setOnTouchListener { view, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
@@ -439,6 +493,16 @@ class PlaylistDialog(
             }
         }
         return row
+    }
+
+    private fun play(song: MusicItem) {
+        onPlay(song)
+        if (!embedded) dismiss()
+    }
+
+    private fun searchOnline(query: String, mvOnly: Boolean = false) {
+        if (!embedded) dismiss()
+        onSearchOnline(query, mvOnly)
     }
 
     private fun showRowActions(song: MusicItem) {
@@ -463,9 +527,10 @@ class PlaylistDialog(
                                     if (index > 0) leftMargin = dp(6)
                                 })
                         }
-                        if (chunk.size == 1) addView(View(context), LinearLayout.LayoutParams(0, dp(42), 1f).apply {
-                            topMargin = dp(5); leftMargin = dp(6)
-                        })
+                        if (chunk.size == 1) addView(View(context),
+                            LinearLayout.LayoutParams(0, dp(42), 1f).apply {
+                                topMargin = dp(5); leftMargin = dp(6)
+                            })
                     })
                 }
             }
@@ -659,7 +724,7 @@ class PlaylistDialog(
 
     private fun rowHeight(): Float = (dragView?.layoutParams as? LinearLayout.LayoutParams)?.let {
         (dragView!!.height + it.bottomMargin).toFloat()
-    } ?: dp(58).toFloat()
+    } ?: dp(if (compact) 42 else 58).toFloat()
 
     private class DropIndicatorList(context: android.content.Context, private val owner: PlaylistDialog) :
         LinearLayout(context) {
@@ -679,38 +744,62 @@ class PlaylistDialog(
             row.addView(ThemeUi.text(context, t("save"), 12f, p, role = ThemeUi.ROLE_ACCENT).apply {
                 setPadding(dp(10), dp(8), dp(4), dp(8))
                 setOnClickListener {
-                    if (store.addPlaylist(input.text.toString(), store.view(source))) { saveOpen = false; root.removeView(row); refresh() }
-                    else Toast.makeText(context, t("playlist.create.invalid"), Toast.LENGTH_SHORT).show()
+                    if (store.addPlaylist(input.text.toString(), store.view(source))) {
+                        saveOpen = false; root.removeView(row); refresh()
+                    } else {
+                        Toast.makeText(context, t("playlist.create.invalid"), Toast.LENGTH_SHORT).show()
+                    }
                 }
             })
             root.addView(row, index)
-        } else root.findViewWithTag<View>("save")?.let(root::removeView)
+        } else {
+            root.findViewWithTag<View>("save")?.let(root::removeView)
+        }
     }
 
-    private fun button(label: String, action: () -> Unit) = ThemeUi.button(context, p, label) { action() }.apply {
-        textSize = 11f; layoutParams = LinearLayout.LayoutParams(-2, dp(32)).apply { leftMargin = dp(6) }
-    }
-    private fun chip(label: String, selected: Boolean, action: () -> Unit) = ThemeUi.button(context, p, label, if (selected) ThemeUi.ROLE_ACCENT_FILL else ThemeUi.ROLE_CONTROL) { action() }.apply {
-        isSelected = selected
-        textSize = 11f; setPadding(dp(6), 0, dp(6), 0)
-        layoutParams = LinearLayout.LayoutParams(-2, dp(30)).apply { leftMargin = dp(4); topMargin = dp(4); bottomMargin = dp(4) }
-    }
-    private fun sortOption(label: String, selected: Boolean, action: () -> Unit) = ThemeUi.text(
-        context, label, 11f, p, role = if (selected) ThemeUi.ROLE_ACCENT else ThemeUi.ROLE_TEXT
-    ).apply {
-        gravity = Gravity.CENTER
-        isSelected = selected
-        setPadding(dp(2), dp(4), dp(2), dp(4))
-        layoutParams = LinearLayout.LayoutParams(-2, dp(30)).apply { leftMargin = dp(2) }
-        setOnClickListener { action() }
-    }
+    private fun actionChip(label: String, action: () -> Unit): Button =
+        ThemeUi.button(context, p, label, ThemeUi.ROLE_CONTROL) { action() }.apply {
+            textSize = ThemeUi.TEXT_META
+            minHeight = ThemeUi.controlHeight(context)
+            minimumHeight = minHeight
+            setPadding(gap(8), 0, gap(8), 0)
+            layoutParams = LinearLayout.LayoutParams(-2, ThemeUi.controlHeight(context)).apply {
+                rightMargin = gap(4)
+                topMargin = gap(2)
+                bottomMargin = gap(2)
+            }
+        }
+
+    private fun inlineButton(label: String, action: () -> Unit): Button =
+        ThemeUi.button(context, p, label, ThemeUi.ROLE_CONTROL) { action() }.apply {
+            textSize = ThemeUi.TEXT_META
+            layoutParams = LinearLayout.LayoutParams(-2, ThemeUi.controlHeight(context)).apply { leftMargin = gap(6) }
+        }
+
+    private fun chip(label: String, selected: Boolean, action: () -> Unit) =
+        ThemeUi.button(context, p, label,
+            if (selected) ThemeUi.ROLE_ACCENT_FILL else ThemeUi.ROLE_CONTROL) { action() }.apply {
+            isSelected = selected
+            textSize = ThemeUi.TEXT_META
+            setPadding(gap(6), 0, gap(6), 0)
+            layoutParams = LinearLayout.LayoutParams(-2, ThemeUi.controlHeight(context)).apply {
+                leftMargin = gap(4)
+                topMargin = gap(2)
+                bottomMargin = gap(2)
+            }
+        }
+
     private fun dp(value: Int) = ThemeUi.dp(context, value.toFloat())
+    private fun gap(value: Int) = ThemeUi.space(context, value.toFloat())
+
     private fun hasAudioPermission(): Boolean {
         val permission = if (Build.VERSION.SDK_INT >= 33) android.Manifest.permission.READ_MEDIA_AUDIO
-            else android.Manifest.permission.READ_EXTERNAL_STORAGE
+        else android.Manifest.permission.READ_EXTERNAL_STORAGE
         return ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
     }
+
     private fun clock(ms: Long) = "%02d:%02d".format(ms / 60000, ms / 1000 % 60)
+
     private fun fileSize(bytes: Long): String = when {
         bytes >= 1_000_000_000L -> "%.1f GB".format(bytes / 1_000_000_000.0)
         bytes >= 1_000_000L -> "%.1f MB".format(bytes / 1_000_000.0)
@@ -718,6 +807,7 @@ class PlaylistDialog(
         else -> "$bytes B"
     }
 }
+
 interface PlaylistHost {
     fun songs(): List<MusicItem>
     fun scanMusic()
@@ -727,7 +817,9 @@ interface PlaylistHost {
     fun toggleMicRecording() {}
     fun pruneOnlineReferences() {}
 }
+
 interface PlaylistMetadataHost { fun editMetadata(item: MusicItem) }
+
 interface PlaylistLibraryHost {
     fun onLibraryChanged(items: List<MusicItem>)
     fun deleteLibrarySource(item: MusicItem, onResult: (Boolean) -> Unit)

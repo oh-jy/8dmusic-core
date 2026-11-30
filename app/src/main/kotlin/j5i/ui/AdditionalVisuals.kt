@@ -31,6 +31,18 @@ internal class AdditionalVisuals(context: Context) {
     private val flameMesh = FloatArray((24 + 1) * (16 + 1) * 2)
     private val branches = Path()
     private val softTextureFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(.7f) })
+    private val foregroundTextureFilters = Array(2) { index ->
+        val brightness = if (index == 0) 1f else .62f
+        ColorMatrixColorFilter(ColorMatrix().apply {
+            setSaturation(.7f)
+            postConcat(ColorMatrix(floatArrayOf(
+                brightness, 0f, 0f, 0f, 0f,
+                0f, brightness, 0f, 0f, 0f,
+                0f, 0f, brightness, 0f, 0f,
+                .299f, .587f, .114f, 0f, -24f
+            )))
+        })
+    }
     private var maskHeight = 0f
     private var maskSurface = 0
     private var mask: LinearGradient? = null
@@ -59,9 +71,11 @@ internal class AdditionalVisuals(context: Context) {
     }
 
     fun draw(canvas: Canvas, width: Float, height: Float, mode: Int, time: Double, spectrum: DoubleArray, rms: Float,
-        pulse: Float, beat: Long, density: Float, dark: Boolean, surface: Int, particleDensity: Float = 1f) {
+        pulse: Float, beat: Long, density: Float, dark: Boolean, surface: Int, particleDensity: Float = 1f,
+        blendBackground: Boolean = false) {
         val unit = min(width, height)
         val energy = (rms * 6f).coerceIn(0f, 1f)
+        val textureFilter = if (blendBackground) foregroundTextureFilters[if (dark) 0 else 1] else softTextureFilter
         if (beat != 0L && beat != lastBeat) {
             lastBeat = beat
             rippleTimes[rippleIndex++ % rippleTimes.size] = time
@@ -114,8 +128,8 @@ internal class AdditionalVisuals(context: Context) {
                 }
             }
             20 -> {
-                drawFlame(canvas, width, height, time, energy)
-                drawTextureMask(canvas, width, height, surface)
+                drawFlame(canvas, width, height, time, energy, textureFilter)
+                if (!blendBackground) drawTextureMask(canvas, width, height, surface)
                 for (spark in 0 until 35) {
                     val y = ((spark * .618034 - time * (.08 + spark % 4 * .025)) % 1.0 + 1.0) % 1.0
                     val x = ((spark * .414214 + sin(time * .8 + spark) * .025 + 1) % 1.0).toFloat() * width
@@ -125,8 +139,8 @@ internal class AdditionalVisuals(context: Context) {
                 }
             }
             21 -> {
-                drawTexture(canvas, 1, width, height, time, 255)
-                drawTextureMask(canvas, width, height, surface)
+                drawTexture(canvas, 1, width, height, time, 255, textureFilter)
+                if (!blendBackground) drawTextureMask(canvas, width, height, surface)
                 val age = time - flashTime
                 if (age in 0.0..0.28) {
                     val fade = (1.0 - age / .28).toFloat()
@@ -195,8 +209,8 @@ internal class AdditionalVisuals(context: Context) {
                 }
             }
             23, 25 -> {
-                drawTexture(canvas, if (mode == 23) 2 else 3, width, height, time, 255)
-                drawTextureMask(canvas, width, height, surface)
+                drawTexture(canvas, if (mode == 23) 2 else 3, width, height, time, 255, textureFilter)
+                if (!blendBackground) drawTextureMask(canvas, width, height, surface)
             }
             26, 31 -> {
                 paint.style = Paint.Style.STROKE
@@ -281,7 +295,8 @@ internal class AdditionalVisuals(context: Context) {
         paint.textAlign = Paint.Align.LEFT
     }
 
-    private fun drawTexture(canvas: Canvas, quadrant: Int, width: Float, height: Float, time: Double, alpha: Int) {
+    private fun drawTexture(canvas: Canvas, quadrant: Int, width: Float, height: Float, time: Double, alpha: Int,
+        textureFilter: ColorMatrixColorFilter) {
         val bitmap = texture ?: return
         val halfWidth = bitmap.width / 2
         val halfHeight = bitmap.height / 2
@@ -296,7 +311,7 @@ internal class AdditionalVisuals(context: Context) {
             (width + drawWidth) / 2f + offset, (height + drawHeight) / 2f)
         paint.style = Paint.Style.FILL
         paint.alpha = alpha * 210 / 255
-        paint.colorFilter = softTextureFilter
+        paint.colorFilter = textureFilter
         paint.isFilterBitmap = true
         canvas.save()
         canvas.clipRect(0f, 0f, width, height)
@@ -305,7 +320,8 @@ internal class AdditionalVisuals(context: Context) {
         paint.colorFilter = null
     }
 
-    private fun drawFlame(canvas: Canvas, width: Float, height: Float, time: Double, energy: Float) {
+    private fun drawFlame(canvas: Canvas, width: Float, height: Float, time: Double, energy: Float,
+        textureFilter: ColorMatrixColorFilter) {
         val bitmap = flame ?: return
         val scale = max(width / bitmap.width, height / bitmap.height) * 1.25f
         val speed = time * 2.8
@@ -323,7 +339,7 @@ internal class AdditionalVisuals(context: Context) {
         }
         paint.style = Paint.Style.FILL
         paint.alpha = 210
-        paint.colorFilter = softTextureFilter
+        paint.colorFilter = textureFilter
         paint.isFilterBitmap = true
         canvas.save()
         canvas.clipRect(0f, 0f, width, height)

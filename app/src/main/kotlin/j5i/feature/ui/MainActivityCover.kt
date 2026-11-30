@@ -43,7 +43,7 @@ internal fun MainActivity.refreshCover() {
     if (coverLoadedUri == key) return
     coverLoadedUri = key
     coverHasImage = false
-    disc.setImageResource(j5i.spatial8d.R.drawable.ic_app_round_xxxhdpi)
+    disc.setImageResource(j5i.spatial8d.R.drawable.ic_app_round)
     val generation = ++coverGeneration
     if (item == null) return
     Thread {
@@ -76,7 +76,7 @@ private fun Bitmap.toCircularCover(): Bitmap {
 
 internal fun MainActivity.showCoverActions() {
     val item = currentItem?.takeUnless { isLive } ?: return
-    ++coverGeneration
+    val sheetGeneration = ++coverGeneration
     lateinit var dialog: android.app.Dialog
     lateinit var titleInput: android.widget.EditText
     lateinit var artistInput: android.widget.EditText
@@ -84,59 +84,93 @@ internal fun MainActivity.showCoverActions() {
     lateinit var results: LinearLayout
     var searchGeneration = 0
     var previews: java.util.concurrent.ExecutorService? = null
+    fun isActive() = !isDestroyed && !isFinishing && dialog.isShowing &&
+        coverGeneration == sheetGeneration && currentItem?.uri == item.uri && !isLive
     fun search() {
+        if (!isActive()) return
         val title = titleInput.text.toString().trim()
         val artist = artistInput.text.toString().trim()
-        if (title.isBlank()) { titleInput.error = "请输入歌曲名称"; return }
+        if (title.isBlank()) { titleInput.error = t("cover.title_hint"); return }
         val generation = ++searchGeneration
         previews?.shutdownNow()
         results.removeAllViews()
-        status.text = "正在检索封面…"
+        status.text = t("cover.searching")
         Thread {
             val result = runCatching { searchMatchingCovers(title, artist) }
             main.post {
-                if (isDestroyed || !dialog.isShowing || generation != searchGeneration) return@post
+                if (!isActive() || generation != searchGeneration) return@post
                 result.onSuccess { found ->
-                    status.text = if (found.candidates.isEmpty()) "未找到匹配封面，可修改歌名或歌手后重试\n${found.status}"
-                        else "找到 ${found.candidates.size} 个候选\n${found.status}"
-                    previews = showCoverCandidates(item, found.candidates, dialog, results)
-                }.onFailure { status.text = "封面检索失败，可修改条件后重试：${it.message ?: "网络错误"}" }
+                    val summary = if (found.candidates.isEmpty()) t("cover.none")
+                        else t("cover.found").format(found.candidates.size)
+                    status.text = "$summary\n${localizedCoverSearchStatus(found.status)}"
+                    previews = showCoverCandidates(item, found.candidates, dialog, results) {
+                        isActive() && generation == searchGeneration
+                    }
+                }.onFailure { status.text = t("cover.search_failed") }
             }
         }.start()
     }
     val artist = defaultCoverArtist(item)
-    dialog = ThemeUi.showSheet(this, palette, "检索封面", "可修改歌名和歌手，同时检索 QQ音乐、酷狗、网易云和 iTunes") {
-        addView(ThemeUi.text(this@showCoverActions, "歌曲名称", 11f, palette, role = ThemeUi.ROLE_SUB))
-        titleInput = ThemeUi.input(this@showCoverActions, palette, "请输入歌曲名称").apply {
+    dialog = ThemeUi.showSheet(this, palette, t("cover.search"), t("cover.search_hint")) {
+        addView(ThemeUi.text(this@showCoverActions, t("lyrics.title"), 11f, palette, role = ThemeUi.ROLE_SUB))
+        titleInput = ThemeUi.input(this@showCoverActions, palette, t("cover.title_hint")).apply {
             setText(Lyrics.searchTitle(item.name, artist))
         }
         addView(titleInput)
-        addView(ThemeUi.text(this@showCoverActions, "歌手（可留空）", 11f, palette, role = ThemeUi.ROLE_SUB))
-        artistInput = ThemeUi.input(this@showCoverActions, palette, "请输入歌手名称").apply { setText(artist) }
+        addView(ThemeUi.text(this@showCoverActions, t("lyrics.artist.optional"), 11f, palette, role = ThemeUi.ROLE_SUB))
+        artistInput = ThemeUi.input(this@showCoverActions, palette, t("cover.artist_hint")).apply { setText(artist) }
         addView(artistInput)
-        addView(ThemeUi.button(this@showCoverActions, palette, "检索封面", ThemeUi.ROLE_ACCENT) {
+        addView(ThemeUi.button(this@showCoverActions, palette, t("cover.search"), ThemeUi.ROLE_ACCENT) {
             search()
         })
-        if (coverHasImage) addView(ThemeUi.button(this@showCoverActions, palette, "恢复自动封面") {
+        if (coverHasImage) addView(ThemeUi.button(this@showCoverActions, palette, t("cover.restore_auto")) {
+            if (!isActive()) return@button
             autoCoverAttempts.remove(item.uri)
             updateDisplayedCover(item, "")
             dialog.dismiss()
         })
-        status = ThemeUi.text(this@showCoverActions, "修改条件后点击检索封面，点击图片即可保存", 11f, palette, role = ThemeUi.ROLE_SUB)
+        status = ThemeUi.text(this@showCoverActions, t("cover.choose_hint"), 11f, palette, role = ThemeUi.ROLE_SUB)
         addView(status)
         results = LinearLayout(this@showCoverActions).apply { orientation = LinearLayout.VERTICAL }
         addView(results)
     }
     dialog.setOnDismissListener { ++searchGeneration; previews?.shutdownNow() }
     dialog.show()
-    if (!coverHasImage) search()
+    search()
 }
 
-private fun defaultCoverArtist(item: MusicItem): String = when {
+private fun MainActivity.localizedCoverSource(source: String): String = when (source) {
+    "QQ音乐" -> t("cover.source.qq")
+    "酷狗" -> t("cover.source.kugou")
+    "网易云" -> t("cover.source.netease")
+    else -> source
+}
+
+private fun MainActivity.localizedCoverSearchStatus(status: String): String = status.split(" · ").joinToString(" · ") { entry ->
+    val source = entry.substringBeforeLast(' ')
+    val detail = entry.substringAfterLast(' ')
+    val count = detail.removeSuffix("项").toIntOrNull()
+    val label = when {
+        count != null -> t("cover.source.count").format(count)
+        detail == "无匹配" -> t("cover.source.none")
+        detail == "超时" -> t("cover.source.timeout")
+        else -> t("cover.source.failed")
+    }
+    "${localizedCoverSource(source)} $label"
+}
+
+internal fun defaultCoverArtist(item: MusicItem): String = when {
         item.name.contains(" - ") -> item.name.substringBefore(" - ")
         item.name.contains(" · ") -> item.name.substringAfterLast(" · ")
         else -> item.artist
     }.trim().takeUnless { it in setOf("未知歌手", "<unknown>", "unknown", "Unknown Artist") }.orEmpty()
+
+internal fun MainActivity.artistNameForImage(item: MusicItem?): String {
+    item ?: return ""
+    val raw = item.artist.trim()
+    val known = raw.isNotBlank() && raw !in setOf("未知歌手", "<unknown>", "unknown", "Unknown Artist")
+    return if (known) raw else defaultCoverArtist(item)
+}
 
 private fun searchMatchingCovers(title: String, artist: String): CoverSearchResult {
     val converters = object : ThreadLocal<android.icu.text.Transliterator?>() {
@@ -168,13 +202,13 @@ private fun MainActivity.fetchAutomaticCover(item: MusicItem, generation: Int) {
 }
 
 private fun MainActivity.showCoverCandidates(item: MusicItem, ordered: List<CoverCandidate>, sheet: android.app.Dialog,
-    results: LinearLayout): java.util.concurrent.ExecutorService? {
+    results: LinearLayout, isActive: () -> Boolean): java.util.concurrent.ExecutorService? {
     if (ordered.isEmpty()) return null
     val previews = mutableListOf<Pair<ImageView, String>>()
     val grid = GridLayout(this).apply { columnCount = 3 }
                     ordered.forEachIndexed { index, row ->
                         val previewUrl = row.previewUrl
-                        val title = "${row.title}\n${row.artist}\n${row.source} · ${row.album.ifBlank { "专辑未知" }}"
+                        val title = "${row.title}\n${row.artist}\n${localizedCoverSource(row.source)} · ${row.album.ifBlank { t("metadata.unknown_album") }}"
                         val image = ImageView(this@showCoverCandidates).apply {
                             scaleType = ImageView.ScaleType.CENTER_CROP
                             setBackgroundColor(palette.surfaceAlt)
@@ -195,7 +229,7 @@ private fun MainActivity.showCoverCandidates(item: MusicItem, ordered: List<Cove
                                 layoutParams = LinearLayout.LayoutParams(-1, ThemeUi.dp(context, 52f))
                             })
                             setOnClickListener {
-                                downloadCover(item, row.imageUrl, sheet)
+                                if (isActive()) downloadCover(item, row.imageUrl, sheet, isActive)
                             }
                         }
                         val params = GridLayout.LayoutParams(
@@ -218,19 +252,19 @@ private fun MainActivity.showCoverCandidates(item: MusicItem, ordered: List<Cove
                         BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
                     }.getOrNull()
                     if (bitmap != null) main.post {
-                        if (sheet.isShowing && !isDestroyed && image.isAttachedToWindow) image.setImageBitmap(bitmap)
+                        if (isActive() && image.isAttachedToWindow) image.setImageBitmap(bitmap)
                     }
                 } }
     executor.shutdown()
     return executor
 }
 
-private fun MainActivity.downloadCover(item: MusicItem, url: String, dialog: android.app.Dialog) {
+private fun MainActivity.downloadCover(item: MusicItem, url: String, dialog: android.app.Dialog, isActive: () -> Boolean) {
     Thread {
         val result = runCatching {
             val bytes = CoverSearch.imageBytes(url)
             require(bytes.size in 1024..5_000_000)
-            require(BitmapFactory.decodeByteArray(bytes, 0, bytes.size) != null) { "封面图片无效" }
+            require(BitmapFactory.decodeByteArray(bytes, 0, bytes.size) != null) { t("cover.invalid") }
             val key = java.security.MessageDigest.getInstance("SHA-256").digest(item.uri.toByteArray()).joinToString("") { "%02x".format(it) }
             val file = File(filesDir, "covers/$key.img").apply { parentFile?.mkdirs(); writeBytes(bytes) }
             val uri = Uri.parse(item.uri)
@@ -241,10 +275,12 @@ private fun MainActivity.downloadCover(item: MusicItem, url: String, dialog: and
         }
         main.post {
             result.onSuccess { (path, embedded) ->
-                updateDisplayedCover(item, path)
-                dialog.dismiss()
-                toast(if (embedded) "封面已写入歌曲文件" else "封面已关联歌曲，原文件未修改")
-            }.onFailure { toast("封面保存失败：${it.message ?: "网络错误"}") }
+                if (isActive()) {
+                    updateDisplayedCover(item, path)
+                    dialog.dismiss()
+                    toast(t(if (embedded) "cover.saved_embedded" else "cover.saved_linked"))
+                } else musicStore.updateCover(item, path)
+            }.onFailure { if (isActive()) toast(t("cover.save_failed")) }
         }
     }.start()
 }

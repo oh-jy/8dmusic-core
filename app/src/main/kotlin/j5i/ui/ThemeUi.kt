@@ -27,6 +27,15 @@ import android.graphics.Color
 import androidx.appcompat.widget.SwitchCompat
 
 object ThemeUi {
+    const val TEXT_TITLE = 14f
+    const val TEXT_SECTION = 12f
+    const val TEXT_BODY = 11f
+    const val TEXT_META = 10f
+    const val TEXT_CAPTION = 9f
+    const val PAGE_INSET = 12f
+    const val SECTION_GAP = 12f
+    const val ITEM_GAP = 6f
+    var metrics = UiMetrics()
     const val ROLE_TEXT = "role_text"
     const val ROLE_SUB = "role_sub"
     const val ROLE_FAINT = "role_faint"
@@ -130,6 +139,11 @@ object ThemeUi {
     fun dp(context: Context, v: Float): Int =
         (v * context.resources.displayMetrics.density + 0.5f).toInt()
 
+    fun space(context: Context, value: Float): Int = dp(context, value * metrics.spacingScale)
+
+    fun controlHeight(context: Context, value: Float = 40f): Int = dp(context,
+        (value * maxOf(metrics.spacingScale, context.resources.configuration.fontScale)).coerceAtLeast(minOf(value, 40f)))
+
     fun bg(view: View, color: Int, radiusDp: Float) {
         val gd = GradientDrawable()
         gd.cornerRadius = dp(view.context, radiusDp).toFloat()
@@ -148,7 +162,9 @@ object ThemeUi {
         TextView(context).apply {
             text = value
             textSize = sp
-            setPadding(0, dp(context, 3f), 0, dp(context, 3f))
+            includeFontPadding = false
+            setLineSpacing(0f, 1.12f)
+            setPadding(0, space(context, 2f), 0, space(context, 2f))
             if (bold) typeface = Typeface.DEFAULT_BOLD
             tag = role
             setTextColor(when (role) {
@@ -163,14 +179,14 @@ object ThemeUi {
     fun button(context: Context, p: Palette, label: String, role: String = ROLE_CONTROL, minHeightDp: Float = 38f): Button =
         Button(context).apply {
             text = label
-            textSize = 12f
+            textSize = TEXT_BODY
             isAllCaps = false
             minWidth = 0
             minimumWidth = 0
-            minHeight = dp(context, minHeightDp)
-            minimumHeight = dp(context, minHeightDp)
+            minHeight = controlHeight(context, minHeightDp)
+            minimumHeight = controlHeight(context, minHeightDp)
             stateListAnimator = null
-            setPadding(dp(context, 12f), 0, dp(context, 12f), 0)
+            setPadding(space(context, PAGE_INSET), 0, space(context, PAGE_INSET), 0)
             tag = role
             applyButton(this, p)
         }
@@ -184,14 +200,14 @@ object ThemeUi {
     fun input(context: Context, p: Palette, hintText: String): EditText =
         EditText(context).apply {
             hint = hintText
-            textSize = 12f
+            textSize = TEXT_BODY
             setSingleLine()
             setTextColor(p.text)
             setHintTextColor(p.faint)
-            setPadding(dp(context, 10f), 0, dp(context, 10f), 0)
+            setPadding(space(context, 10f), 0, space(context, 10f), 0)
             background = bgDrawable(context, p.control, 8f)
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(context, 36f)).apply {
-                bottomMargin = dp(context, 6f)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, controlHeight(context)).apply {
+                bottomMargin = space(context, ITEM_GAP)
             }
         }
 
@@ -275,12 +291,12 @@ object ThemeUi {
         LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             bg(this, p.surface, 14f)
-            setPadding(dp(context, 12f), dp(context, 9f), dp(context, 12f), dp(context, 9f))
+            setPadding(space(context, PAGE_INSET), space(context, 8f), space(context, PAGE_INSET), space(context, 8f))
             val lp = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             )
-            lp.setMargins(dp(context, 10f), dp(context, 8f), dp(context, 10f), 0)
+            lp.setMargins(space(context, 10f), space(context, 8f), space(context, 10f), 0)
             layoutParams = lp
             tag = "card"
             block()
@@ -307,7 +323,7 @@ object ThemeUi {
         var dlg: Dialog? = null
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(context, 16f), 0, dp(context, 16f), dp(context, if (compactPicker) 8f else 12f))
+            setPadding(space(context, PAGE_INSET), 0, space(context, PAGE_INSET), space(context, if (compactPicker) 8f else SECTION_GAP))
             bg(this, p.surface, 18f)
             gravity = Gravity.TOP
         }
@@ -328,20 +344,20 @@ object ThemeUi {
         root.addView(FrameLayout(context).apply {
             tag = "sheetHeader"
             layoutParams = LinearLayout.LayoutParams(-1, -2)
-            addView(text(context, title, 15f, p, bold = true).apply {
+            addView(text(context, title, TEXT_TITLE, p, bold = true).apply {
                 // 满屏弹层右上角有关闭按钮；限制标题宽度并单行省略，避免长合集名遮挡“取消”。
                 hideOverflow(this)
                 setPadding(0, 0, dp(context, 56f), 0)
             }, FrameLayout.LayoutParams(-1, -2, Gravity.START or Gravity.CENTER_VERTICAL))
         })
         if (subtitle != null) {
-            root.addView(text(context, subtitle, 11f, p, role = ROLE_SUB))
+            root.addView(text(context, subtitle, TEXT_META, p, role = ROLE_SUB))
         }
         if (!fullHeight) root.addView(divider(context, p, heightDp = 1f).apply {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 dp(context, 1f)
-            ).apply { setMargins(0, dp(context, if (compactPicker) 2f else 8f), 0, dp(context, if (compactPicker) 2f else 8f)) }
+            ).apply { setMargins(0, space(context, if (compactPicker) 2f else 8f), 0, space(context, if (compactPicker) 2f else 8f)) }
         })
         val cancelText = cancelLabel?.takeIf { it != "取消" } ?: AppLanguage.text(context, "cancel")
         // Full-height content may own its scrolling regions (station/online lists).
@@ -364,10 +380,10 @@ object ThemeUi {
         if (cancelText != null) {
             if (fullHeight) {
                 // 满屏页与列表一致使用右上角轻量关闭，不把底部留白换成大按钮。
-                val close = text(context, cancelText, 12f, p, role = ROLE_ACCENT).apply {
+                val close = text(context, cancelText, TEXT_BODY, p, role = ROLE_ACCENT).apply {
                     gravity = Gravity.CENTER
-                    setPadding(dp(context, 12f), dp(context, 8f), dp(context, 12f), dp(context, 8f))
-                    minHeight = dp(context, 48f)
+                    setPadding(space(context, PAGE_INSET), space(context, 8f), space(context, PAGE_INSET), space(context, 8f))
+                    minHeight = controlHeight(context)
                 }
                 close.setOnClickListener {
                     onCancel?.invoke()
@@ -376,8 +392,8 @@ object ThemeUi {
                 (root.getChildAt(1) as? ViewGroup)?.addView(close, FrameLayout.LayoutParams(-2, -2, Gravity.END or Gravity.CENTER_VERTICAL))
             }
             root.addView(button(context, p, cancelText, role = ROLE_SURFACE_ALT).apply {
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(context, if (compactPicker) 34f else 42f)).apply {
-                    topMargin = dp(context, if (compactPicker) 4f else 12f)
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, controlHeight(context)).apply {
+                    topMargin = space(context, if (compactPicker) 4f else SECTION_GAP)
                 }
                 visibility = if (fullHeight) View.GONE else View.VISIBLE
             })

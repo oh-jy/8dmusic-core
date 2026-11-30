@@ -301,7 +301,9 @@ internal fun MainActivity.openExternalMedia(intent: Intent, channels: List<Pair<
     }
     topBar.addView(videoIcon(R.drawable.video_close, t("video.close")) {
         dialog.dismiss()
-        if (intent.getBooleanExtra("j5i.returnToOnline", false)) main.post { if (!isFinishing && !isDestroyed) showPlaylist(2) }
+        if (intent.getBooleanExtra("j5i.returnToOnline", false)) main.post {
+            if (!isFinishing && !isDestroyed) appPages?.switchTo(AppPage.ONLINE)
+        }
     }.topIcon(), LinearLayout.LayoutParams(topButtonSize, topButtonSize))
     rightControls.addView(time, LinearLayout.LayoutParams(0, topButtonSize, 1f))
     if (uri.scheme == "http" || uri.scheme == "https") {
@@ -442,7 +444,7 @@ internal fun MainActivity.openExternalMedia(intent: Intent, channels: List<Pair<
             setBackgroundColor(palette.surface)
             visibility = View.GONE
         }
-        drawer.addView(ThemeUi.text(this, t("live.channels"), 16f, palette, bold = true).apply {
+        drawer.addView(ThemeUi.text(this, t("live.channels"), 12f, palette, bold = true).apply {
             setPadding(ThemeUi.dp(this@openExternalMedia, 16f), ThemeUi.dp(this@openExternalMedia, 12f), 0, ThemeUi.dp(this@openExternalMedia, 12f))
         })
         val channelRows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -450,11 +452,14 @@ internal fun MainActivity.openExternalMedia(intent: Intent, channels: List<Pair<
             channelRows.addView(ThemeUi.button(this, palette, name, if (index == channelIndex) ThemeUi.ROLE_ACCENT else ThemeUi.ROLE_TEXT) {
                 drawer.visibility = View.GONE; showControls()
                 selectChannel(index)
+            }.apply {
+                textSize = 11f
+                ThemeUi.hideOverflow(this)
             })
         }
         drawer.addView(android.widget.ScrollView(this).apply { addView(channelRows) }, LinearLayout.LayoutParams(-1, 0, 1f))
         overlay.addView(drawer, FrameLayout.LayoutParams(ThemeUi.dp(this, 240f), -1, Gravity.END))
-        val drawerButton = ThemeUi.text(this, t("live.channels"), 13f, palette, role = ThemeUi.ROLE_ACCENT).apply {
+        val drawerButton = ThemeUi.text(this, t("live.channels"), 11f, palette, role = ThemeUi.ROLE_ACCENT).apply {
             gravity = Gravity.CENTER
             background = ThemeUi.bgDrawable(this@openExternalMedia, palette.surface, 8f)
             setOnClickListener {
@@ -474,8 +479,8 @@ internal fun MainActivity.openExternalMedia(intent: Intent, channels: List<Pair<
             setBackgroundColor(palette.surface)
             visibility = View.GONE
         }
-        sourceDrawer.addView(ThemeUi.text(this, t("live.source_info"), 16f, palette, bold = true))
-        val details = ThemeUi.text(this, "", 13f, palette, role = ThemeUi.ROLE_TEXT).apply {
+        sourceDrawer.addView(ThemeUi.text(this, t("live.source_info"), 12f, palette, bold = true))
+        val details = ThemeUi.text(this, "", 11f, palette, role = ThemeUi.ROLE_TEXT).apply {
             setPadding(0, ThemeUi.dp(this@openExternalMedia, 12f), 0, 0)
         }
         sourceDrawer.addView(android.widget.ScrollView(this).apply { addView(details) }, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -503,7 +508,7 @@ internal fun MainActivity.openExternalMedia(intent: Intent, channels: List<Pair<
                 main.post { if (dialog.isShowing && generation == lookupGeneration) display(ip) }
             }.start() else display(t("live.info.unknown"))
         }
-        val sourceButton = ThemeUi.text(this, t("live.source_info.short"), 13f, palette, role = ThemeUi.ROLE_ACCENT).apply {
+        val sourceButton = ThemeUi.text(this, t("live.source_info.short"), 11f, palette, role = ThemeUi.ROLE_ACCENT).apply {
             gravity = Gravity.CENTER
             background = ThemeUi.bgDrawable(this@openExternalMedia, palette.surface, 8f)
             translationY = ThemeUi.dp(this@openExternalMedia, 52f).toFloat()

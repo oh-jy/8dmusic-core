@@ -114,18 +114,12 @@ private fun MainActivity.openNfcOnlineSearch(name: String?) {
         toast(t("nfc.list.missing"))
         return
     }
-    playlistDialog?.dismiss()
-    providerSelection = "@aggregate"
     val query = Lyrics.displayTitle(name)
     if (query.isBlank()) {
         toast(t("nfc.list.missing"))
         return
     }
-    onlineQuery = query
-    pendingNfcOnlineSearch = query
-    providerResults = emptyList()
-    pluginResults = emptyList()
-    showPlaylist(requestedTab = 2)
+    openOnlineSearch(query)
 }
 
 internal fun MainActivity.showNfcWriteSheet() {

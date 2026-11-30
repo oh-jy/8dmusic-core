@@ -190,8 +190,9 @@ class VisualEffectsTest {
         assertEquals(0.0, simple.position(firstEnd).second)
     }
     @Test fun rainAndFollowingEffectsComeImmediatelyAfterTravel() {
-        assertEquals(listOf(3, 34, 38, 40, 35, 36, 37, 13, 14, 15, 16, 17, 5),
-            exclusiveVisualModes.map { it.second }.drop(3).take(13))
+        val modes = exclusiveVisualModes.map { it.second }
+        assertEquals(listOf(34, 38, 40, 35, 36, 37, 13, 14, 15, 16, 17, 5),
+            modes.drop(modes.indexOf(3) + 1).take(12))
     }
     @Test fun dreamScenesChangeSmoothlyOverTime() {
         assertEquals(0f, dreamBlend(0.0))
@@ -225,18 +226,20 @@ class VisualEffectsTest {
         assertTrue(!isHorizontalVisualSwipe(20f, 2f, 48f))
         assertTrue(!isHorizontalVisualSwipe(60f, 70f, 48f))
     }
-    @Test fun swipeStartsWithAnalysisGraphSpectrogramAndCurveLast() {
+    @Test fun swipeOrderStartsWithSpatialAvatarThenAnalysisGraphSpectrogram() {
+        assertEquals(true to SPATIAL_AVATAR_MODE, visualizerSwipeStates.first())
+        assertEquals(false to 0, visualizerSwipeStates[1])
+        assertEquals(true to 4, visualizerSwipeStates[2])
+        assertEquals(true to 1, visualizerSwipeStates[3])
+        assertEquals(true to 39, visualizerSwipeStates[visualizerSwipeStates.lastIndex - 1])
+        assertEquals(true to SPATIAL_CURVE_MODE, visualizerSwipeStates.last())
         var state = false to 0
         val sequence = mutableListOf(state)
-        repeat(exclusiveVisualModes.size + 1) {
+        repeat(visualizerSwipeStates.size - 1) {
             state = nextVisualizerState(state.first, state.second, true)
             sequence += state
         }
-        assertEquals(false to 0, sequence.first())
-        assertEquals(true to 4, sequence[1])
-        assertEquals(true to 1, sequence[2])
-        assertEquals(true to 39, sequence[sequence.lastIndex - 1])
-        assertEquals(true to SPATIAL_CURVE_MODE, sequence.last())
+        assertEquals(visualizerSwipeStates.drop(1) + visualizerSwipeStates.first(), sequence)
         val recipe = VisualCreative(mode = SPATIAL_CURVE_MODE)
         assertEquals(recipe, VisualCreative.decode(recipe.encode()))
     }
@@ -331,9 +334,10 @@ class VisualEffectsTest {
 
     @Test fun drivingCyclesThroughEveryEffectInBothDirections() {
         val modes = exclusiveVisualModes.map { it.second }
-        assertEquals((1..40).filter { it != 9 && it != 24 }.toSet(), modes.toSet())
-        assertEquals(modes.toSet(), visualModeGroups.flatMap { it.second }.toSet())
-        assertEquals(modes.size, visualModeGroups.sumOf { it.second.size })
+        val effects = modes.filter { it != SPATIAL_AVATAR_MODE }
+        assertEquals((1..40).filter { it != 9 && it != 24 }.toSet(), effects.toSet())
+        assertEquals(effects.toSet(), visualModeGroups.flatMap { it.second }.toSet())
+        assertEquals(effects.size, visualModeGroups.sumOf { it.second.size })
         var current = 3
         val visited = mutableSetOf<Int>()
         repeat(modes.size) {

@@ -5,6 +5,11 @@ import j5i.spatial8d.feature.source.*
 import j5i.spatial8d.feature.video.*
 import j5i.spatial8d.feature.update.*
 import j5i.spatial8d.feature.cache.*
+import j5i.spatial8d.feature.audio.EqualizerController
+import j5i.spatial8d.feature.ui.AppPage
+import j5i.spatial8d.feature.ui.AppPageHost
+import j5i.spatial8d.feature.ui.HomeQueuePanel
+import j5i.spatial8d.feature.ui.PlayerPage
 
 import android.Manifest
 import android.content.ComponentName
@@ -52,6 +57,7 @@ import j5i.spatial8d.ui.SpatialVisualization
 import j5i.spatial8d.ui.PlaylistDialog
 import j5i.spatial8d.ui.PlaylistHost
 import j5i.spatial8d.ui.ThemeUi
+import j5i.spatial8d.ui.UiMetrics
 import j5i.spatial8d.ui.AppLanguage
 import j5i.spatial8d.ui.DrivingView
 import j5i.spatial8d.ui.PlaylistMetadataHost
@@ -84,6 +90,8 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
     internal var queue = listOf<MusicItem>()
     internal var currentIndex = -1
     internal var currentQueue = listOf<MusicItem>()
+    /** 调用 load 时显式指定本次播放的队列，优先于本地库全量队列。 */
+    internal var pendingQueue: List<MusicItem>? = null
     /** 合集/在线结果的暂存队列，独立于本地库，切列表、重建页面后仍可上下首切换。 */
     internal var onlineQueue = listOf<MusicItem>()
     internal var onlineQueueProvider = ""
@@ -108,21 +116,31 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
     /** 0=深色 1=浅色 2=跟随系统。dark 字段始终是"当前生效"的结果，由 themeMode 派生。 */
     internal var themeMode = 0
     private var displayedLanguage = ""
+    private var displayedSystemFontScale = 1f
     internal var playbackStatus = ""
     internal var transform = TransformParams()
     internal var reverse = false
     internal val main = Handler(Looper.getMainLooper())
     internal val preferences by lazy { getSharedPreferences("spatial8d", Context.MODE_PRIVATE) }
 
-    override fun attachBaseContext(newBase: Context) = super.attachBaseContext(AppLanguage.wrap(newBase))
+    override fun attachBaseContext(newBase: Context) = super.attachBaseContext(AppLanguage.wrap(UiMetrics.wrap(newBase)))
     internal fun t(key: String): String = AppLanguage.text(this, key)
 
     internal lateinit var root: LinearLayout
+    internal var appPages: AppPageHost? = null
+    internal var homeQueuePanel: HomeQueuePanel? = null
+    internal var playerPage: PlayerPage? = null
+    internal var playerBarHeight = 0
+    internal val equalizer by lazy { EqualizerController(this) }
     internal lateinit var status: TextView
     internal lateinit var songTitle: TextView
     internal lateinit var position: TextView
     internal lateinit var seek: SeekBar
     internal lateinit var visualization: SpatialVisualization
+    internal var homeVisualLabel: TextView? = null
+    internal var homeVisualFullscreenButton: ImageButton? = null
+    internal var homeVisualHideTask: Runnable? = null
+    internal var hiddenLyricsHost: FrameLayout? = null
     internal lateinit var curve: CurveView
     internal lateinit var lyricsView: LyricsView
     internal lateinit var visualizerView: VisualizerView
@@ -173,6 +191,7 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
     internal lateinit var transportRow: LinearLayout
     internal lateinit var playerBar: LinearLayout
     internal lateinit var exportButton: ImageButton
+    internal var miniLoopButton: ImageButton? = null
     internal var presetSheetSave: TextView? = null
     internal var trackInfoUri: String? = null
     internal var trackTechnicalInfo = ""
@@ -182,6 +201,7 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
     internal var coverHasImage = false
     internal val autoCoverAttempts = mutableSetOf<String>()
     internal lateinit var modeTextView: TextView
+    internal var artistImageSheetRefresh: (() -> Unit)? = null
     internal lateinit var currentTime: TextView
     internal lateinit var durationTime: TextView
     internal var seeking = false
@@ -234,11 +254,11 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
     internal var sourceTapAt = 0L
     internal var exitDialog: Dialog? = null
     internal var lyricsDialog: Dialog? = null
-    internal lateinit var fmButton: Button
-    internal lateinit var onlineButton: Button
     internal var sourceStatusView: TextView? = null
     internal var playlistDialog: PlaylistDialog? = null
     internal var seekGuardUntil = 0L
+    internal var sleepTimerTask: Runnable? = null
+    internal var sleepTimerDeadline = 0L
     internal var micRecorder: MicWavRecorder? = null
     internal val offlineAsrLazy = lazy {
         OfflineAsr(this,
@@ -333,6 +353,24 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
     internal val openSandImages = registerForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
         if (uris.isNotEmpty() && ::visualizerView.isInitialized) visualizerView.setSandImages(uris)
     }
+    internal val openArtistImage = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri == null) return@registerForActivityResult
+        val artist = artistNameForImage(currentItem)
+        if (artist.isBlank()) {
+            toast(t("artist.image.no_artist"))
+            return@registerForActivityResult
+        }
+        val bytes = runCatching { contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
+        val store = ArtistImageStore(this)
+        val path = bytes?.let { store.add(artist, it) }
+        if (path != null) {
+            store.select(artist, path)
+            artistImageSheetRefresh?.invoke()
+            playerPage?.refresh()
+        } else {
+            toast(t("artist.image.failed"))
+        }
+    }
     internal val saveWav = registerForActivityResult(ActivityResultContracts.CreateDocument("audio/wav")) { uri ->
         if (uri != null) exportWav(uri)
     }
@@ -382,6 +420,8 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         displayedLanguage = AppLanguage.resolved(this)
+        displayedSystemFontScale = android.content.res.Resources.getSystem().configuration.fontScale
+        ThemeUi.metrics = UiMetrics.load(this)
         j5i.spatial8d.provider.ProviderMigration.run(this)
         musicStore = MusicStore(this)
         musicStore.readOnlineQueue()?.let { snapshot ->
@@ -413,6 +453,10 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
             override fun handleOnBackPressed() {
                 if (exitDialog?.isShowing == true) { exitDialog?.dismiss(); return }
                 var dismissed = false
+                if (isPlayerPageVisible() && externalVideoDialog?.isShowing != true) {
+                    closePlayerPage()
+                    return
+                }
                 listOf(fmDialog, onlineDialog, infoDialog, exportDialog, visualizerDialog, lyricsFullscreenDialog, lyricsDialog).forEach { dialog ->
                     if (dialog?.isShowing == true) { dialog.dismiss(); dismissed = true }
                 }
@@ -424,13 +468,21 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
             window.setDecorFitsSystemWindows(false)
             root.setOnApplyWindowInsetsListener { view, insets ->
                 val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars())
-                view.setPadding(0, bars.top, 0, playerBar.height.coerceAtLeast(ThemeUi.dp(this, 176f)))
-                playerBar.setPadding(ThemeUi.dp(this, 12f), ThemeUi.dp(this, 6f), ThemeUi.dp(this, 12f), ThemeUi.dp(this, 6f) + bars.bottom)
+                val barHeight = playerBar.height.takeIf { it > 0 }
+                    ?: playerBarHeight.takeIf { it > 0 }
+                    ?: ThemeUi.dp(this, 176f)
+                view.setPadding(0, bars.top, 0, barHeight + ThemeUi.dp(this, 6f))
+                playerBar.setPadding(ThemeUi.space(this, ThemeUi.PAGE_INSET), ThemeUi.space(this, 6f),
+                    ThemeUi.space(this, ThemeUi.PAGE_INSET), ThemeUi.space(this, 6f) + bars.bottom)
                 insets
             }
         }
         startService(Intent(this, PlaybackService::class.java))
         bindService(Intent(this, PlaybackService::class.java), connection, Context.BIND_AUTO_CREATE)
+        savedInstanceState?.getLong("sleepTimerDeadline", 0L)?.takeIf { it > 0L }?.let { deadline ->
+            setSleepTimer(preferences.getInt("sleepTimer", 0),
+                (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L))
+        }
         if (hasAudioPermission()) scanMusic()
         scheduleLyricsPrefetch()
         main.post(ticker)
@@ -443,7 +495,13 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
         }
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putLong("sleepTimerDeadline", sleepTimerDeadline)
+        super.onSaveInstanceState(outState)
+    }
+
     override fun onDestroy() {
+        if (isChangingConfigurations) sleepTimerTask?.let(main::removeCallbacks)
         externalVideoDialog?.dismiss()
         nfcWriteDialog?.dismiss()
         cancelNfcWrite()
@@ -456,6 +514,7 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
         micRecorder?.stop()
         micRecorder?.setListener(null)
         if (offlineAsrLazy.isInitialized()) offlineAsrLazy.value.release()
+        homeVisualHideTask?.let(main::removeCallbacks)
         main.removeCallbacks(ticker)
         service?.controls = null
         service?.onTrackChanged = null
@@ -488,6 +547,10 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
+        if (android.content.res.Resources.getSystem().configuration.fontScale != displayedSystemFontScale) {
+            recreate()
+            return
+        }
         window.decorView.post { playlistDialog?.relayout() }
         if (AppLanguage.current(this) == AppLanguage.SYSTEM && AppLanguage.resolved(this) != displayedLanguage) {
             recreate()
@@ -563,7 +626,10 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
         }.start()
     }
 
-    internal val prefetchLyrics = Runnable { lyrics.prefetch(songs.toList()) }
+    internal val prefetchLyrics = Runnable {
+        preferences.edit().putLong("lyricsPrefetchLastAt", System.currentTimeMillis()).apply()
+        lyrics.prefetch(songs.toList(), maxSongs = 10)
+    }
 
     override fun songs(): List<MusicItem> = songs
 
@@ -571,6 +637,8 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
         externalVideo?.pause()
         // 取消而不是只 return，避免后台保留无意义的 UI 任务。
         pageActive = false
+        playerPage?.stopImageMotion()
+        playerPage?.stopArtistCarousel()
         disableNfcForegroundDispatch()
         stopUpdateNetworkMonitor()
         service?.appInForeground = false
@@ -582,6 +650,8 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
         }
         main.removeCallbacks(ticker)
         main.removeCallbacks(prefetchLyrics)
+        lyrics.cancelPrefetch()
+        homeVisualHideTask?.let(main::removeCallbacks)
         savePlaybackState()
         super.onPause()
     }
@@ -600,6 +670,7 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
         }
         tint(root, palette.text)
         refreshPlayback()
+        showHomeVisualControls(2600L)
         // onPause 已取消 ticker；每次回到前台都必须重新建立唯一刷新循环。
         main.removeCallbacks(ticker)
         main.post(ticker)

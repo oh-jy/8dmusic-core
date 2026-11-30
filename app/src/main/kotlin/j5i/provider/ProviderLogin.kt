@@ -15,14 +15,35 @@ import j5i.spatial8d.ui.AppLanguage
 
 /** Official-site login only; the plugin receives the resulting cookie, never a WebView. */
 internal object ProviderLogin {
-    data class Site(val url: String, val cookieUrl: String, val required: Set<String>)
+    data class Site(val url: String, val cookieUrls: List<String>)
 
     fun site(id: String): Site? = when {
-        id == "platform.qq" -> Site(qqUrl(), "https://y.qq.com/", setOf("qqmusic_key"))
-        id == "platform.bilibili" -> Site("https://passport.bilibili.com/login", "https://www.bilibili.com/", setOf("SESSDATA"))
-        id == "platform.netease" -> Site("https://music.163.com/#/login", "https://music.163.com/", setOf("MUSIC_U"))
-        id == "platform.kugou" -> Site("https://www.kugou.com/", "https://www.kugou.com/", setOf("KugooID"))
+        id == "platform.qq" -> Site(qqUrl(), listOf("https://y.qq.com/", "https://y.qq.com/portal/wx_redirect.html", "https://qq.com/", "https://u.y.qq.com/"))
+        id == "platform.bilibili" -> Site("https://passport.bilibili.com/login", listOf("https://www.bilibili.com/"))
+        id == "platform.netease" -> Site("https://music.163.com/#/login", listOf("https://music.163.com/"))
+        id == "platform.kugou" -> Site("https://www.kugou.com/", listOf("https://www.kugou.com/"))
         else -> null
+    }
+
+    fun hasCredentials(id: String, rawCookie: String): Boolean {
+        val cookie = ProviderCookie.normalize(rawCookie)
+        val fields = cookie.split(';').mapNotNull {
+            val at = it.indexOf('=')
+            if (at <= 0) null else it.substring(0, at).trim() to it.substring(at + 1).trim()
+        }.toMap()
+        fun has(name: String) = fields[name]?.isNotBlank() == true
+        return when (id) {
+            "platform.qq" -> listOf("qqmusic_key", "qm_keyst", "music_key").any(::has) && (has("wxuin") || has("uin"))
+            "platform.bilibili" -> has("SESSDATA")
+            "platform.netease" -> has("MUSIC_U")
+            "platform.kugou" -> has("KugooID") || has("KugooSID")
+            else -> fields.isNotEmpty()
+        }
+    }
+
+    private fun readCookies(manager: CookieManager, site: Site): String {
+        manager.flush()
+        return ProviderCookie.normalize(site.cookieUrls.mapNotNull(manager::getCookie).joinToString("; "))
     }
 
     fun open(context: Context, id: String, done: (String?) -> Unit): Dialog? {
@@ -48,8 +69,8 @@ internal object ProviderLogin {
             setBackgroundColor(0x66000000)
             setPadding(28, 0, 28, 0)
             setOnClickListener {
-                val cookie = ProviderCookie.normalize(manager.getCookie(site.cookieUrl).orEmpty())
-                if (cookie.isBlank()) { text = t("plugin.login.no_credentials"); return@setOnClickListener }
+                val cookie = readCookies(manager, site)
+                if (!hasCredentials(id, cookie)) { text = t("plugin.login.no_credentials"); return@setOnClickListener }
                 val result = runCatching { ProviderCredentials(context).save(id, cookie); ProviderLoginBackup.save(context, id, cookie) }
                 if (result.isSuccess) {
                     completed = true
@@ -65,10 +86,8 @@ internal object ProviderLogin {
         val checkCookies = object : Runnable {
             override fun run() {
                 if (completed || !dialog.isShowing) return
-                val cookie = ProviderCookie.normalize(manager.getCookie(site.cookieUrl).orEmpty())
-                val baseValid = site.required.all { ProviderCookie.field(cookie, it).isNotEmpty() }
-                val valid = baseValid &&
-                    (id != "platform.qq" || ProviderCookie.field(cookie, "wxuin").isNotEmpty() || ProviderCookie.field(cookie, "uin").isNotEmpty())
+                val cookie = readCookies(manager, site)
+                val valid = hasCredentials(id, cookie)
                 if (valid && System.currentTimeMillis() - openedAt >= 1500) {
                     val result = runCatching { ProviderCredentials(context).save(id, cookie); ProviderLoginBackup.save(context, id, cookie) }
                     if (result.isSuccess) {
