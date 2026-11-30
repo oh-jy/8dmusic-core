@@ -59,6 +59,7 @@ internal fun MainActivity.showLiveCatalog(entry: ProviderPluginStore.Entry, kind
 internal fun MainActivity.buildLiveCatalog(
     entry: ProviderPluginStore.Entry?,
     kind: String,
+    embedded: Boolean = false,
     dismissCatalog: () -> Unit = {}
 ): Pair<LinearLayout, () -> Unit> {
     val catalog = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -81,6 +82,12 @@ internal fun MainActivity.buildLiveCatalog(
     }
     val cache = getSharedPreferences("live_catalog_cache", Context.MODE_PRIVATE)
     val refreshableTv = kind == "tv" && entry.descriptor.id == "platform.iyouhun"
+    val embeddedPlayer = if (embedded && kind == "tv") LiveVideoPlayer(this).also { player ->
+        liveVideoPlayer = player
+        catalog.addView(player, LinearLayout.LayoutParams(-1, ThemeUi.dp(this, 210f)).apply {
+            bottomMargin = ThemeUi.dp(this@buildLiveCatalog, 8f)
+        })
+    } else null
     fun choose(title: String, items: List<String>, action: (Int) -> Unit) {
         lateinit var sheet: android.app.Dialog
         sheet = ThemeUi.showSheet(this, palette, title) {
@@ -154,64 +161,97 @@ internal fun MainActivity.buildLiveCatalog(
             }.start()
         }
 
+        lateinit var playTvChannel: (String, String, Boolean) -> Unit
+
+        fun openTvFullscreen(title: String, streams: List<String>) {
+            embeddedPlayer?.pause()
+            val visibleChannels = (0 until rows.childCount).mapNotNull { index ->
+                val button = rows.getChildAt(index) as? android.widget.TextView ?: return@mapNotNull null
+                val channelUrl = button.tag as? String ?: return@mapNotNull null
+                val channelTitle = button.text.toString()
+                channelTitle to { playTvChannel(channelTitle, channelUrl, true) }
+            }
+            openExternalMedia(
+                Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(streams.first()), "video/*")
+                    .putExtra(Intent.EXTRA_TITLE, title)
+                    .putExtra("j5i.live", true)
+                    .putStringArrayListExtra("j5i.liveStreams", ArrayList(streams)),
+                visibleChannels,
+                visibleChannels.indexOfFirst { it.first == title }
+            )
+        }
+
+        embeddedPlayer?.onFullscreen = { title, streams, _ -> openTvFullscreen(title, streams) }
+
+        playTvChannel = fun(title: String, channelUrl: String, fullscreen: Boolean) {
+            invoke("liveResolve", channelUrl) { response, _ ->
+                val lines = response?.optJSONArray("lines") ?: return@invoke
+                if (lines.length() == 0) {
+                    webOnly(channelUrl)
+                } else if (kind == "tv" && "live-tv" in entry.descriptor.capabilities) {
+                    val streams = (0 until lines.length()).map { lines.getJSONObject(it).optString("url") }
+                        .filter(::liveUrl).distinct()
+                    if (streams.isEmpty()) { toast(t("live.failed")); return@invoke }
+                    if (embeddedPlayer != null) {
+                        if (fullscreen) openTvFullscreen(title, streams) else embeddedPlayer.play(title, streams)
+                    } else {
+                        val visibleChannels = (0 until rows.childCount).mapNotNull { index ->
+                            val button = rows.getChildAt(index) as? android.widget.TextView ?: return@mapNotNull null
+                            val visibleUrl = button.tag as? String ?: return@mapNotNull null
+                            val channelTitle = button.text.toString()
+                            channelTitle to { playTvChannel(channelTitle, visibleUrl, true) }
+                        }
+                        openExternalMedia(Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(streams.first()), "video/*")
+                            .putExtra(Intent.EXTRA_TITLE, title).putExtra("j5i.live", true)
+                            .putStringArrayListExtra("j5i.liveStreams", ArrayList(streams)), visibleChannels,
+                            visibleChannels.indexOfFirst { it.first == title })
+                    }
+                } else {
+                    val lineItems = (0 until lines.length()).map { lines.getJSONObject(it) }
+                    choose(title, lineItems.map { it.optString("title") }) { index ->
+                        val lineUrl = lineItems[index].optString("url")
+                        invoke("liveLine", lineUrl) { result, _ ->
+                            if (result == null) {
+                                toast(t("live.failed"))
+                                return@invoke
+                            }
+                            val stream = result.optString("stream")
+                            val web = result.optString("web").takeIf(::liveUrl)
+                            val fallbackWeb = result.optString("fallbackWeb").takeIf(::liveUrl)
+                            val canPlay = liveUrl(stream)
+                            fun play() {
+                                if (kind == "fm") {
+                                    val station = RadioStation("${entry.descriptor.id}/${channelUrl.hashCode()}", title, entry.descriptor.name,
+                                        entry.descriptor.name, "直播", "导入", "", listOf(RadioSource(lineItems[index].optString("title"), stream,
+                                            if (Uri.parse(stream).path.orEmpty().endsWith(".m3u8", true)) "HLS" else "自动")))
+                                    dismissCatalog(); playRadio(station)
+                                } else {
+                                    dismissCatalog()
+                                    openExternalMedia(Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(stream), "video/*").putExtra(Intent.EXTRA_TITLE, title).putExtra("j5i.live", true).putExtra("j5i.liveWeb", web).putExtra("j5i.liveFallbackWeb", fallbackWeb))
+                                }
+                            }
+                            val webOptions = listOfNotNull(web?.let { t("live.web") to it }, fallbackWeb?.let { t("live.official") to it })
+                            if (canPlay && webOptions.isEmpty()) play()
+                            else if (canPlay) choose(title, listOf(t("play")) + webOptions.map { it.first }) { action ->
+                                if (action == 0) play() else webOnly(webOptions[action - 1].second)
+                            }
+                            else if (webOptions.isNotEmpty()) webOnly(webOptions.first().second)
+                            else toast(t("live.failed"))
+                        }
+                    }
+                }
+            }
+        }
+
         fun render() {
             rows.removeAllViews()
             val text = query.text.toString().trim()
             channels.filter { text.isEmpty() || it.second.contains(text, true) }.forEach { (url, title) ->
                 rows.addView(ThemeUi.button(this@buildLiveCatalog, palette, title, ThemeUi.ROLE_TEXT) {
-                    invoke("liveResolve", url) { response, _ ->
-                        val lines = response?.optJSONArray("lines") ?: return@invoke
-                        if (lines.length() == 0) {
-                            webOnly(url)
-                        } else if (kind == "tv" && "live-tv" in entry.descriptor.capabilities) {
-                            val streams = (0 until lines.length()).map { lines.getJSONObject(it).optString("url") }.filter(::liveUrl).distinct()
-                            if (streams.isEmpty()) { toast(t("live.failed")); return@invoke }
-                            val visibleChannels = (0 until rows.childCount).mapNotNull { index ->
-                                (rows.getChildAt(index) as? android.widget.TextView)?.let { button ->
-                                    button.text.toString() to { button.performClick(); Unit }
-                                }
-                            }
-                            openExternalMedia(Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(streams.first()), "video/*")
-                                .putExtra(Intent.EXTRA_TITLE, title).putExtra("j5i.live", true)
-                                .putStringArrayListExtra("j5i.liveStreams", ArrayList(streams)), visibleChannels,
-                                visibleChannels.indexOfFirst { it.first == title })
-                        } else {
-                            val lineItems = (0 until lines.length()).map { lines.getJSONObject(it) }
-                            choose(title, lineItems.map { it.optString("title") }) { index ->
-                                    val lineUrl = lineItems[index].optString("url")
-                                    invoke("liveLine", lineUrl) { result, _ ->
-                                        if (result == null) {
-                                            toast(t("live.failed"))
-                                            return@invoke
-                                        }
-                                        val stream = result.optString("stream")
-                                        val web = result.optString("web").takeIf(::liveUrl)
-                                        val fallbackWeb = result.optString("fallbackWeb").takeIf(::liveUrl)
-                                        val canPlay = liveUrl(stream)
-                                        fun play() {
-                                                if (kind == "fm") {
-                                                    val station = RadioStation("${entry.descriptor.id}/${url.hashCode()}", title, entry.descriptor.name,
-                                                        entry.descriptor.name, "直播", "导入", "", listOf(RadioSource(lineItems[index].optString("title"), stream,
-                                                            if (Uri.parse(stream).path.orEmpty().endsWith(".m3u8", true)) "HLS" else "自动")))
-                                                    dismissCatalog(); playRadio(station)
-                                                } else {
-                                                    dismissCatalog()
-                                                    openExternalMedia(Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(stream), "video/*").putExtra(Intent.EXTRA_TITLE, title).putExtra("j5i.live", true).putExtra("j5i.liveWeb", web).putExtra("j5i.liveFallbackWeb", fallbackWeb))
-                                                }
-                                        }
-                                        val webOptions = listOfNotNull(web?.let { t("live.web") to it }, fallbackWeb?.let { t("live.official") to it })
-                                        if (canPlay && webOptions.isEmpty()) play()
-                                        else if (canPlay) choose(title, listOf(t("play")) + webOptions.map { it.first }) { action ->
-                                            if (action == 0) play() else webOnly(webOptions[action - 1].second)
-                                        }
-                                        else if (webOptions.isNotEmpty()) webOnly(webOptions.first().second)
-                                        else toast(t("live.failed"))
-                                    }
-                                }
-                        }
-                    }
+                    playTvChannel(title, url, false)
                 }.apply {
                     textSize = 11f
+                    tag = url
                     ThemeUi.hideOverflow(this)
                 })
             }

@@ -447,6 +447,7 @@ object AppLanguage {
         "live.buffering" to e("正在缓冲…", "正在緩衝…", "Buffering…"),
         "live.audio_unsupported" to e("当前线路音频无法解码", "目前線路音訊無法解碼", "Audio cannot be decoded"),
         "live.audio_switching" to e("当前线路音频无法解码，正在切换", "目前線路音訊無法解碼，正在切換", "Audio cannot be decoded, switching stream"),
+        "video.fullscreen" to e("全屏播放", "全螢幕播放", "Full-screen playback"),
         "video.refresh" to e("刷新网页", "重新整理網頁", "Reload page"),
         "video.web.loading" to e("加载中…", "載入中…", "Loading…"),
         "live.failed" to e("直播来源加载失败", "直播來源載入失敗", "Could not load live source"),

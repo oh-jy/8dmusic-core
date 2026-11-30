@@ -183,7 +183,7 @@ internal fun MainActivity.buildUi() {
                 } }.getOrNull()
                 val key = liveEntry?.descriptor?.let { it.id to it.fileSha256 }
                 if (video.childCount == 0 || key != videoCatalogKey) {
-                    val (catalog, loadCatalog) = buildLiveCatalog(liveEntry, "tv")
+                    val (catalog, loadCatalog) = buildLiveCatalog(liveEntry, "tv", embedded = true)
                     video.removeAllViews()
                     video.addView(catalog, LinearLayout.LayoutParams(-1, -1))
                     videoCatalogKey = key

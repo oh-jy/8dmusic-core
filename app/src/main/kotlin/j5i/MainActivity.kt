@@ -85,6 +85,7 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
     }
     internal var externalVideoDialog: Dialog? = null
     internal var externalVideo: android.widget.VideoView? = null
+    internal var liveVideoPlayer: j5i.spatial8d.feature.ui.LiveVideoPlayer? = null
     internal var externalVideoPreviousOrientation: Int? = null
     internal var songs = mutableListOf<MusicItem>()
     internal var queue = listOf<MusicItem>()
@@ -503,6 +504,7 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
     override fun onDestroy() {
         if (isChangingConfigurations) sleepTimerTask?.let(main::removeCallbacks)
         externalVideoDialog?.dismiss()
+        liveVideoPlayer?.release()
         nfcWriteDialog?.dismiss()
         cancelNfcWrite()
         lyricsFullscreenDialog?.dismiss()
@@ -635,6 +637,7 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
 
     override fun onPause() {
         externalVideo?.pause()
+        liveVideoPlayer?.pause()
         // 取消而不是只 return，避免后台保留无意义的 UI 任务。
         pageActive = false
         playerPage?.stopImageMotion()
