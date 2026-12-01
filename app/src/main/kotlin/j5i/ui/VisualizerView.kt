@@ -198,42 +198,6 @@ class VisualizerView(context: Context) : LinearLayout(context) {
         set(value) { field = value; canvas.dark = value; updateMode() }
     private val canvas = AudioCanvas(context, pcmClock)
     private val stage = object : FrameLayout(context) {
-        private val edgePaint = Paint()
-        private var edgeWidth = 0
-        private var edgeHeight = 0
-        private var edgeColor = 0
-        private var edgeBounds = emptyArray<RectF>()
-        private var edgeShaders = emptyArray<LinearGradient>()
-
-        override fun dispatchDraw(target: Canvas) {
-            super.dispatchDraw(target)
-            if (!compact || fullScreen || canvas.exporting || width <= 0 || height <= 0) return
-            val color = ThemeUi.palette(dark).background
-            if (edgeWidth != width || edgeHeight != height || edgeColor != color) {
-                edgeWidth = width
-                edgeHeight = height
-                edgeColor = color
-                val w = width.toFloat()
-                val h = height.toFloat()
-                val horizontal = min(w * .06f, dp(16f).toFloat())
-                val vertical = min(h * .06f, dp(10f).toFloat())
-                val clear = color and 0x00ffffff
-                edgeBounds = arrayOf(
-                    RectF(0f, 0f, horizontal, h), RectF(w - horizontal, 0f, w, h),
-                    RectF(0f, 0f, w, vertical), RectF(0f, h - vertical, w, h)
-                )
-                edgeShaders = arrayOf(
-                    LinearGradient(0f, 0f, horizontal, 0f, color, clear, Shader.TileMode.CLAMP),
-                    LinearGradient(w, 0f, w - horizontal, 0f, color, clear, Shader.TileMode.CLAMP),
-                    LinearGradient(0f, 0f, 0f, vertical, color, clear, Shader.TileMode.CLAMP),
-                    LinearGradient(0f, h, 0f, h - vertical, color, clear, Shader.TileMode.CLAMP)
-                )
-            }
-            edgeBounds.forEachIndexed { index, bounds ->
-                edgePaint.shader = edgeShaders[index]
-                target.drawRect(bounds, edgePaint)
-            }
-        }
     }
     val spatialAvatar = SpatialVisualization(context).apply { drawStarfield = true }
     /** 首页合并卡片只保留动效画布，隐藏图例、说明和悬浮按钮。 */
@@ -1243,6 +1207,26 @@ class VisualizerView(context: Context) : LinearLayout(context) {
             val available = min(total / 2, 1024).toInt()
             val palette = exportPalette ?: ThemeUi.palette(dark)
             val band = height / 4f
+            val labelSize = dp(8f).coerceAtMost(band * .22f).coerceAtLeast(dp(6f))
+            val labelColor = palette.sub
+            fun drawBandLabel(index: Int, key: String) {
+                val oldColor = paint.color
+                val oldAlpha = paint.alpha
+                val oldSize = paint.textSize
+                val oldAlign = paint.textAlign
+                val oldStyle = paint.style
+                paint.style = Paint.Style.FILL
+                paint.color = labelColor
+                paint.alpha = 230
+                paint.textSize = labelSize
+                paint.textAlign = Paint.Align.LEFT
+                c.drawText(AppLanguage.text(context, key), dp(5f), band * index + labelSize, paint)
+                paint.color = oldColor
+                paint.alpha = oldAlpha
+                paint.textSize = oldSize
+                paint.textAlign = oldAlign
+                paint.style = oldStyle
+            }
 
             // 波形
             paint.style = Paint.Style.STROKE
@@ -1268,6 +1252,7 @@ class VisualizerView(context: Context) : LinearLayout(context) {
                 paint.alpha = 90
                 c.drawLine(0f, band / 2f, width.toFloat(), band / 2f, paint)
             }
+            drawBandLabel(0, "visual.wave")
             compactDivider(c, palette, band)
 
             // 频谱
@@ -1288,6 +1273,7 @@ class VisualizerView(context: Context) : LinearLayout(context) {
                 val barHeight = maxOf(level * maxBar, dp(2f))
                 c.drawRect(i * bar + 1, baseline - barHeight, (i + 1) * bar - 1, baseline, paint)
             }
+            drawBandLabel(1, "visual.spectrum")
             compactDivider(c, palette, spectrumBottom)
 
             // 响度
@@ -1302,6 +1288,7 @@ class VisualizerView(context: Context) : LinearLayout(context) {
             paint.alpha = 225
             c.drawRoundRect(0f, loudnessY, width * smoothRms.coerceIn(0f, 1f), loudnessY + loudnessHeight,
                 loudnessHeight / 2f, loudnessHeight / 2f, paint)
+            drawBandLabel(2, "visual.loudness.short")
             compactDivider(c, palette, band * 3)
 
             // 相位：全宽相关线 + 端点刻度，指示点随相位移动。
@@ -1322,6 +1309,7 @@ class VisualizerView(context: Context) : LinearLayout(context) {
             paint.alpha = 235
             c.drawCircle(phaseCenter + correlation.toFloat().coerceIn(-1f, 1f) * half, phaseY, dotRadius, paint)
             paint.alpha = 255
+            drawBandLabel(3, "visual.phase.short")
         }
 
         private fun compactDivider(c: Canvas, palette: ThemeUi.Palette, y: Float) {

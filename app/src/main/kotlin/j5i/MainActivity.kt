@@ -85,6 +85,7 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
     }
     internal var externalVideoDialog: Dialog? = null
     internal var externalVideo: android.widget.VideoView? = null
+    internal var previewVideo: ((Int) -> Unit)? = null
     internal var liveVideoPlayer: j5i.spatial8d.feature.ui.LiveVideoPlayer? = null
     internal var externalVideoPreviousOrientation: Int? = null
     internal var songs = mutableListOf<MusicItem>()
@@ -414,9 +415,23 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
     internal val scanProvider = registerForActivityResult(com.journeyapps.barcodescanner.ScanContract()) { result ->
         result.contents?.let { importProviderQr(it) }
     }
+    internal val scanTransfer = registerForActivityResult(com.journeyapps.barcodescanner.ScanContract()) { result ->
+        result.contents?.let { pendingTransferAddress = it.trim() }
+    }
     internal val requestNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         showPendingFeatureGuide()
     }
+    internal val openTransferFiles = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        pendingTransferUris = uris
+    }
+    internal val requestTransferPermissions = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        transferPermissionGranted = results.values.all { it }
+    }
+    internal var pendingTransferUris: List<android.net.Uri> = emptyList()
+    internal var pendingTransferAddress: String = ""
+    internal var transferPermissionGranted = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

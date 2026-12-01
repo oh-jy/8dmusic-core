@@ -48,6 +48,14 @@ class AppUpdateTest {
         assertFailsWith<IllegalArgumentException> { parseAppRelease(beta.replace("\"prerelease\":true", "\"prerelease\":false"), false) }
     }
 
+    @Test fun releaseAssetDigestsAreParsed() {
+        val json = """{"tag_name":"mainv2-v2.19.0","assets":[{"name":"all-platforms-provider.jar","browser_download_url":"https://github.com/oh-jy/8dmusic-core/releases/download/v2.19.0/all-platforms-provider.jar","digest":"sha256:$digest"},{"name":"all-fm-base64.txt","browser_download_url":"https://github.com/oh-jy/8dmusic-core/releases/download/v2.19.0/all-fm-base64.txt","digest":"sha256:${"b".repeat(64)}"}]}"""
+        val assets = parseReleaseAssets(json)
+        assertEquals(2, assets.size)
+        assertEquals("all-platforms-provider.jar", assets[0].name)
+        assertEquals(digest, assets[0].sha256)
+    }
+
     @Test fun cacheRequiresMatchingCompleteContent() {
         val file = File.createTempFile("update-test", ".apk")
         try {

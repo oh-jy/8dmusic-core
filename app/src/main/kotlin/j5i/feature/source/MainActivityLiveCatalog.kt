@@ -165,6 +165,9 @@ internal fun MainActivity.buildLiveCatalog(
 
         fun openTvFullscreen(title: String, streams: List<String>) {
             embeddedPlayer?.pause()
+            val resumePosition = embeddedPlayer?.currentPosition() ?: 0
+            val resumeKey = "tv-preview:${streams.first()}"
+            preferences.edit().putInt("video-position:$resumeKey", resumePosition).apply()
             val visibleChannels = (0 until rows.childCount).mapNotNull { index ->
                 val button = rows.getChildAt(index) as? android.widget.TextView ?: return@mapNotNull null
                 val channelUrl = button.tag as? String ?: return@mapNotNull null
@@ -175,6 +178,8 @@ internal fun MainActivity.buildLiveCatalog(
                 Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(streams.first()), "video/*")
                     .putExtra(Intent.EXTRA_TITLE, title)
                     .putExtra("j5i.live", true)
+                    .putExtra("j5i.providerMv", resumeKey)
+                    .putExtra("j5i.resumePosition", resumePosition)
                     .putStringArrayListExtra("j5i.liveStreams", ArrayList(streams)),
                 visibleChannels,
                 visibleChannels.indexOfFirst { it.first == title }
@@ -193,7 +198,12 @@ internal fun MainActivity.buildLiveCatalog(
                         .filter(::liveUrl).distinct()
                     if (streams.isEmpty()) { toast(t("live.failed")); return@invoke }
                     if (embeddedPlayer != null) {
-                        if (fullscreen) openTvFullscreen(title, streams) else embeddedPlayer.play(title, streams)
+                        if (fullscreen) {
+                            openTvFullscreen(title, streams)
+                        } else {
+                            val saved = preferences.getInt("video-position:tv-preview:${streams.first()}", 0)
+                            embeddedPlayer.play(title, streams, saved)
+                        }
                     } else {
                         val visibleChannels = (0 until rows.childCount).mapNotNull { index ->
                             val button = rows.getChildAt(index) as? android.widget.TextView ?: return@mapNotNull null
@@ -341,7 +351,9 @@ internal fun MainActivity.buildLiveCatalog(
                     val address = item.optString("url"); val title = item.optString("title").take(80)
                     if (liveUrl(address) && title.isNotBlank()) address to title else null
                 }
-                categories.firstOrNull()?.let { (address, title) ->
+                val defaultCategory = categories.firstOrNull { it.second.contains("央视", true) || it.second.contains("CCTV", true) }
+                    ?: categories.firstOrNull()
+                defaultCategory?.let { (address, title) ->
                     selectedCategory = address; categoryButton.text = title; loadPage(address, false)
                 }
                 if (response != null && categories.isEmpty()) catalogLoaded = true

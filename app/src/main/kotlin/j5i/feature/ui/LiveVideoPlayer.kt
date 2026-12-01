@@ -24,6 +24,9 @@ internal class LiveVideoPlayer(private val activity: MainActivity) : FrameLayout
     private var streams = emptyList<String>()
     private var streamIndex = 0
     private var channelTitle = ""
+    private var progressRunnable: Runnable? = null
+    private var lastPosition = 0
+    private var pendingResume = 0
 
     var onFullscreen: ((String, List<String>, Int) -> Unit)? = null
 
@@ -52,7 +55,10 @@ internal class LiveVideoPlayer(private val activity: MainActivity) : FrameLayout
                 if (streams.isNotEmpty()) onFullscreen?.invoke(channelTitle, streams, streamIndex)
             }
         }
-        addView(fullscreenButton, LayoutParams(ThemeUi.dp(activity, 40f), ThemeUi.dp(activity, 40f), Gravity.TOP or Gravity.END))
+        addView(fullscreenButton, LayoutParams(ThemeUi.dp(activity, 40f), ThemeUi.dp(activity, 40f), Gravity.BOTTOM or Gravity.END).apply {
+            bottomMargin = ThemeUi.dp(activity, 8f)
+            rightMargin = ThemeUi.dp(activity, 8f)
+        })
 
         playButton.apply {
             setImageResource(R.drawable.video_play)
@@ -91,8 +97,13 @@ internal class LiveVideoPlayer(private val activity: MainActivity) : FrameLayout
 
         player.setOnPreparedListener { mediaPlayer ->
             loadingPanel.visibility = View.GONE
+            if (pendingResume > 0) {
+                runCatching { mediaPlayer.seekTo(pendingResume) }
+                pendingResume = 0
+            }
             mediaPlayer.start()
             updatePlayState()
+            startProgressSync()
         }
         player.setOnInfoListener { _, what, _ ->
             when (what) {
@@ -115,11 +126,14 @@ internal class LiveVideoPlayer(private val activity: MainActivity) : FrameLayout
         }
         addOnAttachStateChangeListener(object : OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(view: View) = Unit
-            override fun onViewDetachedFromWindow(view: View) = pause()
+            override fun onViewDetachedFromWindow(view: View) {
+                pause()
+                stopProgressSync()
+            }
         })
     }
 
-    fun play(title: String, urls: List<String>) {
+    fun play(title: String, urls: List<String>, resume: Int = 0) {
         val candidates = urls.distinct().filter {
             runCatching {
                 Uri.parse(it).scheme in listOf("http", "https")
@@ -136,6 +150,9 @@ internal class LiveVideoPlayer(private val activity: MainActivity) : FrameLayout
         showLoading(activity.t("live.loading"))
         playButton.visibility = View.GONE
         player.stopPlayback()
+        stopProgressSync()
+        lastPosition = 0
+        pendingResume = resume.coerceAtLeast(0)
         player.setVideoURI(Uri.parse(candidates.first()))
     }
 
@@ -144,7 +161,29 @@ internal class LiveVideoPlayer(private val activity: MainActivity) : FrameLayout
         updatePlayState()
     }
 
-    fun release() = player.stopPlayback()
+    fun currentPosition(): Int = if (player.isPlaying) player.currentPosition.coerceAtLeast(0) else lastPosition
+
+    fun release() {
+        stopProgressSync()
+        player.stopPlayback()
+    }
+
+    private fun startProgressSync() {
+        stopProgressSync()
+        val task = object : Runnable {
+            override fun run() {
+                if (player.isPlaying) lastPosition = player.currentPosition.coerceAtLeast(0)
+                activity.main.postDelayed(this, 500L)
+            }
+        }
+        progressRunnable = task
+        activity.main.postDelayed(task, 500L)
+    }
+
+    private fun stopProgressSync() {
+        progressRunnable?.let(activity.main::removeCallbacks)
+        progressRunnable = null
+    }
 
     private fun showLoading(text: String) {
         loadingText.text = text

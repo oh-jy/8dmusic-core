@@ -1,22 +1,31 @@
 package j5i.spatial8d.feature.transfer
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.os.Build
 import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.core.content.ContextCompat
 import j5i.spatial8d.MainActivity
 import j5i.spatial8d.ui.AppLanguage
 import j5i.spatial8d.ui.ThemeUi
+import kotlin.concurrent.thread
 
 internal class TransferPage(private val activity: MainActivity) : LinearLayout(activity) {
     private val tabs = mutableListOf<Button>()
     private lateinit var statusView: TextView
     private lateinit var body: LinearLayout
+    private val engine = TransferEngine(activity)
     private var channel = 0
-    private var selectedDevice: String? = null
-    private var qrConfirmed = false
+    private var targets = emptyList<TransferTarget>()
+    private var selected: TransferTarget? = null
+    private var showingQr = false
 
     init {
         orientation = VERTICAL
@@ -27,311 +36,248 @@ internal class TransferPage(private val activity: MainActivity) : LinearLayout(a
             ThemeUi.space(context, ThemeUi.PAGE_INSET),
             ThemeUi.space(context, 10f)
         )
-
-        addView(
-            ThemeUi.text(
-                context,
-                AppLanguage.text(context, "settings.transfer.demo"),
-                ThemeUi.TEXT_TITLE,
-                activity.palette,
-                bold = true
-            )
-        )
-
+        addView(ThemeUi.text(context, t("settings.transfer"), ThemeUi.TEXT_TITLE, activity.palette, bold = true))
         val tabRow = ThemeUi.row(context)
-        listOf(
-            "transfer.channel.wifi",
-            "transfer.bluetooth",
-            "transfer.qr_code"
-        ).forEachIndexed { index, key ->
-            val tab = ThemeUi.button(
-                context,
-                activity.palette,
-                AppLanguage.text(context, key),
-                ThemeUi.ROLE_CONTROL,
-                48f
-            ).apply {
+        listOf("transfer.channel.wifi", "transfer.bluetooth", "transfer.qr_code").forEachIndexed { index, key ->
+            val tab = ThemeUi.button(context, activity.palette, t(key), ThemeUi.ROLE_CONTROL, 48f).apply {
                 setOnClickListener { selectChannel(index) }
             }
             tabs.add(tab)
-            tabRow.addView(
-                tab,
-                LinearLayout.LayoutParams(0, -2, 1f).apply {
-                    if (index > 0) leftMargin = ThemeUi.dp(context, 6f)
-                }
-            )
+            tabRow.addView(tab, LinearLayout.LayoutParams(0, -2, 1f).apply {
+                if (index > 0) leftMargin = ThemeUi.dp(context, 6f)
+            })
         }
-        addView(
-            tabRow,
-            LinearLayout.LayoutParams(-1, -2).apply {
-                topMargin = ThemeUi.dp(context, 8f)
-            }
-        )
-
+        addView(tabRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ThemeUi.dp(context, 8f) })
         statusView = ThemeUi.text(context, "", 11f, activity.palette, role = ThemeUi.ROLE_SUB).apply {
             gravity = Gravity.TOP
             minHeight = ThemeUi.dp(context, 32f)
             setPadding(0, ThemeUi.dp(context, 6f), 0, ThemeUi.dp(context, 2f))
         }
         addView(statusView)
-
         body = LinearLayout(context).apply { orientation = VERTICAL }
-        addView(
-            ScrollView(context).apply {
-                isFillViewport = true
-                addView(body, ViewGroup.LayoutParams(-1, -2))
-            },
-            LinearLayout.LayoutParams(-1, 0, 1f)
-        )
-
+        addView(ScrollView(context).apply {
+            isFillViewport = true
+            addView(body, ViewGroup.LayoutParams(-1, -2))
+        }, LinearLayout.LayoutParams(-1, 0, 1f))
         addView(ThemeUi.row(context, Gravity.CENTER).apply {
-            addView(ThemeUi.button(context, activity.palette, AppLanguage.text(context, "transfer.send"),
-                ThemeUi.ROLE_ACCENT_FILL, 48f).apply { setOnClickListener { confirm("send") } },
-                LinearLayout.LayoutParams(0, -2, 1f))
-            addView(ThemeUi.button(context, activity.palette, AppLanguage.text(context, "transfer.receive.confirm"),
-                ThemeUi.ROLE_CONTROL, 48f).apply { setOnClickListener { confirm("receive") } },
-                LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = ThemeUi.dp(context, 8f) })
+            addView(ThemeUi.button(context, activity.palette, t("transfer.send"), ThemeUi.ROLE_ACCENT_FILL, 48f).apply {
+                setOnClickListener { send() }
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(ThemeUi.button(context, activity.palette, t("transfer.receive.confirm"), ThemeUi.ROLE_CONTROL, 48f).apply {
+                setOnClickListener { receive() }
+            }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = ThemeUi.dp(context, 8f) })
         }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ThemeUi.dp(context, 6f) })
-        addView(ThemeUi.button(context, activity.palette, AppLanguage.text(context, "cancel"),
-            ThemeUi.ROLE_SURFACE_ALT, 48f).apply { setOnClickListener { reset() } },
-            LinearLayout.LayoutParams(-1, -2).apply { topMargin = ThemeUi.dp(context, 6f) })
-
+        addView(ThemeUi.button(context, activity.palette, t("cancel"), ThemeUi.ROLE_SURFACE_ALT, 48f).apply {
+            setOnClickListener { reset() }
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ThemeUi.dp(context, 6f) })
+        engine.onStatus = ::updateStatus
+        engine.onDiscovered = { found ->
+            targets = (targets + found).distinctBy { it.address }
+            selected = targets.firstOrNull()
+            renderBody()
+        }
+        val pending = activity.pendingTransferAddress.trim()
+        if (pending.isNotBlank()) {
+            activity.pendingTransferAddress = ""
+            engine.addManualAddress(pending)
+        }
         selectChannel(0)
     }
 
+    private fun t(key: String) = AppLanguage.text(context, key)
+
     private fun selectChannel(index: Int) {
         channel = index
-        selectedDevice = null
-        qrConfirmed = false
+        targets = if (index == 0 && selected?.address?.startsWith("http") == true) listOf(selected!!) else emptyList()
+        showingQr = false
         tabs.forEachIndexed { current, tab ->
-            tab.text = AppLanguage.text(
-                context,
-                when (current) {
-                    0 -> "transfer.channel.wifi"
-                    1 -> "transfer.bluetooth"
-                    else -> "transfer.qr_code"
-                }
-            )
+            tab.text = t(listOf("transfer.channel.wifi", "transfer.bluetooth", "transfer.qr_code")[current])
             tab.tag = if (current == channel) ThemeUi.ROLE_ACCENT_FILL else ThemeUi.ROLE_CONTROL
             ThemeUi.applyButton(tab, activity.palette)
         }
         renderBody()
-        updateStatus(
-            when (channel) {
-                0 -> AppLanguage.text(context, "transfer.status.wifi")
-                1 -> AppLanguage.text(context, "transfer.status.bluetooth")
-                else -> AppLanguage.text(context, "transfer.status.qr")
-            }
-        )
+        updateStatus(t(when (channel) {
+            0 -> "transfer.status.wifi"
+            1 -> "transfer.status.bluetooth"
+            else -> "transfer.status.qr"
+        }))
     }
 
     private fun renderBody() {
         body.removeAllViews()
-        body.addView(
-            ThemeUi.text(context, AppLanguage.text(context, "settings.transfer.hint"), 12f,
-                activity.palette, role = ThemeUi.ROLE_SUB).apply {
-                setPadding(0, ThemeUi.dp(context, 8f), 0, ThemeUi.dp(context, 8f))
+        body.addView(ThemeUi.text(context, t("settings.transfer.hint"), 12f, activity.palette,
+            role = ThemeUi.ROLE_SUB).apply {
+            setPadding(0, ThemeUi.dp(context, 8f), 0, ThemeUi.dp(context, 8f))
+        })
+        when (channel) {
+            0 -> renderWifi()
+            1 -> renderBluetooth()
+            else -> renderQr()
+        }
+        addPermissionCard()
+    }
+
+    private fun renderWifi() {
+        renderDevices()
+        body.addView(ThemeUi.button(context, activity.palette, t("transfer.start.discovery"),
+            ThemeUi.ROLE_CONTROL, 44f).apply {
+            setOnClickListener { engine.discoverWifi() }
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ThemeUi.dp(context, 8f) })
+        body.addView(ThemeUi.text(context, "${t("transfer.address")}: ${engine.receiveUrl()}", 11f,
+            activity.palette, role = ThemeUi.ROLE_ACCENT).apply {
+            setTextIsSelectable(true)
+            setPadding(0, ThemeUi.dp(context, 6f), 0, 0)
+        })
+    }
+
+    private fun renderBluetooth() {
+        renderDevices()
+        body.addView(ThemeUi.button(context, activity.palette, t("transfer.start.bluetooth"),
+            ThemeUi.ROLE_CONTROL, 44f).apply {
+            setOnClickListener {
+                if (!engine.hasBluetoothPermission()) {
+                    requestPermissions()
+                    return@setOnClickListener
+                }
+                targets = engine.bluetoothDevices()
+                selected = targets.firstOrNull()
+                updateStatus(if (targets.isEmpty()) t("transfer.devices.empty") else t("transfer.status.selected").format(selected?.name.orEmpty()))
+                renderBody()
             }
-        )
-        if (channel == 2) renderQr() else renderDevices()
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ThemeUi.dp(context, 8f) })
     }
 
     private fun renderDevices() {
-        body.addView(
-            ThemeUi.card(context, activity.palette) {
-                addView(
-                    ThemeUi.text(
-                        context,
-                        AppLanguage.text(context, "transfer.devices.title"),
-                        13f,
-                        activity.palette,
-                        bold = true
-                    )
-                )
-                addView(
-                    ThemeUi.text(
-                        context,
-                        AppLanguage.text(context, "transfer.devices.hint"),
-                        11f,
-                        activity.palette,
-                        role = ThemeUi.ROLE_SUB
-                    ).apply { setPadding(0, ThemeUi.dp(context, 3f), 0, 0) }
-                )
-
-                listOf(
-                    AppLanguage.text(context, "transfer.device.demo1"),
-                    AppLanguage.text(context, "transfer.device.demo2")
-                ).forEach { name ->
-                    val selected = name == selectedDevice
-                    val label = if (selected) {
-                        AppLanguage.text(context, "transfer.device.selected").format(name)
-                    } else {
-                        AppLanguage.text(context, "transfer.device.unselected").format(name)
-                    }
-                    addView(
-                        ThemeUi.button(
-                            context,
-                            activity.palette,
-                            label,
-                            if (selected) ThemeUi.ROLE_ACCENT_FILL else ThemeUi.ROLE_CONTROL,
-                            48f
-                        ).apply {
-                            setOnClickListener {
-                                selectedDevice = name
-                                renderBody()
-                                updateStatus(
-                                    AppLanguage.text(context, "transfer.status.selected").format(name)
-                                )
-                            }
-                        },
-                        LinearLayout.LayoutParams(-1, -2).apply {
-                            topMargin = ThemeUi.dp(context, 8f)
-                        }
-                    )
-                }
+        body.addView(ThemeUi.card(context, activity.palette) {
+            addView(ThemeUi.text(context, t("transfer.devices.title"), 13f, activity.palette, bold = true))
+            addView(ThemeUi.text(context, t("transfer.devices.hint"), 11f, activity.palette,
+                role = ThemeUi.ROLE_SUB).apply { setPadding(0, ThemeUi.dp(context, 3f), 0, 0) })
+            if (targets.isEmpty()) {
+                addView(ThemeUi.text(context, t("transfer.devices.empty"), 12f, activity.palette,
+                    role = ThemeUi.ROLE_SUB).apply { setPadding(0, ThemeUi.dp(context, 10f), 0, 0) })
             }
-        )
-        addPermissionCard()
+            targets.forEach { target ->
+                val isSelected = selected?.address == target.address
+                addView(ThemeUi.button(context, activity.palette,
+                    t(if (isSelected) "transfer.device.selected" else "transfer.device.unselected").format(target.name),
+                    if (isSelected) ThemeUi.ROLE_ACCENT_FILL else ThemeUi.ROLE_CONTROL, 44f).apply {
+                    setOnClickListener {
+                        selected = target
+                        updateStatus(t("transfer.status.selected").format(target.name))
+                        renderBody()
+                    }
+                }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ThemeUi.dp(context, 6f) })
+            }
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ThemeUi.dp(context, 8f) })
     }
 
     private fun renderQr() {
-        body.addView(
-            ThemeUi.card(context, activity.palette) {
-                addView(
-                    ThemeUi.text(
-                        context,
-                        AppLanguage.text(context, "transfer.qr.title"),
-                        13f,
-                        activity.palette,
-                        bold = true
-                    )
-                )
-                addView(
-                    ThemeUi.text(
-                        context,
-                        AppLanguage.text(context, "transfer.qr.body"),
-                        11f,
-                        activity.palette,
-                        role = ThemeUi.ROLE_SUB
-                    ).apply {
-                        gravity = Gravity.TOP
-                        setPadding(0, ThemeUi.dp(context, 4f), 0, 0)
-                    }
-                )
-                val statusLabel = if (qrConfirmed) {
-                    AppLanguage.text(context, "transfer.qr.scanned")
-                } else {
-                    AppLanguage.text(context, "transfer.qr.unscanned")
-                }
-                addView(
-                    ThemeUi.text(context, statusLabel, 11f, activity.palette, role = ThemeUi.ROLE_ACCENT).apply {
-                        setPadding(0, ThemeUi.dp(context, 8f), 0, 0)
-                    }
-                )
-                addView(
-                    ThemeUi.button(
-                        context,
-                        activity.palette,
-                        AppLanguage.text(
-                            context,
-                            if (qrConfirmed) "transfer.qr.undo_simulate" else "transfer.qr.simulate"
-                        ),
-                        if (qrConfirmed) ThemeUi.ROLE_ACCENT_FILL else ThemeUi.ROLE_CONTROL,
-                        48f
-                    ).apply {
-                        setOnClickListener {
-                            qrConfirmed = !qrConfirmed
-                            renderBody()
-                            updateStatus(
-                                if (qrConfirmed) {
-                                    AppLanguage.text(context, "transfer.status.qr_scanned")
-                                } else {
-                                    AppLanguage.text(context, "transfer.status.qr_unscanned")
-                                }
-                            )
-                        }
-                    },
-                    LinearLayout.LayoutParams(-1, -2).apply {
-                        topMargin = ThemeUi.dp(context, 8f)
-                    }
-                )
+        body.addView(ThemeUi.card(context, activity.palette) {
+            addView(ThemeUi.text(context, t("transfer.qr.title"), 13f, activity.palette, bold = true))
+            addView(ThemeUi.text(context, t("transfer.qr.body"), 11f, activity.palette,
+                role = ThemeUi.ROLE_SUB).apply { setPadding(0, ThemeUi.dp(context, 4f), 0, 0) })
+            addView(ThemeUi.text(context,
+                t(if (selected?.address?.startsWith("http") == true) "transfer.qr.scanned" else "transfer.qr.unscanned"),
+                11f, activity.palette, role = ThemeUi.ROLE_ACCENT).apply { setPadding(0, ThemeUi.dp(context, 8f), 0, 0) })
+            if (showingQr) {
+                addView(ImageView(context).apply {
+                    setImageBitmap(engine.qrBitmap(engine.receiveUrl(), ThemeUi.dp(context, 180f).coerceAtLeast(1)))
+                    adjustViewBounds = true
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                    setBackgroundColor(Color.WHITE)
+                    setPadding(ThemeUi.dp(context, 8f), ThemeUi.dp(context, 8f), ThemeUi.dp(context, 8f), ThemeUi.dp(context, 8f))
+                }, LinearLayout.LayoutParams(-2, -2).apply {
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    topMargin = ThemeUi.dp(context, 10f)
+                })
             }
-        )
-        addPermissionCard()
+            addView(ThemeUi.button(context, activity.palette,
+                t(if (showingQr) "transfer.qr.scan" else "transfer.qr.show"),
+                ThemeUi.ROLE_CONTROL, 44f).apply {
+                setOnClickListener {
+                    if (showingQr) activity.scanTransfer.launch(engine.scanLauncher()) else showingQr = true
+                    renderBody()
+                }
+            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ThemeUi.dp(context, 8f) })
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ThemeUi.dp(context, 8f) })
     }
 
     private fun addPermissionCard() {
-        val hint = when (channel) {
-            0 -> AppLanguage.text(context, "transfer.permission.wifi")
-            1 -> AppLanguage.text(context, "transfer.permission.bluetooth")
-            else -> AppLanguage.text(context, "transfer.permission.qr")
-        }
-        body.addView(
-            ThemeUi.card(context, activity.palette) {
-                addView(
-                    ThemeUi.text(
-                        context,
-                        AppLanguage.text(context, "info.privacy"),
-                        12f,
-                        activity.palette,
-                        bold = true,
-                        role = ThemeUi.ROLE_ACCENT
-                    )
-                )
-                addView(
-                    ThemeUi.text(context, hint, 11f, activity.palette, role = ThemeUi.ROLE_SUB).apply {
-                        gravity = Gravity.TOP
-                        setPadding(0, ThemeUi.dp(context, 4f), 0, 0)
-                    }
-                )
-            }
-        )
+        val hint = t(when (channel) {
+            0 -> "transfer.permission.wifi"
+            1 -> "transfer.permission.bluetooth"
+            else -> "transfer.permission.qr"
+        })
+        body.addView(ThemeUi.card(context, activity.palette) {
+            addView(ThemeUi.text(context, t("info.privacy"), 12f, activity.palette, bold = true,
+                role = ThemeUi.ROLE_ACCENT))
+            addView(ThemeUi.text(context, hint, 11f, activity.palette, role = ThemeUi.ROLE_SUB).apply {
+                gravity = Gravity.TOP
+                setPadding(0, ThemeUi.dp(context, 4f), 0, 0)
+            })
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ThemeUi.dp(context, 8f) })
     }
 
-    private fun confirm(action: String) {
-        if (channel == 2) {
-            updateStatus(
-                if (qrConfirmed) {
-                    AppLanguage.text(context, "transfer.validation.qr_ok")
-                } else {
-                    AppLanguage.text(context, "transfer.validation.qr_missing")
-                },
-                error = !qrConfirmed
-            )
-            return
+    private fun send() {
+        val target = selected ?: return updateStatus(t("transfer.validation.no_device"), true)
+        if (channel == 0 && !target.address.startsWith("http") && !isIpAddress(target.address)) {
+            return updateStatus(t("transfer.validation.qr_missing"), true)
         }
+        activity.openTransferFiles.launch(arrayOf("*/*"))
+        post {
+            val uris = activity.pendingTransferUris
+            activity.pendingTransferUris = emptyList()
+            if (uris.isEmpty()) return@post updateStatus(t("transfer.no_files"), true)
+            updateStatus(t("transfer.sending").format(uris.size))
+            thread(name = "8d-transfer-send") {
+                val result = runCatching {
+                    if (target.bluetooth) engine.sendBluetooth(target, uris) else engine.sendHttp(target, uris)
+                }
+                post {
+                    result.onSuccess { updateStatus(t("transfer.sent").format(uris.size)) }
+                        .onFailure { updateStatus(t("transfer.error").format(it.message.orEmpty()), true) }
+                }
+            }
+        }
+    }
 
-        val device = selectedDevice
-        if (device == null) {
-            updateStatus(
-                AppLanguage.text(context, "transfer.validation.no_device"),
-                error = true
-            )
-            return
+    private fun receive() {
+        engine.startReceiver()
+        if (channel == 1) {
+            if (!engine.hasBluetoothPermission()) requestPermissions()
+            else engine.startBluetoothReceiver()
         }
+    }
 
-        val actionLabel = if (action == "send") {
-            AppLanguage.text(context, "transfer.action.send")
-        } else {
-            AppLanguage.text(context, "transfer.action.receive")
+    private fun requestPermissions() {
+        val permissions = mutableListOf<String>()
+        if (Build.VERSION.SDK_INT >= 31) {
+            permissions += Manifest.permission.BLUETOOTH_CONNECT
+            permissions += Manifest.permission.BLUETOOTH_SCAN
+            permissions += Manifest.permission.BLUETOOTH_ADVERTISE
         }
-        updateStatus(
-            AppLanguage.text(context, "transfer.validation.device").format(actionLabel, device)
-        )
+        val needed = permissions.filter {
+            ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (needed.isEmpty()) return
+        activity.transferPermissionGranted = false
+        activity.requestTransferPermissions.launch(permissions.toTypedArray())
     }
 
     private fun reset() {
-        selectedDevice = null
-        qrConfirmed = false
+        engine.stopReceiver()
+        selected = null
+        targets = emptyList()
+        showingQr = false
+        activity.pendingTransferAddress = ""
         renderBody()
-        updateStatus(
-            AppLanguage.text(context, "transfer.status.cancelled")
-        )
+        updateStatus(t("transfer.status.cancelled"))
     }
 
     private fun updateStatus(message: String, error: Boolean = false) {
         statusView.text = message
-        statusView.tag = if (error) ThemeUi.ROLE_ACCENT else ThemeUi.ROLE_SUB
         statusView.setTextColor(if (error) activity.palette.accent else activity.palette.sub)
     }
+
+    private fun isIpAddress(value: String) = Regex("^\\d{1,3}(\\.\\d{1,3}){3}$").matches(value)
 }

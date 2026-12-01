@@ -28,7 +28,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
-private const val UPDATE_URL = "https://api.github.com/repos/oh-jy/8dmusic-core/releases/latest"
+internal const val UPDATE_URL = "https://api.github.com/repos/oh-jy/8dmusic-core/releases/latest"
 private const val BETA_UPDATE_URL = "https://api.github.com/repos/oh-jy/8dmusic-core/releases/tags/beta-latest"
 private const val MAX_APK_BYTES = 300L * 1024 * 1024
 private const val UPDATE_LATEST_VERSION = "updateLatestVersion"
@@ -43,6 +43,19 @@ private fun clientForWifi(wifi: Network): OkHttpClient = updateClient.newBuilder
     }).build()
 
 internal data class AppRelease(val version: String, val notes: String, val apkUrl: String?, val sha256: String?)
+
+internal data class ReleaseAsset(val name: String, val url: String, val sha256: String?)
+
+internal fun parseReleaseAssets(json: String): List<ReleaseAsset> {
+    val assets = JSONObject(json).optJSONArray("assets") ?: return emptyList()
+    return (0 until assets.length()).mapNotNull { index ->
+        val asset = assets.getJSONObject(index)
+        val url = asset.optString("browser_download_url").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+        val digest = asset.optString("digest").removePrefix("sha256:").lowercase()
+            .takeIf { it.matches(Regex("[a-fA-F0-9]{64}")) } ?: return@mapNotNull null
+        ReleaseAsset(asset.optString("name"), url, digest)
+    }
+}
 
 internal fun updateDownloadSources(apkUrl: String): List<String> {
     val uri = java.net.URI(apkUrl)

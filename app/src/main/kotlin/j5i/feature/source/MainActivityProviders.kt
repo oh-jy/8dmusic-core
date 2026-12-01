@@ -20,8 +20,15 @@ import j5i.spatial8d.provider.ProviderDefinition
 import j5i.spatial8d.provider.ProviderNetwork
 import j5i.spatial8d.provider.ProviderArchive
 import j5i.spatial8d.provider.ProviderCredentials
+import j5i.spatial8d.feature.update.UPDATE_URL
+import j5i.spatial8d.feature.update.parseReleaseAssets
+import j5i.spatial8d.feature.update.updateDownloadSources
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
+import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
 import org.json.JSONArray
 
 internal fun orderedRadioStationIds(stationIds: List<String>, pinnedIds: List<String>, unfiltered: Boolean): List<String> {
@@ -158,6 +165,9 @@ internal fun MainActivity.showProviderManager() {
                 }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ThemeUi.space(this@showProviderManager, ThemeUi.ITEM_GAP) })
             }
             heading(t("source.import"))
+            action("import.online", t("source.import.online"), t("source.import.online.hint")) {
+                importLatestOnlineSources()
+            }
             action("import.file", t("source.import.file"), t("source.import.file.hint")) {
                 openProviderFile.launch(arrayOf("*/*"))
             }
@@ -246,6 +256,62 @@ internal fun MainActivity.importProviderFile(uri: Uri) {
     Thread {
         val result = runCatching { requireNotNull(contentResolver.openInputStream(uri)).use(::readBounded) }
         runOnUiThread { result.onSuccess(::previewProvider).onFailure { toast("${t("common.import_failed")}: ${errorDetail(it)}") } }
+    }.start()
+}
+
+internal fun MainActivity.importLatestOnlineSources() {
+    lateinit var dialog: android.app.Dialog
+    dialog = ThemeUi.showSheet(this, palette, t("source.import.online"), compactPicker = true) {
+        addView(ThemeUi.text(this@importLatestOnlineSources, t("source.import.online.fetch").format(t("source.import.online.provider")), 13f, palette))
+    }
+    dialog.show()
+    Thread {
+        val result = runCatching {
+            val client = OkHttpClient.Builder().connectTimeout(10, TimeUnit.SECONDS)
+                .readTimeout(30, TimeUnit.SECONDS).callTimeout(3, TimeUnit.MINUTES).build()
+            fun get(url: String): okhttp3.Response {
+                val response = client.newCall(Request.Builder().url(url)
+                    .header("Accept", "application/vnd.github+json")
+                    .header("User-Agent", "8dmusic-android").build()).execute()
+                if (!response.isSuccessful) {
+                    response.close()
+                    throw IllegalStateException(t("update.github").format(response.code))
+                }
+                return response
+            }
+            val assets = get(UPDATE_URL).use { parseReleaseAssets(it.body?.string().orEmpty()) }
+            fun download(name: String): ByteArray {
+                val asset = assets.firstOrNull { it.name == name }
+                    ?: throw IllegalStateException("$name ${t("source.invalid")}")
+                var lastError: Exception? = null
+                for (url in updateDownloadSources(asset.url)) {
+                    val attempt = runCatching {
+                        get(url).use { response ->
+                            val bytes = response.body?.bytes() ?: throw IllegalStateException(t("update.empty"))
+                            val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
+                                .joinToString("") { "%02x".format(it.toInt() and 255) }
+                            require(digest == asset.sha256) { t("update.hash.failed") }
+                            bytes
+                        }
+                    }
+                    attempt.onSuccess { return it }.onFailure { lastError = it as? Exception ?: Exception(it) }
+                }
+                throw lastError ?: IllegalStateException(t("update.network"))
+            }
+            val jar = download("all-platforms-provider.jar")
+            val fm = download("all-fm-base64.txt")
+            jar to fm
+        }
+        runOnUiThread {
+            dialog.dismiss()
+            result.fold(
+                onSuccess = { (jar, fm) ->
+                    previewPlugin(jar)
+                    previewProvider(fm)
+                },
+                onFailure = { toast(t("source.import.online.failed").format(errorDetail(it))) }
+            )
+        }
     }.start()
 }
 

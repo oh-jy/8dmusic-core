@@ -68,9 +68,15 @@ internal fun MainActivity.openExternalMedia(intent: Intent, channels: List<Pair<
     val attemptedLiveStreams = mutableSetOf(0)
     lateinit var switchLiveStream: (Int) -> Unit
     val resumeKey = if (live) "live" else intent.getStringExtra("j5i.providerMv") ?: uri.toString()
+    val isTvPreviewFullscreen = intent.getBooleanExtra("j5i.live", false) && intent.hasExtra("j5i.resumePosition")
+    val previewResumePosition = intent.getIntExtra("j5i.resumePosition", 0)
     if (uri.scheme !in listOf("content", "file", "http", "https")) return
     val mime = intent.type ?: runCatching { contentResolver.getType(uri) }.getOrNull().orEmpty()
     if (externalVideoDialog != null) {
+        if (!live) {
+            val currentPosition = externalVideo?.takeIf { it.isPlaying }?.currentPosition ?: 0
+            if (currentPosition > 0) preferences.edit().putInt("video-position:$resumeKey", currentPosition).apply()
+        }
         externalVideoPreviousOrientation?.let { requestedOrientation = it }
         externalVideoPreviousOrientation = null
         externalVideoDialog?.dismiss()
@@ -625,6 +631,15 @@ internal fun MainActivity.openExternalMedia(intent: Intent, channels: List<Pair<
         }
         override fun onProgressChanged(bar: SeekBar, progress: Int, fromUser: Boolean) { if (fromUser) time.text = "${videoTime(progress)} / ${videoTime(player.duration)}" }
     })
+    if (isTvPreviewFullscreen) {
+        previewVideo = { position ->
+            val target = position.coerceAtLeast(0)
+            if (dialog.isShowing && !dragging) {
+                player.seekTo(target)
+                showControls()
+            }
+        }
+    }
     dialog = android.app.Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen).apply {
         setContentView(overlay)
         window?.let { window ->
@@ -706,6 +721,7 @@ internal fun MainActivity.openExternalMedia(intent: Intent, channels: List<Pair<
         liveTimeout?.let(main::removeCallbacks)
         main.removeCallbacks(update); main.removeCallbacks(hide); cacheThread?.interrupt()
         if (!live && !completed && player.duration > 0 && player.currentPosition > 0) preferences.edit().putInt("video-position:$resumeKey", player.currentPosition).apply()
+        previewVideo = null
         player.stopPlayback(); prepared = null
         if (externalVideo === player) externalVideo = null
         if (externalVideoDialog === dialog) {
@@ -723,7 +739,11 @@ internal fun MainActivity.openExternalMedia(intent: Intent, channels: List<Pair<
         requestedOrientation = if (it.videoWidth > it.videoHeight) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
             else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         if (android.os.Build.VERSION.SDK_INT >= 23) it.setPlaybackParams(it.playbackParams.setSpeed(speed))
-        val saved = if (live) 0 else qualityResume?.first ?: preferences.getInt("video-position:$resumeKey", 0)
+        val saved = when {
+            isTvPreviewFullscreen -> previewResumePosition
+            live -> 0
+            else -> qualityResume?.first ?: preferences.getInt("video-position:$resumeKey", 0)
+        }
         val resume = videoResumePosition(saved, it.duration)
         if (resume > 0) it.seekTo(resume)
         val shouldPlay = qualityResume?.second ?: true
