@@ -462,7 +462,12 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
                     if (dialog?.isShowing == true) { dialog.dismiss(); dismissed = true }
                 }
                 if (playlistDialog?.isShowing() == true) { playlistDialog?.dismiss(); dismissed = true }
-                if (!dismissed) showExitDialog()
+                if (dismissed) return
+                if (appPages?.currentPage != AppPage.HOME) {
+                    appPages?.switchTo(AppPage.HOME)
+                    return
+                }
+                showExitDialog()
             }
         })
         if (Build.VERSION.SDK_INT >= 30) {

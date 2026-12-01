@@ -5,7 +5,9 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
@@ -31,6 +33,7 @@ import kotlin.math.min
  */
 internal class PlayerPage(private val activity: MainActivity) {
     private val artistStore = ArtistImageStore(activity)
+    private val mediaTouchSlop = ViewConfiguration.get(activity).scaledTouchSlop
     internal val root: LinearLayout = LinearLayout(activity).apply {
         orientation = LinearLayout.VERTICAL
         setBackgroundColor(activity.palette.background)
@@ -38,6 +41,9 @@ internal class PlayerPage(private val activity: MainActivity) {
     }
 
     private var mediaTab = 0
+    private var mediaSwipeDownX = 0f
+    private var mediaSwipeDownY = 0f
+    private var mediaSwipeHandled = false
     private val topBar: LinearLayout
     private val tabHost: LinearLayout
     private lateinit var actionHost: LinearLayout
@@ -391,6 +397,7 @@ internal class PlayerPage(private val activity: MainActivity) {
         )
         mediaHost.addView(lyricsHost, FrameLayout.LayoutParams(-1, -1))
         mediaHost.addView(liveCaption, FrameLayout.LayoutParams(-1, -1))
+        listOf(albumFrame, artistFrame, lyricsHost).forEach(::installMediaSwipe)
         liveCaption.setOnClickListener {
             if (activity.isLive) {
                 activity.lyricsView.setLiveCaption(activity.asrTranscript)
@@ -582,7 +589,7 @@ internal class PlayerPage(private val activity: MainActivity) {
     }
 
     private fun selectTab(index: Int) {
-        mediaTab = index
+        mediaTab = ((index % 3) + 3) % 3
         applyTabStyles()
         albumFrame.visibility = if (!activity.isLive && index == 0) View.VISIBLE else View.GONE
         artistFrame.visibility = if (!activity.isLive && index == 1) View.VISIBLE else View.GONE
@@ -593,6 +600,27 @@ internal class PlayerPage(private val activity: MainActivity) {
     }
 
     internal fun selectLyricsTab() = selectTab(2)
+
+    private fun installMediaSwipe(view: View) {
+        view.setOnTouchListener { _, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    mediaSwipeDownX = event.x
+                    mediaSwipeDownY = event.y
+                    mediaSwipeHandled = false
+                    false
+                }
+                MotionEvent.ACTION_MOVE -> if (!mediaSwipeHandled &&
+                    kotlin.math.abs(event.x - mediaSwipeDownX) > mediaTouchSlop &&
+                    kotlin.math.abs(event.x - mediaSwipeDownX) > kotlin.math.abs(event.y - mediaSwipeDownY) * 1.2f) {
+                    mediaSwipeHandled = true
+                    selectTab(mediaTab + if (event.x < mediaSwipeDownX) 1 else -1)
+                    true
+                } else false
+                else -> false
+            }
+        }
+    }
 
     fun refresh() {
         val live = activity.isLive

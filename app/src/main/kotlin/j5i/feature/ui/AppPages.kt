@@ -19,6 +19,8 @@ internal class AppPageHost(context: Context) : FrameLayout(context) {
     internal var currentPage = AppPage.HOME
     internal var pageChangeListener: ((AppPage) -> Unit)? = null
 
+    private val pageCount = AppPage.entries.size
+    private val startPosition = Int.MAX_VALUE / 2 / pageCount * pageCount
     private val pageViews = mutableMapOf<AppPage, View>()
     private val pager = ViewPager2(context)
     private val pagerAdapter = object : RecyclerView.Adapter<PageHolder>() {
@@ -28,7 +30,7 @@ internal class AppPageHost(context: Context) : FrameLayout(context) {
             })
 
         override fun onBindViewHolder(holder: PageHolder, position: Int) {
-            val page = AppPage.entries[position]
+            val page = pageAt(position)
             val view = pageViews[page] ?: return
             val container = holder.itemView as ViewGroup
             container.removeAllViews()
@@ -36,7 +38,7 @@ internal class AppPageHost(context: Context) : FrameLayout(context) {
             container.addView(view, FrameLayout.LayoutParams(-1, -1))
         }
 
-        override fun getItemCount(): Int = AppPage.entries.size
+        override fun getItemCount(): Int = Int.MAX_VALUE
     }
 
     init {
@@ -44,10 +46,11 @@ internal class AppPageHost(context: Context) : FrameLayout(context) {
         pager.adapter = pagerAdapter
         pager.registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
             override fun onPageSelected(position: Int) {
-                currentPage = AppPage.entries[position]
+                currentPage = pageAt(position)
                 pageChangeListener?.invoke(currentPage)
             }
         })
+        pager.setCurrentItem(startPosition, false)
         addView(pager, FrameLayout.LayoutParams(-1, -1))
     }
 
@@ -65,13 +68,19 @@ internal class AppPageHost(context: Context) : FrameLayout(context) {
     fun switchTo(page: AppPage, animate: Boolean = true) {
         if (page == currentPage) return
         currentPage = page
-        pager.setCurrentItem(AppPage.entries.indexOf(page), animate)
+        val currentIndex = pageAt(pager.currentItem).ordinal
+        var offset = (page.ordinal - currentIndex + pageCount) % pageCount
+        if (offset > pageCount / 2) offset -= pageCount
+        pager.setCurrentItem(pager.currentItem + offset, animate)
         pageChangeListener?.invoke(page)
     }
 
     fun setSwipeEnabled(enabled: Boolean) {
         pager.isUserInputEnabled = enabled
     }
+
+    private fun pageAt(position: Int): AppPage =
+        AppPage.entries[((position % pageCount) + pageCount) % pageCount]
 
     internal class PageHolder(view: View) : RecyclerView.ViewHolder(view)
 }
