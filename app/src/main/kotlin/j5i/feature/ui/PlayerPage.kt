@@ -22,8 +22,8 @@ import j5i.spatial8d.feature.playback.next
 import j5i.spatial8d.feature.playback.previous
 import j5i.spatial8d.feature.playback.showPlaylist
 import j5i.spatial8d.feature.playback.togglePlaybackRecording
-import j5i.spatial8d.feature.source.showSourceSheet
 import j5i.spatial8d.feature.source.openCurrentRadioSchedule
+import j5i.spatial8d.feature.source.ensureRadioArt
 import j5i.spatial8d.feature.source.importedStations
 import j5i.spatial8d.ui.ThemeUi
 import kotlin.math.min
@@ -61,11 +61,15 @@ internal class PlayerPage(private val activity: MainActivity) {
     private val artistPlaceholder: LinearLayout
     private val lyricsHost = FrameLayout(activity)
     private val liveCaption = ThemeUi.text(activity, "", 16f, activity.palette).apply {
-        gravity = Gravity.CENTER
-        maxLines = 8
+        gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+        maxLines = 4
         ellipsize = android.text.TextUtils.TruncateAt.END
         setPadding(ThemeUi.dp(activity, 16f), ThemeUi.dp(activity, 16f),
             ThemeUi.dp(activity, 16f), ThemeUi.dp(activity, 16f))
+        setTextColor(android.graphics.Color.WHITE)
+        // 不用铺满整图的黑色渐变遮罩（会让封面四周出现黑影），仅给字幕文字加阴影保证可读。
+        background = null
+        setShadowLayer(ThemeUi.dp(activity, 3f).toFloat(), 0f, ThemeUi.dp(activity, 1f).toFloat(), 0xCC000000.toInt())
         visibility = View.GONE
     }
     private val titleView = TextView(activity)
@@ -140,7 +144,7 @@ internal class PlayerPage(private val activity: MainActivity) {
             activity.showLyricsSearch()
         }
         listButton = bottomAction(R.drawable.ic_list_music, activity.t("player.song_list")) {
-            if (activity.isLive) activity.showSourceSheet(false) else activity.showPlaylist()
+            if (activity.isLive) activity.openFmListPage() else activity.showPlaylist()
         }
         recordButton = bottomAction(R.drawable.ic_record, activity.t("playlist.record")) {
             if (activity.isLive) activity.togglePlaybackRecording(subtitleView) else activity.toggleMicRecording()
@@ -352,7 +356,7 @@ internal class PlayerPage(private val activity: MainActivity) {
         albumFrame.addView(albumImage, FrameLayout.LayoutParams(-1, -1))
         albumFrame.addView(albumPlaceholder, FrameLayout.LayoutParams(-1, -1))
         albumFrame.contentDescription = activity.t("cover.search")
-        albumFrame.setOnClickListener { if (!activity.isLive) activity.showCoverActions() }
+        albumFrame.isClickable = true
         albumFrame.setOnLongClickListener { if (!activity.isLive) activity.showCoverActions(); true }
         val albumParams = FrameLayout.LayoutParams(-2, -2, Gravity.CENTER)
         mediaHost.addView(albumFrame, albumParams)
@@ -368,24 +372,9 @@ internal class PlayerPage(private val activity: MainActivity) {
         artistImageNext.visibility = View.INVISIBLE
         artistFrame.addView(artistImageNext, FrameLayout.LayoutParams(-1, -1))
         artistFrame.addView(artistPlaceholder, FrameLayout.LayoutParams(-1, -1))
-        artistFrame.setOnClickListener { if (!activity.isLive) activity.showArtistImageSheet() }
+        artistFrame.isClickable = true
         artistFrame.setOnLongClickListener {
-            if (activity.isLive) return@setOnLongClickListener false
-            val artist = activity.artistNameForImage(activity.currentItem)
-            val images = artistStore.images(artist)
-            if (images.size < 2) return@setOnLongClickListener false
-            val current = artistStore.selected(artist)
-            val index = images.indexOf(current).takeIf { it >= 0 } ?: 0
-            val next = (index + 1) % images.size
-            artistStore.select(artist, images[next])
-            artistIndex = next
-            updateArtistFrameDescription()
-            loadArtistBitmap(images[next]) { bitmap ->
-                if (bitmap != null) crossfadeArtistImage(bitmap)
-            }
-            stopArtistCarousel()
-            scheduleArtistCarousel()
-            true
+            if (activity.isLive) false else { activity.showArtistImageSheet(); true }
         }
         mediaHost.addView(artistFrame, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
 
@@ -442,6 +431,14 @@ internal class PlayerPage(private val activity: MainActivity) {
             setTextColor(activity.palette.text)
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
+            setOnClickListener {
+                if (activity.isLive) {
+                    activity.openFmListPage()
+                }
+            }
+            setOnLongClickListener {
+                if (activity.isLive) false else { activity.showMetadataEditor(); true }
+            }
         }
         subtitleView.apply {
             textSize = 9.5f
@@ -449,7 +446,14 @@ internal class PlayerPage(private val activity: MainActivity) {
             setTextColor(activity.palette.sub)
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
+            setOnClickListener {
+                if (activity.isLive) {
+                    activity.openFmListPage()
+                }
+            }
         }
+        installMediaSwipe(titleView)
+        installMediaSwipe(subtitleView)
         content.addView(titleView, LinearLayout.LayoutParams(-1, -2).apply {
             topMargin = ThemeUi.dp(activity, 5f)
         })
@@ -610,7 +614,7 @@ internal class PlayerPage(private val activity: MainActivity) {
                     mediaSwipeHandled = false
                     false
                 }
-                MotionEvent.ACTION_MOVE -> if (!mediaSwipeHandled &&
+                MotionEvent.ACTION_MOVE -> if (!activity.isLive && !mediaSwipeHandled &&
                     kotlin.math.abs(event.x - mediaSwipeDownX) > mediaTouchSlop &&
                     kotlin.math.abs(event.x - mediaSwipeDownX) > kotlin.math.abs(event.y - mediaSwipeDownY) * 1.2f) {
                     mediaSwipeHandled = true
@@ -625,7 +629,7 @@ internal class PlayerPage(private val activity: MainActivity) {
     fun refresh() {
         val live = activity.isLive
         tabHost.visibility = if (live) View.GONE else View.VISIBLE
-        albumFrame.visibility = if (!live && mediaTab == 0) View.VISIBLE else View.GONE
+        albumFrame.visibility = if (live || mediaTab == 0) View.VISIBLE else View.GONE
         artistFrame.visibility = if (!live && mediaTab == 1) View.VISIBLE else View.GONE
         lyricsHost.visibility = if (!live && mediaTab == 2) View.VISIBLE else View.GONE
         liveCaption.visibility = if (live) View.VISIBLE else View.GONE
@@ -730,9 +734,25 @@ internal class PlayerPage(private val activity: MainActivity) {
         )
 
         if (live) {
-            albumKey = null
-            albumImage.setImageDrawable(null)
-            albumPlaceholder.visibility = View.VISIBLE
+            val stationId = activity.currentStationId
+            val liveArtKey = "live:$stationId"
+            if (albumKey != liveArtKey) {
+                albumKey = liveArtKey
+                albumImage.setImageDrawable(null)
+                albumPlaceholder.visibility = View.VISIBLE
+                val target = liveStation
+                if (target != null) {
+                    activity.ensureRadioArt(target) { path ->
+                        activity.main.post {
+                            if (!activity.isLive || activity.currentStationId != stationId) return@post
+                            val bitmap = path?.let { BitmapFactory.decodeFile(it) }
+                            resetImagePresentation(albumImage)
+                            albumImage.setImageBitmap(bitmap)
+                            albumPlaceholder.visibility = if (bitmap == null) View.VISIBLE else View.GONE
+                        }
+                    }
+                }
+            }
             artistKey = null
             artistPaths = emptyList()
             ++artistLoadGeneration
@@ -752,10 +772,9 @@ internal class PlayerPage(private val activity: MainActivity) {
             albumPlaceholder.visibility = if (bitmap == null) View.VISIBLE else View.GONE
         }
         val artistName = activity.artistNameForImage(activity.currentItem)
-        val storedImages = artistStore.images(artistName)
-        val fallbackPath = activity.preferences.getString("artistImage", null)
-        val artistPaths = storedImages.ifEmpty { listOfNotNull(fallbackPath) }
-        val artistPath = artistStore.selected(artistName) ?: fallbackPath
+        // 未知/乱码歌手没有可匹配的归属，绝不能回退到某张全局歌手图。
+        val artistPaths = if (artistName.isBlank()) emptyList() else artistStore.images(artistName)
+        val artistPath = if (artistName.isBlank()) null else artistStore.selected(artistName)
         val currentArtistKey = "$artistName|${artistPaths.joinToString("|")}|${artistPath.orEmpty()}"
         if (currentArtistKey != artistKey) {
             artistKey = currentArtistKey

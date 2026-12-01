@@ -384,7 +384,7 @@ internal fun MainActivity.importedStations(): List<RadioStation> = providerStore
             })
     } }
 
-internal fun MainActivity.populateSourceSheet(body: LinearLayout, online: Boolean) {
+internal fun MainActivity.populateSourceSheet(body: LinearLayout, online: Boolean, registerFmLocator: Boolean = true) {
     sourceSheetBody = body
     body.tag = if (online) "online" else "fm"
     body.removeAllViews()
@@ -468,16 +468,16 @@ internal fun MainActivity.populateSourceSheet(body: LinearLayout, online: Boolea
         fun renderFilters() {
             filters.removeAllViews()
             filterRow(t("source.radio.region"), listOf("全部") + stations.map { it.region }.distinct(), sourceRegion) {
-                sourceRegion = it; sourceCity = "全部"; populateSourceSheet(body, false)
+                sourceRegion = it; sourceCity = "全部"; populateSourceSheet(body, false, registerFmLocator)
             }
             if (sourceRegion != "全部" && sourceRegion != "全国") {
                 val cities = stations.filter { it.region == sourceRegion }.map { it.city }.distinct()
                 if (cities.size > 1) filterRow(t("source.radio.city"), listOf("全部") + cities, sourceCity) {
-                    sourceCity = it; populateSourceSheet(body, false)
+                sourceCity = it; populateSourceSheet(body, false, registerFmLocator)
                 }
             }
             filterRow(t("source.radio.type"), listOf("全部") + stations.map { it.type }.distinct(), sourceType) {
-                sourceType = it; populateSourceSheet(body, false)
+                sourceType = it; populateSourceSheet(body, false, registerFmLocator)
             }
         }
         fun renderStations() {
@@ -551,10 +551,21 @@ internal fun MainActivity.populateSourceSheet(body: LinearLayout, online: Boolea
         body.addView(filters)
         body.addView(query)
         renderStations()
-        body.addView(ScrollView(this).apply {
-            addView(rows)
-            post { if (pinnedStations.isEmpty() || sourceRegion != "全部" || sourceCity != "全部" || sourceType != "全部") activeStation?.let { active -> smoothScrollTo(0, (active.top - height / 3).coerceAtLeast(0)) } }
-        }, LinearLayout.LayoutParams(-1, 0, 1f))
+        val stationScroll = ScrollView(this).apply { addView(rows) }
+        // 每次进入 FM 页都把正在播放的电台滚到可视区中间，而不是只在有置顶/筛选时才定位。
+        fun scrollToPlaying(attempt: Int = 0) {
+            stationScroll.post {
+                val active = activeStation
+                if (stationScroll.height == 0 && attempt < 4) {
+                    stationScroll.postDelayed({ scrollToPlaying(attempt + 1) }, 120L)
+                    return@post
+                }
+                active?.let { stationScroll.scrollTo(0, (it.top - stationScroll.height / 3).coerceAtLeast(0)) }
+            }
+        }
+        if (registerFmLocator) fmScrollToPlaying = { scrollToPlaying() }
+        body.addView(stationScroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        scrollToPlaying()
         return
     }
     val sources = listOf("@aggregate" to t("source.aggregate")) + entries.map { it.definition.id to it.definition.name } + plugins.map { it.descriptor.id to it.descriptor.name }
@@ -1023,7 +1034,7 @@ internal fun MainActivity.refreshProviderUi() {
     val body = sourceSheetBody ?: return
     when {
         onlineDialog?.isShowing == true -> populateSourceSheet(body, true)
-        fmDialog?.isShowing == true -> populateSourceSheet(body, false)
+        fmDialog?.isShowing == true -> populateSourceSheet(body, false, registerFmLocator = false)
     }
 }
 

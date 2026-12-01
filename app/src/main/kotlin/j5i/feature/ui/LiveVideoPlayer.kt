@@ -27,8 +27,10 @@ internal class LiveVideoPlayer(private val activity: MainActivity) : FrameLayout
     private var progressRunnable: Runnable? = null
     private var lastPosition = 0
     private var pendingResume = 0
+    private var playRequested = false
 
     var onFullscreen: ((String, List<String>, Int) -> Unit)? = null
+    var onPlaybackStart: (() -> Unit)? = null
 
     init {
         setBackgroundColor(Color.BLACK)
@@ -66,8 +68,7 @@ internal class LiveVideoPlayer(private val activity: MainActivity) : FrameLayout
             background = null
             visibility = View.GONE
             setOnClickListener {
-                if (player.isPlaying) player.pause() else player.start()
-                updatePlayState()
+                togglePlayback()
             }
         }
         addView(playButton, LayoutParams(ThemeUi.dp(activity, 56f), ThemeUi.dp(activity, 56f), Gravity.CENTER))
@@ -91,8 +92,7 @@ internal class LiveVideoPlayer(private val activity: MainActivity) : FrameLayout
 
         setOnClickListener {
             if (streams.isEmpty()) return@setOnClickListener
-            if (player.isPlaying) player.pause() else player.start()
-            updatePlayState()
+            togglePlayback()
         }
 
         player.setOnPreparedListener { mediaPlayer ->
@@ -101,9 +101,20 @@ internal class LiveVideoPlayer(private val activity: MainActivity) : FrameLayout
                 runCatching { mediaPlayer.seekTo(pendingResume) }
                 pendingResume = 0
             }
+            // 页面重新挂载时 VideoView 会再次 prepare；只有用户明确请求播放才启动，
+            // 否则会误暂停正在播放的音乐。
+            if (!playRequested) {
+                updatePlayState()
+                return@setOnPreparedListener
+            }
+            onPlaybackStart?.invoke()
             mediaPlayer.start()
             updatePlayState()
             startProgressSync()
+        }
+        player.setOnCompletionListener {
+            playRequested = false
+            updatePlayState()
         }
         player.setOnInfoListener { _, what, _ ->
             when (what) {
@@ -124,13 +135,6 @@ internal class LiveVideoPlayer(private val activity: MainActivity) : FrameLayout
             }
             true
         }
-        addOnAttachStateChangeListener(object : OnAttachStateChangeListener {
-            override fun onViewAttachedToWindow(view: View) = Unit
-            override fun onViewDetachedFromWindow(view: View) {
-                pause()
-                stopProgressSync()
-            }
-        })
     }
 
     fun play(title: String, urls: List<String>, resume: Int = 0) {
@@ -153,10 +157,12 @@ internal class LiveVideoPlayer(private val activity: MainActivity) : FrameLayout
         stopProgressSync()
         lastPosition = 0
         pendingResume = resume.coerceAtLeast(0)
+        playRequested = true
         player.setVideoURI(Uri.parse(candidates.first()))
     }
 
     fun pause() {
+        playRequested = false
         if (player.isPlaying) player.pause()
         updatePlayState()
     }
@@ -164,8 +170,21 @@ internal class LiveVideoPlayer(private val activity: MainActivity) : FrameLayout
     fun currentPosition(): Int = if (player.isPlaying) player.currentPosition.coerceAtLeast(0) else lastPosition
 
     fun release() {
+        playRequested = false
         stopProgressSync()
         player.stopPlayback()
+    }
+
+    private fun togglePlayback() {
+        if (playRequested || player.isPlaying) {
+            playRequested = false
+            if (player.isPlaying) player.pause()
+        } else {
+            playRequested = true
+            onPlaybackStart?.invoke()
+            player.start()
+        }
+        updatePlayState()
     }
 
     private fun startProgressSync() {

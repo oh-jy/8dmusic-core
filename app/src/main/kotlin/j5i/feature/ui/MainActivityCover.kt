@@ -17,6 +17,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import java.io.File
+import java.util.Locale
 import j5i.spatial8d.data.MusicItem
 import j5i.spatial8d.data.Mp3Cover
 import j5i.spatial8d.audio.Lyrics
@@ -38,12 +39,35 @@ internal fun MainActivity.coverBytesForExport(item: MusicItem): ByteArray? {
 
 internal fun MainActivity.refreshCover() {
     if (!isViewReady(this::disc)) return
+    if (isLive) {
+        val stationId = currentStationId
+        val liveKey = "live:$stationId"
+        if (coverLoadedUri == liveKey) return
+        coverLoadedUri = liveKey
+        coverHasImage = false
+        disc.setImageResource(j5i.spatial8d.R.drawable.ic_app_round)
+        val station = importedStations().firstOrNull { it.id == stationId }
+        if (station == null) { service?.setArtwork(null); return }
+        ensureRadioArt(station) { path ->
+            main.post {
+                if (isDestroyed || !isLive || currentStationId != stationId) return@post
+                val bitmap = path?.let { BitmapFactory.decodeFile(it) }
+                if (bitmap != null) {
+                    coverHasImage = true
+                    disc.setImageBitmap(bitmap.toCircularCover())
+                    service?.setArtwork(bitmap)
+                } else service?.setArtwork(null)
+            }
+        }
+        return
+    }
     val item = currentItem?.takeUnless { isLive }
     val key = item?.uri.orEmpty()
     if (coverLoadedUri == key) return
     coverLoadedUri = key
     coverHasImage = false
     disc.setImageResource(j5i.spatial8d.R.drawable.ic_app_round)
+    service?.setArtwork(null)
     val generation = ++coverGeneration
     if (item == null) return
     Thread {
@@ -53,6 +77,7 @@ internal fun MainActivity.refreshCover() {
             if (bitmap != null) {
                 coverHasImage = true
                 disc.setImageBitmap(bitmap.toCircularCover())
+                service?.setArtwork(bitmap)
             } else if (autoCoverAttempts.add(item.uri)) fetchAutomaticCover(item, generation)
         }
     }.start()
@@ -159,17 +184,31 @@ private fun MainActivity.localizedCoverSearchStatus(status: String): String = st
     "${localizedCoverSource(source)} $label"
 }
 
-internal fun defaultCoverArtist(item: MusicItem): String = when {
-        item.name.contains(" - ") -> item.name.substringBefore(" - ")
-        item.name.contains(" · ") -> item.name.substringAfterLast(" · ")
-        else -> item.artist
-    }.trim().takeUnless { it in setOf("未知歌手", "<unknown>", "unknown", "Unknown Artist") }.orEmpty()
+private val placeholderArtistNames = setOf(
+    "未知歌手", "未知", "未知艺术家", "未知藝人", "<unknown>", "unknown", "unknown artist", "n/a", "null"
+)
+
+/** 过滤占位歌手名和常见乱码，避免把无效名称当成真实歌手去匹配图片。 */
+private fun cleanArtistName(value: String): String? {
+    val name = value.trim()
+    if (name.isBlank() || name.lowercase(Locale.ROOT) in placeholderArtistNames) return null
+    val garbled = name.any { it == '\uFFFD' || (it.isISOControl() && !it.isWhitespace()) } ||
+        listOf("锟斤拷", "烫烫烫", "屯屯屯", "ï¿½", "Ã", "Â", "â€").any { it in name } ||
+        name.count { it == '?' || it == '？' }.let { it >= 3 && it * 2 >= name.length }
+    return name.takeUnless { garbled }
+}
+
+internal fun defaultCoverArtist(item: MusicItem): String = cleanArtistName(when {
+    item.name.contains(" - ") -> item.name.substringBefore(" - ")
+    item.name.contains(" · ") -> item.name.substringAfterLast(" · ")
+    else -> item.artist
+}).orEmpty()
 
 internal fun MainActivity.artistNameForImage(item: MusicItem?): String {
     item ?: return ""
-    val raw = item.artist.trim()
-    val known = raw.isNotBlank() && raw !in setOf("未知歌手", "<unknown>", "unknown", "Unknown Artist")
-    return if (known) raw else defaultCoverArtist(item)
+    cleanArtistName(item.artist)?.let { return it }
+    defaultCoverArtist(item).takeIf { it.isNotBlank() }?.let { return it }
+    return cleanArtistName(ArtistImageStore(this).assignedArtist(item.uri)).orEmpty()
 }
 
 private fun searchMatchingCovers(title: String, artist: String): CoverSearchResult {

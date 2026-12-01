@@ -35,6 +35,12 @@ internal fun MainActivity.closePlayerPage() {
     homeQueuePanel?.scrollToCurrent()
 }
 
+/** FM 模式下从播放详情页回到 FM 独立列表页，不依赖来源解锁状态，避免点击无反应。 */
+internal fun MainActivity.openFmListPage() {
+    closePlayerPage()
+    appPages?.switchTo(AppPage.FM)
+}
+
 internal fun MainActivity.attachLyricsView(container: ViewGroup) {
     if (!isViewReady(this::lyricsView)) return
     if (lyricsView.parent === container) {
@@ -301,7 +307,7 @@ internal fun MainActivity.showMiniPlayerMoreSheet() {
                     playerPage?.refresh()
                 }
             },
-            t("fm") to { showSourceSheet(false) },
+            t("fm") to { if (isLive) openFmListPage() else showSourceSheet(false) },
             t("player.sleep_timer") to { showSleepTimerSheet() },
             t("settings.transfer") to { showTransferSheet() },
             t("settings") to { showSettingsSheet() }

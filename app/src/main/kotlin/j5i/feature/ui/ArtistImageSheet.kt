@@ -20,10 +20,6 @@ import java.util.concurrent.Future
 
 internal fun MainActivity.showArtistImageSheet() {
     val artist = artistNameForImage(currentItem)
-    if (artist.isBlank()) {
-        toast(t("artist.image.no_artist"))
-        return
-    }
     val store = ArtistImageStore(this)
     lateinit var dialog: Dialog
     lateinit var status: TextView
@@ -67,8 +63,9 @@ internal fun MainActivity.showArtistImageSheet() {
 
     fun refreshGallery() {
         gallery.removeAllViews()
-        val images = store.images(artist)
-        val selected = store.selected(artist)
+        // 无有效歌手名时不读取空键历史图片，避免把旧图误认成当前歌手的图片。
+        val images = if (artist.isBlank()) emptyList() else store.images(artist)
+        val selected = if (artist.isBlank()) null else store.selected(artist)
         if (images.isEmpty()) {
             gallery.addView(ThemeUi.text(this, t("artist.image.empty"), 10f, palette, role = ThemeUi.ROLE_SUB)
                 .apply { setPadding(ThemeUi.dp(this@showArtistImageSheet, 2f), 0, 0, 0) })
@@ -129,6 +126,12 @@ internal fun MainActivity.showArtistImageSheet() {
                     setPadding(0, ThemeUi.dp(this@showArtistImageSheet, 2f), 0, 0)
                 }, LinearLayout.LayoutParams(-1, ThemeUi.dp(this@showArtistImageSheet, 34f)))
                 setOnClickListener {
+                    // 歌曲本身没有歌手时，用检索框里手动输入的歌手名作为保存归属。
+                    val target = artist.ifBlank { queryInput.text.toString().trim() }
+                    if (target.isBlank()) {
+                        status.text = t("artist.image.query_empty")
+                        return@setOnClickListener
+                    }
                     status.text = t("artist.image.downloading")
                     Thread {
                         val result = runCatching {
@@ -139,13 +142,21 @@ internal fun MainActivity.showArtistImageSheet() {
                         main.post {
                             if (isDestroyed || !dialog.isShowing) return@post
                             result.onSuccess { bytes ->
-                                val path = store.add(artist, bytes)
+                                val path = store.add(target, bytes)
                                 if (path != null) {
-                                    store.select(artist, path)
-                                    refreshGallery()
-                                    playerPage?.refresh()
-                                    status.text = t("artist.image.saved")
-                                    toast(t("artist.image.saved"))
+                                    store.select(target, path)
+                                    if (artist.isBlank()) {
+                                        // 把用户手动输入的歌手名绑定到当前单曲，后续按该歌手匹配图片。
+                                        currentItem?.uri?.let { store.assignArtist(it, target) }
+                                        playerPage?.refresh()
+                                        toast(t("artist.image.saved"))
+                                        dialog.dismiss()
+                                    } else {
+                                        refreshGallery()
+                                        playerPage?.refresh()
+                                        status.text = t("artist.image.saved")
+                                        toast(t("artist.image.saved"))
+                                    }
                                 } else status.text = t("artist.image.failed")
                             }.onFailure { status.text = t("artist.image.failed") }
                         }
@@ -219,7 +230,8 @@ internal fun MainActivity.showArtistImageSheet() {
         if (action == EditorInfo.IME_ACTION_SEARCH) { searchOnline(); true } else false
     }
 
-    dialog = ThemeUi.showSheet(this, palette, t("artist.image.title"), artist) {
+    dialog = ThemeUi.showSheet(this, palette, t("artist.image.title"),
+        artist.ifBlank { t("artist.image.query_hint") }) {
         addView(ThemeUi.text(this@showArtistImageSheet, t("artist.image.hint"), 10f, palette,
             role = ThemeUi.ROLE_SUB))
         addView(HorizontalScrollView(this@showArtistImageSheet).apply {
@@ -252,7 +264,7 @@ internal fun MainActivity.showArtistImageSheet() {
         })
         addView(buttons)
         status = ThemeUi.text(this@showArtistImageSheet,
-            if (store.images(artist).isEmpty()) t("artist.image.empty") else "", 10f, palette,
+            if (artist.isBlank() || store.images(artist).isEmpty()) t("artist.image.empty") else "", 10f, palette,
             role = ThemeUi.ROLE_SUB).apply {
             setPadding(0, ThemeUi.dp(this@showArtistImageSheet, 6f), 0, ThemeUi.dp(this@showArtistImageSheet, 2f))
         }
@@ -272,7 +284,17 @@ internal fun MainActivity.showArtistImageSheet() {
     }
     refreshGallery()
     dialog.show()
-    searchOnline()
+    if (artist.isNotBlank()) {
+        searchOnline()
+    } else {
+        // 歌手未知时直接把焦点放到检索框，等待用户手动输入。
+        queryInput.requestFocus()
+        queryInput.post {
+            val imm = getSystemService(android.content.Context.INPUT_METHOD_SERVICE)
+                as? android.view.inputmethod.InputMethodManager
+            imm?.showSoftInput(queryInput, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
+        }
+    }
 }
 
 private fun decodeThumb(path: String, size: Int): Bitmap? = runCatching {

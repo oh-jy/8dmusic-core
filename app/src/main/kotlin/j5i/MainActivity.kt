@@ -252,6 +252,8 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
     internal var providerLoginDialog: Dialog? = null
     internal var fmUnlocked = false
     internal var onlineUnlocked = false
+    /** FM 列表滚动到正在播放电台的入口，切换到 FM 页时调用。 */
+    internal var fmScrollToPlaying: (() -> Unit)? = null
     internal var sourceTapCount = 0
     internal var sourceTapAt = 0L
     internal var exitDialog: Dialog? = null
@@ -656,8 +658,7 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
     override fun songs(): List<MusicItem> = songs
 
     override fun onPause() {
-        externalVideo?.pause()
-        liveVideoPlayer?.pause()
+        // 视频允许在后台继续播放：仅切页或退到后台不主动暂停，只有用户改播音频时才停止视频。
         // 取消而不是只 return，避免后台保留无意义的 UI 任务。
         pageActive = false
         playerPage?.stopImageMotion()
@@ -668,8 +669,7 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
         // 后台播放时立刻补一条通知，保持服务存活。
         service?.let { s ->
             val playing = s.player.isPlaying || s.radio.isPlaying
-            if (playing) s.updateMedia(s.currentTrack?.name ?: t("app.name"), s.currentTrack?.artist ?: "", true,
-                s.player.position, s.player.duration)
+            if (playing) publishNowPlaying(true)
         }
         main.removeCallbacks(ticker)
         main.removeCallbacks(prefetchLyrics)
@@ -688,8 +688,7 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
         // 回到前台立即撤掉播放通知，不打扰使用。
         service?.let { s ->
             val playing = s.player.isPlaying || s.radio.isPlaying
-            s.updateMedia(s.currentTrack?.name ?: t("app.name"), s.currentTrack?.artist ?: "", playing,
-                s.player.position, s.player.duration)
+            publishNowPlaying(playing)
         }
         tint(root, palette.text)
         refreshPlayback()
@@ -718,12 +717,19 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
         if (bound) openExternalMedia(intent) else pendingExternalIntent = intent
     }
 
+    /** 音频/FM 起播时停止任何正在播放的视频，保证同一时刻只有一类媒体发声。 */
+    internal fun stopVideoForAudioPlayback() {
+        if (externalVideoDialog?.isShowing == true) externalVideoDialog?.dismiss()
+        liveVideoPlayer?.pause()
+    }
+
     internal fun togglePlayback() {
         if (isLive) {
             val radio = service?.radio ?: return
             if (radio.isPlaying) { radio.pause(); playbackStatus = t("main.radio.paused") }
             else if (radioSources.isNotEmpty()) {
                 // FM 暂停后点播放即重新连接当前线路，兼作原来的刷新按钮。
+                stopVideoForAudioPlayback()
                 tryRadioSource(radioSourceIndex.coerceAtLeast(0))
                 playbackStatus = t("main.radio.reconnecting")
             } else playbackStatus = t("main.radio.unavailable")
@@ -738,6 +744,7 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
         if (player.isPlaying) {
             service?.pause()
         } else {
+            stopVideoForAudioPlayback()
             if (service?.play() != true) {
                 songs.getOrNull(currentIndex)?.let { load(it) }
             }

@@ -143,6 +143,10 @@ internal fun MainActivity.showLanguagePicker() {
 
 internal fun MainActivity.showDrivingMode() {
         if (drivingDialog?.isShowing == true) return
+        val previousVisualState = visualizerView.visualState
+        // 驾驶模式会把可视化临时移入全屏 Dialog；每次进入前重新记录当前宿主，
+        // 避免之前的全屏操作已消费旧记录后退不出来。
+        rememberCurrentFullscreenHost(visualizerView)
         (visualizerView.parent as? ViewGroup)?.removeView(visualizerView)
         visualizerView.drivingLyrics = true
         visualizerView.visibility = View.VISIBLE
@@ -163,6 +167,8 @@ internal fun MainActivity.showDrivingMode() {
                 restoreFullscreenHost(visualizerView)
                 visualizerView.drivingLyrics = false
                 visualizerView.visibility = if (curvePanel != 4) View.VISIBLE else View.GONE
+                visualizerView.restoreVisualState(previousVisualState)
+                rememberCurrentFullscreenHost(visualizerView)
                 drivingView = null
             }
             show()

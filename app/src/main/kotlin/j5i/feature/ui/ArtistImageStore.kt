@@ -73,6 +73,20 @@ internal class ArtistImageStore(context: Context) {
         prefs.edit().remove("list_$key").remove("sel_$key").apply()
     }
 
+    /** 为缺少歌手信息的单曲绑定用户手动输入的歌手名，后续按该歌手匹配图片。 */
+    fun assignArtist(uri: String, artist: String) {
+        if (uri.isBlank() || artist.isBlank()) return
+        prefs.edit().putString("song_${uriKey(uri)}", artist.trim()).apply()
+    }
+
+    fun assignedArtist(uri: String): String =
+        if (uri.isBlank()) "" else prefs.getString("song_${uriKey(uri)}", "").orEmpty().trim()
+
+    private fun uriKey(uri: String): String = MessageDigest.getInstance("SHA-256")
+        .digest(uri.toByteArray())
+        .joinToString("") { "%02x".format(it) }
+        .take(20)
+
     fun id(artist: String): String = MessageDigest.getInstance("SHA-256")
         .digest(artist.trim().lowercase(Locale.ROOT).toByteArray())
         .joinToString("") { "%02x".format(it) }

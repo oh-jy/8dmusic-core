@@ -17,6 +17,7 @@ import j5i.spatial8d.feature.playback.next
 import j5i.spatial8d.feature.playback.previous
 import j5i.spatial8d.feature.playback.showPlaylist
 import j5i.spatial8d.feature.source.downloadOnlineFavorite
+import j5i.spatial8d.feature.source.openCurrentRadioSchedule
 import j5i.spatial8d.feature.source.showSourceSheet
 import org.json.JSONArray
 import j5i.spatial8d.ui.ThemeUi
@@ -214,7 +215,7 @@ internal fun MainActivity.buildMiniPlayerBar(): LinearLayout {
         imageTintList = ColorStateList.valueOf(palette.controlText)
         background = null
         tag = "miniQueue"
-        setOnClickListener { if (isLive) showSourceSheet(false) else showPlaylist() }
+        setOnClickListener { if (isLive) openCurrentRadioSchedule() else showPlaylist() }
     }
     val listAction = actionColumn(listIcon, t("player.song_list"))
 

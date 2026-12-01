@@ -16,11 +16,59 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URI
 import java.util.Calendar
+import java.security.MessageDigest
 import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 
 internal data class RadioScheduleSource(val provider: String, val id: String)
 internal data class RadioProgram(val name: String, val start: String, val end: String, val hosts: String)
+
+private fun radioArtId(stationId: String): String =
+    MessageDigest.getInstance("SHA-256").digest(stationId.toByteArray())
+        .joinToString("") { "%02x".format(it) }.take(20)
+
+/** 返回已缓存的电台封面文件路径；无缓存时后台拉取喜马拉雅/蜻蜓封面并在主线程回调。 */
+internal fun MainActivity.ensureRadioArt(station: RadioStation, onReady: (String?) -> Unit) {
+    val prefs = getSharedPreferences("radio_art", android.content.Context.MODE_PRIVATE)
+    val dir = java.io.File(filesDir, "radio_images").apply { mkdirs() }
+    val cached = prefs.getString(station.id, null)?.let { java.io.File(it) }
+        ?.takeIf { it.isFile && it.length() > 0 }?.absolutePath
+    if (cached != null) { onReady(cached); return }
+    val sources = radioScheduleSources(station.sources.map { it.url })
+    if (sources.isEmpty()) { onReady(null); return }
+    val target = java.io.File(dir, "${radioArtId(station.id)}.img")
+    Thread {
+        val client = OkHttpClient.Builder().connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS).build()
+        val coverUrl = sources.firstNotNullOfOrNull { source ->
+            runCatching {
+                val api = if (source.provider == "喜马拉雅")
+                    "https://mobile.ximalaya.com/radio-first-page-app/v1/radio?device=ios&radioId=${source.id}"
+                else "https://webapi.qtfm.cn/api/pc/radio/${source.id}"
+                val json = JSONObject(client.newCall(Request.Builder().url(api)
+                    .header("User-Agent", "Mozilla/5.0").build()).execute().use { it.body!!.string() })
+                val raw = if (source.provider == "喜马拉雅")
+                    json.optJSONObject("data")?.optString("coverLarge").orEmpty()
+                else json.optJSONObject("album")?.optString("cover").orEmpty()
+                raw.replace("http://", "https://").takeIf { it.startsWith("https://") }
+            }.getOrNull()
+        }
+        val saved = coverUrl?.let { url ->
+            runCatching {
+                val bytes = client.newCall(Request.Builder().url(url)
+                    .header("User-Agent", "Mozilla/5.0").build()).execute().use { resp ->
+                    check(resp.isSuccessful)
+                    val body = resp.body ?: error("empty radio cover")
+                    body.bytes().also { check(it.size in 2048..5_000_000) { "bad radio cover size" } }
+                }
+                target.writeBytes(bytes)
+                prefs.edit().putString(station.id, target.absolutePath).apply()
+                target.absolutePath
+            }.getOrNull()
+        }
+        runOnUiThread { onReady(saved) }
+    }.start()
+}
 
 internal fun MainActivity.openCurrentRadioSchedule() {
     val station = importedStations().firstOrNull { it.id == currentStationId }

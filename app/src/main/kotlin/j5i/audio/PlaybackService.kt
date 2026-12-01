@@ -11,6 +11,7 @@ import android.content.IntentFilter
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
@@ -81,6 +82,7 @@ class PlaybackService : Service() {
     private lateinit var session: MediaSession
     private var title = ""
     private var subtitle = ""
+    @Volatile private var artworkBitmap: Bitmap? = null
     private var playing = false
     private var positionMs = 0L
     private var durationMs = 0L
@@ -97,8 +99,11 @@ class PlaybackService : Service() {
         }
     }
     private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
-        if (change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT ||
-            change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
+        if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
+            // 短暂降低音量（如通知音）不应中断正在播放的 FM/歌曲，保持播放即可。
+            return@OnAudioFocusChangeListener
+        }
+        if (change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
             main.post {
                 player.pause()
                 radio.pause()
@@ -470,10 +475,7 @@ class PlaybackService : Service() {
         mediaInitialized = true
         if (mediaChanged || playing && now - lastSnapshotAtMs >= 5000) savePlaybackSnapshot(force = true)
         if (mediaChanged) {
-            session.setMetadata(MediaMetadata.Builder()
-                .putString(MediaMetadata.METADATA_KEY_TITLE, this.title)
-                .putString(MediaMetadata.METADATA_KEY_ARTIST, actualSubtitle)
-                .putLong(MediaMetadata.METADATA_KEY_DURATION, durationMs).build())
+            session.setMetadata(buildMetadata(durationMs))
         }
         val state = if (playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED
         session.setPlaybackState(PlaybackState.Builder().setActions(
@@ -506,6 +508,29 @@ class PlaybackService : Service() {
         } else main.removeCallbacks(mediaTicker)
     }
 
+    private fun buildMetadata(durationMs: Long): MediaMetadata =
+        MediaMetadata.Builder()
+            .putString(MediaMetadata.METADATA_KEY_TITLE, title)
+            .putString(MediaMetadata.METADATA_KEY_ARTIST, subtitle)
+            .putLong(MediaMetadata.METADATA_KEY_DURATION, durationMs)
+            .apply { artworkBitmap?.let { putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, it) } }
+            .build()
+
+    /** 由页面推送当前封面（歌曲封面或电台封面），同步到锁屏元数据与通知大图标。 */
+    fun setArtwork(bitmap: Bitmap?) {
+        if (artworkBitmap === bitmap) return
+        artworkBitmap = bitmap
+        if (!mediaInitialized) return
+        main.post {
+            runCatching {
+                session.setMetadata(buildMetadata(durationMs))
+                if (foreground || !appInForeground) {
+                    getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, buildNotification())
+                }
+            }
+        }
+    }
+
     private fun buildNotification(): Notification {
         val launch = packageManager.getLaunchIntentForPackage(packageName)
         val content = PendingIntent.getActivity(this, 0, launch,
@@ -515,7 +540,7 @@ class PlaybackService : Service() {
         // Notification channels are only available on Android 8 and later.
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
             Notification.Builder(this, CHANNEL_ID) else Notification.Builder(this)
-        return builder
+        builder
             .setSmallIcon(android.R.drawable.ic_media_play)
             .setContentTitle(title).setContentText(subtitle).setContentIntent(content)
             .setVisibility(Notification.VISIBILITY_PUBLIC).setOnlyAlertOnce(true).setOngoing(playing)
@@ -524,7 +549,9 @@ class PlaybackService : Service() {
             .addAction(if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
                 if (playing) t("pause") else t("play"), action(if (playing) "pause" else "play"))
             .addAction(android.R.drawable.ic_media_next, t("next"), action("next"))
-            .setStyle(style).build()
+            .setStyle(style)
+        artworkBitmap?.let { builder.setLargeIcon(it) }
+        return builder.build()
     }
 
     private fun action(command: String): PendingIntent {

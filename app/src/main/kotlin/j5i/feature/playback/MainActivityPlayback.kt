@@ -288,7 +288,10 @@ internal fun MainActivity.load(item: MusicItem, autoplay: Boolean) {
         radioSources = emptyList()
         radioSourceIndex = -1
         service?.radio?.stop()
-        if (autoplay) autoplayRequests++ else autoplayRequests = 0
+        if (autoplay) {
+            autoplayRequests++
+            stopVideoForAudioPlayback()
+        } else autoplayRequests = 0
         val resumePosition = if (autoplay) 0.0 else restorePosition
         service?.player?.stop()
         currentItem = item

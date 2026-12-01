@@ -153,6 +153,7 @@ internal fun MainActivity.buildUi() {
         appPages = pager
         pager.pageChangeListener = { page ->
             if (page == AppPage.HOME) homeQueuePanel?.scrollToTop()
+            if (page == AppPage.FM) fmScrollToPlaying?.invoke()
         }
         pager.register(AppPage.HOME, home)
         val fm = LinearLayout(this).apply {
@@ -526,6 +527,16 @@ internal fun MainActivity.tint(view: View, color: Int) {
         }
     }
 
+/** 统一锁屏/通知栏的标题与封面来源，避免 FM 退后台后标题被服务端空曲目覆盖成应用名。 */
+internal fun MainActivity.publishNowPlaying(playing: Boolean) {
+    val s = service ?: return
+    val title = currentItem?.name ?: t("app.name")
+    val subtitle = if (isLive) t("ui.radio.media")
+    else currentItem?.artist?.let { AppLanguage.artist(this, it) } ?: playbackStatus
+    s.updateMedia(title, subtitle, playing,
+        if (isLive) 0.0 else s.player.position, if (isLive) 0.0 else s.player.duration)
+}
+
 internal fun MainActivity.refreshPlayback() {
         val player = service?.player
         val radio = service?.radio
@@ -693,7 +704,7 @@ internal fun MainActivity.refreshPlayback() {
             icon.alpha = if (icon.isEnabled) 1f else 0.4f
         }
         playerBar.findViewWithTag<ImageButton>("miniQueue")?.contentDescription =
-            t(if (isLive) "fm" else "player.song_list")
+            t(if (isLive) "source.radio.schedule" else "player.song_list")
         playerPage?.refresh()
         homeQueuePanel?.refresh()
         refreshHomeVisualLabel()

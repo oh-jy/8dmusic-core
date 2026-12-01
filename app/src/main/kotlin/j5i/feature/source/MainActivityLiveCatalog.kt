@@ -84,6 +84,7 @@ internal fun MainActivity.buildLiveCatalog(
     val refreshableTv = kind == "tv" && entry.descriptor.id == "platform.iyouhun"
     val embeddedPlayer = if (embedded && kind == "tv") LiveVideoPlayer(this).also { player ->
         liveVideoPlayer = player
+        player.onPlaybackStart = { service?.pause() }
         catalog.addView(player, LinearLayout.LayoutParams(-1, ThemeUi.dp(this, 210f)).apply {
             bottomMargin = ThemeUi.dp(this@buildLiveCatalog, 8f)
         })
@@ -164,10 +165,10 @@ internal fun MainActivity.buildLiveCatalog(
         lateinit var playTvChannel: (String, String, Boolean) -> Unit
 
         fun openTvFullscreen(title: String, streams: List<String>) {
-            embeddedPlayer?.pause()
             val resumePosition = embeddedPlayer?.currentPosition() ?: 0
             val resumeKey = "tv-preview:${streams.first()}"
             preferences.edit().putInt("video-position:$resumeKey", resumePosition).apply()
+            embeddedPlayer?.pause()
             val visibleChannels = (0 until rows.childCount).mapNotNull { index ->
                 val button = rows.getChildAt(index) as? android.widget.TextView ?: return@mapNotNull null
                 val channelUrl = button.tag as? String ?: return@mapNotNull null
@@ -266,6 +267,9 @@ internal fun MainActivity.buildLiveCatalog(
                 })
             }
             more.visibility = if (next.isNotBlank()) android.view.View.VISIBLE else android.view.View.GONE
+            // “加载更多”跟随列表内容放在队尾，滚动到最后一项后才出现，而不是固定在底部。
+            (more.layoutParams as? LinearLayout.LayoutParams)?.let { it.width = -1 }
+            rows.addView(more)
         }
 
         fun loadPage(url: String, append: Boolean) {
@@ -336,7 +340,6 @@ internal fun MainActivity.buildLiveCatalog(
         })
         addView(query); addView(status)
         addView(ScrollView(this@buildLiveCatalog).apply { addView(rows) }, LinearLayout.LayoutParams(-1, 0, 1f))
-        addView(more)
         loadCatalog = load@{
             if (catalogLoaded || loading || isDestroyed) return@load
             if (!isAttachedToWindow) {

@@ -87,7 +87,6 @@ internal fun MainActivity.openExternalMedia(intent: Intent, channels: List<Pair<
     if (uri.scheme == "content" && intent.flags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION != 0) {
         runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
     }
-    service?.pause()
     val player = VideoView(this); externalVideo = player
     val videoHeaders = buildMap {
         intent.getStringExtra("j5i.videoReferer")?.takeIf { it.isNotBlank() }?.let { put("Referer", it) }
@@ -160,8 +159,14 @@ internal fun MainActivity.openExternalMedia(intent: Intent, channels: List<Pair<
     lateinit var showControls: () -> Unit
     var scaleMode = 1
     lateinit var applyScaleMode: () -> Unit
+    // 真正开始播放视频时才暂停音频/FM；仅打开播放器或切页不打断音频。
+    fun beginVideoPlayback() {
+        service?.pause()
+        completed = false
+        player.start()
+    }
     val centerPlay = videoIcon(R.drawable.video_pause, t("pause")) {
-        if (player.isPlaying) player.pause() else { completed = false; player.start() }
+        if (player.isPlaying) player.pause() else beginVideoPlayback()
         showControls()
     }.apply {
         scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
@@ -608,7 +613,7 @@ internal fun MainActivity.openExternalMedia(intent: Intent, channels: List<Pair<
                 } else if (gesture == 0) {
                     val now = SystemClock.uptimeMillis()
                     if (now - lastTapAt <= 300L) {
-                        if (player.isPlaying) player.pause() else { completed = false; player.start() }
+                        if (player.isPlaying) player.pause() else beginVideoPlayback()
                         showControls(); lastTapAt = 0L
                     } else {
                         lastTapAt = now; toggleControls()
@@ -748,7 +753,7 @@ internal fun MainActivity.openExternalMedia(intent: Intent, channels: List<Pair<
         if (resume > 0) it.seekTo(resume)
         val shouldPlay = qualityResume?.second ?: true
         qualityResume = null
-        if (shouldPlay) it.start() else { player.pause(); loadingPanel.visibility = View.GONE }
+        if (shouldPlay) { service?.pause(); it.start() } else { player.pause(); loadingPanel.visibility = View.GONE }
         overlay.post { applyScaleMode() }; showControls()
     }
     player.setOnCompletionListener { completed = true; if (!live) preferences.edit().remove("video-position:$resumeKey").apply() }

@@ -28,7 +28,7 @@ internal fun MainActivity.showSourceSheet(online: Boolean) {
         sourceStatusView = null
         val sheet = ThemeUi.showSheet(this, palette, if (online) t("online") else t("fm"), "8D",
             cancelLabel = t("close"), fullHeight = true, scrollable = false) {
-            populateSourceSheet(this, online)
+            populateSourceSheet(this, online, registerFmLocator = false)
         }
         if (online) onlineDialog = sheet else fmDialog = sheet
         sourceStatusView = ThemeUi.text(this, t(if (online) "online.status" else "fm.status"), 11f, palette,
@@ -165,6 +165,7 @@ internal fun MainActivity.playRadio(station: RadioStation) {
         val preferredUrl = preferences.getString("radioSource:${station.id}", null)
         val preferred = radioSources.indexOfFirst { it.url == preferredUrl }.coerceAtLeast(0)
         stationIndex = importedStations().indexOfFirst { it.id == station.id }
+        stopVideoForAudioPlayback()
         raceRadioSources(preferred, generation)
         dismissSource()
     }
