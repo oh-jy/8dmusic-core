@@ -492,8 +492,8 @@ internal fun MainActivity.curveCard(): LinearLayout {
                     3 -> true to 1
                     else -> true to SPATIAL_AVATAR_MODE
                 })
-                onExpand = { if (!isPlayerPageVisible()) showVisualizerSheet() }
-                onChooseEffect = { if (!isPlayerPageVisible()) showVisualEffectPicker() }
+                onExpand = { showVisualizerSheet() }
+                onChooseEffect = { showVisualEffectPicker() }
                 onChooseSandImages = { openSandImages.launch("image/*") }
                 onVisualStateChanged = { state ->
                     val panel = visualizerPanel(state)
@@ -551,6 +551,61 @@ internal fun MainActivity.showVisualEffectPicker() {
                 }
             })
         })
+        addView(ThemeUi.text(this@showVisualEffectPicker, t("visual.lyrics"), 12f, palette,
+            bold = true, role = ThemeUi.ROLE_SUB).apply {
+            setPadding(0, ThemeUi.dp(context, 8f), 0, ThemeUi.dp(context, 4f))
+        })
+        addView(ThemeUi.row(this@showVisualEffectPicker).apply {
+            addView(ThemeUi.text(this@showVisualEffectPicker, t("visual.lyrics.show"), 12f, palette).apply {
+                layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+            })
+            addView(SwitchCompat(this@showVisualEffectPicker).apply {
+                buttonTintList = android.content.res.ColorStateList.valueOf(palette.accent)
+                isChecked = visualizerView.creative.lyricVisible
+                setOnCheckedChangeListener { _, checked ->
+                    visualizerView.setCreative(visualizerView.creative.copy(lyricVisible = checked))
+                    refreshPlayback()
+                }
+            })
+        })
+        lyricChoiceRow(this, "visual.lyrics.lines", listOf(
+            t("visual.lyrics.single") to 1, t("visual.lyrics.three") to 3
+        ), visualizerView.creative.lyricLines) { value ->
+            visualizerView.setCreative(visualizerView.creative.copy(lyricLines = value))
+        }
+        val screenHeightDp = (resources.displayMetrics.heightPixels / resources.displayMetrics.density).toInt()
+        lyricStepperRow(this, t("visual.lyrics.offset"), visualizerView.creative.lyricOffset,
+            -screenHeightDp, screenHeightDp, 4, "dp", 0) { value ->
+            visualizerView.setCreative(visualizerView.creative.copy(lyricOffset = value))
+            refreshPlayback()
+        }
+        lyricStepperRow(this, t("visual.lyrics.font_size"), visualizerView.creative.lyricFontSize,
+            50, 200, 10, "%", 100) { value ->
+            visualizerView.setCreative(visualizerView.creative.copy(lyricFontSize = value))
+            refreshPlayback()
+        }
+        addView(ThemeUi.text(this@showVisualEffectPicker, t("visual.lyrics.offset.hint"), 9f, palette,
+            role = ThemeUi.ROLE_FAINT).apply {
+            setPadding(ThemeUi.dp(this@showVisualEffectPicker, 52f), ThemeUi.dp(this@showVisualEffectPicker, 2f), 0, 0)
+        }, LinearLayout.LayoutParams(-1, -2))
+        val lyricEffectKeys = listOf("lyric.effect.typewriter", "lyric.effect.fade", "lyric.effect.fly",
+            "lyric.effect.rotate3d", "lyric.effect.neon", "lyric.effect.shockwave", "lyric.effect.bounce",
+            "lyric.effect.shine", "lyric.effect.glitch", "lyric.effect.converge", "lyric.effect.elastic",
+            "lyric.effect.karaoke", "lyric.effect.snake", "lyric.effect.rain", "lyric.effect.burst",
+            "lyric.effect.flip", "lyric.effect.ripple")
+        val selectedEffect = visualizerView.creative.lyricEffect.coerceIn(0, lyricEffectKeys.lastIndex)
+        lateinit var effectButton: android.widget.Button
+        effectButton = ThemeUi.button(this@showVisualEffectPicker, palette,
+            "${t("visual.lyrics.effect")}：${t(lyricEffectKeys[selectedEffect])}", ThemeUi.ROLE_CONTROL) {
+            val current = visualizerView.creative.lyricEffect.coerceIn(0, lyricEffectKeys.lastIndex)
+            pickOption(t("visual.lyrics.effect"), lyricEffectKeys.map { t(it) }, current,
+                twoColumns = true) { index ->
+                visualizerView.setCreative(visualizerView.creative.copy(lyricEffect = index))
+                effectButton.text = "${t("visual.lyrics.effect")}：${t(lyricEffectKeys[index])}"
+                refreshPlayback()
+            }
+        }
+        addView(effectButton, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ThemeUi.dp(context, 6f) })
         val analysisItems = listOf(t("analysis") to -1, t("visual.pcm") to 4,
             t("visual.spectral") to 1, t("curve") to -2, t("visual.layers") to -3)
         visualModeGroups.forEachIndexed { groupIndex, (key, ids) ->
@@ -595,6 +650,91 @@ internal fun MainActivity.showVisualEffectPicker() {
         }
     }
     dialog.show()
+}
+
+private fun MainActivity.lyricChoiceRow(host: LinearLayout, labelKey: String,
+                                        options: List<Pair<String, Int>>, selected: Int,
+                                        apply: (Int) -> Unit) {
+    val row = ThemeUi.row(host.context)
+    row.addView(ThemeUi.text(this, t(labelKey), 12f, palette, role = ThemeUi.ROLE_SUB).apply {
+        gravity = Gravity.CENTER_VERTICAL
+    }, LinearLayout.LayoutParams(ThemeUi.dp(this, 52f), -2))
+    val buttons = options.map { (name, _) ->
+        ThemeUi.text(this, name, 12f, palette).apply {
+            gravity = Gravity.CENTER
+        }
+    }
+    fun paintButtons(value: Int) {
+        buttons.forEachIndexed { index, button ->
+            val active = options[index].second == value
+            button.setTextColor(if (active) palette.accent else palette.text)
+            button.setTypeface(null, if (active) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
+            button.background = ThemeUi.bgDrawable(this, if (active) palette.surfaceAlt else palette.surface, 8f)
+        }
+    }
+    buttons.forEachIndexed { index, button ->
+        button.setOnClickListener {
+            apply(options[index].second)
+            paintButtons(options[index].second)
+        }
+        row.addView(button, LinearLayout.LayoutParams(0, ThemeUi.dp(this, 34f), 1f).apply {
+            if (index > 0) marginStart = ThemeUi.dp(this@lyricChoiceRow, 4f)
+        })
+    }
+    paintButtons(selected)
+    host.addView(row, LinearLayout.LayoutParams(-1, -2).apply {
+        topMargin = ThemeUi.dp(this@lyricChoiceRow, 4f)
+    })
+}
+
+private fun MainActivity.lyricStepperRow(host: LinearLayout, label: String, value: Int,
+                                         min: Int, max: Int, step: Int, suffix: String,
+                                         resetValue: Int, apply: (Int) -> Unit) {
+    val row = ThemeUi.row(host.context)
+    row.addView(ThemeUi.text(this, label, 12f, palette, role = ThemeUi.ROLE_SUB).apply {
+        gravity = Gravity.CENTER_VERTICAL
+    }, LinearLayout.LayoutParams(ThemeUi.dp(this, 52f), -2))
+    val valueView = ThemeUi.text(this, "", 10f, palette, role = ThemeUi.ROLE_ACCENT).apply {
+        gravity = Gravity.CENTER
+        tag = value.coerceIn(min, max)
+    }
+    fun paintValue(value: Int) {
+        valueView.tag = value
+        valueView.text = if (value > 0) "+$value$suffix" else "$value$suffix"
+    }
+    fun change(delta: Int) {
+        val current = valueView.tag as? Int ?: 0
+        val next = (current + delta).coerceIn(min, max)
+        if (next == current) return
+        paintValue(next)
+        apply(next)
+    }
+    fun stepButton(buttonLabel: String, delta: Int): TextView = ThemeUi.text(this, buttonLabel, 12f, palette).apply {
+        gravity = Gravity.CENTER
+        background = ThemeUi.bgDrawable(this@lyricStepperRow, palette.surfaceAlt, 8f)
+        setOnClickListener { change(delta) }
+    }
+    row.addView(stepButton("-", -step), LinearLayout.LayoutParams(ThemeUi.dp(this, 34f), ThemeUi.dp(this, 34f)))
+    row.addView(valueView, LinearLayout.LayoutParams(0, ThemeUi.dp(this, 34f), 1f).apply {
+        marginStart = ThemeUi.dp(this@lyricStepperRow, 4f)
+        marginEnd = ThemeUi.dp(this@lyricStepperRow, 4f)
+    })
+    row.addView(stepButton("+", step), LinearLayout.LayoutParams(ThemeUi.dp(this, 34f), ThemeUi.dp(this, 34f)))
+    row.addView(stepButton(t("visual.lyrics.offset.reset"), 0).apply {
+        setOnClickListener {
+            val current = valueView.tag as? Int ?: 0
+            if (current != resetValue) {
+                paintValue(resetValue)
+                apply(resetValue)
+            }
+        }
+    }, LinearLayout.LayoutParams(ThemeUi.dp(this, 52f), ThemeUi.dp(this, 34f)).apply {
+        marginStart = ThemeUi.dp(this@lyricStepperRow, 4f)
+    })
+    paintValue(value.coerceIn(min, max))
+    host.addView(row, LinearLayout.LayoutParams(-1, -2).apply {
+        topMargin = ThemeUi.dp(this@lyricStepperRow, 4f)
+    })
 }
 
 internal fun MainActivity.showVisualCreative(scrollY: Int = 0) {
@@ -919,19 +1059,19 @@ internal fun MainActivity.selectCurvePanel(index: Int, restoreMode: Boolean = tr
         }
     }
     if (index != 4) installPcmRenderer()
-    visualizerView.visibility = if (index != 4) View.VISIBLE else View.GONE
+    visualizerView.visibility = if (index != 4 || visualizerInPlayer()) View.VISIBLE else View.GONE
     if (restoreMode) when (index) {
         0 -> visualizerView.restoreVisualState(false to 0)
         1 -> visualizerView.restoreVisualState(true to SPATIAL_CURVE_MODE)
         2 -> visualizerView.restoreVisualState(true to 4)
         3 -> visualizerView.restoreVisualState(true to 1)
     }
-    lyricsView.visibility = if (index == 4) View.VISIBLE else View.GONE
+    lyricsView.visibility = if (index == 4 || playerPage?.containsLyrics(lyricsView) == true) View.VISIBLE else View.GONE
 }
 
 /** 点按迷你播放栏歌词行时，进入播放页并选中歌词。 */
 internal fun MainActivity.openLyricsTab() {
-    openPlayerPage(2)
+    openPlayerPage(3)
 }
 
 internal fun MainActivity.installPcmRenderer() {
@@ -940,7 +1080,8 @@ internal fun MainActivity.installPcmRenderer() {
             val startedAt = System.nanoTime()
             visualizerView.pcmClock.accept(data, bytes)
             if (isViewReady(this@installPcmRenderer::visualization)) visualization.acceptPcm(data, bytes)
-            val visible = curvePanel != 1 && curvePanel != 4 || drivingDialog?.isShowing == true || popupVisualizer != null
+            val visible = curvePanel != 1 && curvePanel != 4 || drivingDialog?.isShowing == true ||
+                popupVisualizer != null || visualizerInPlayer()
             if (isViewReady(this@installPcmRenderer::visualizerView) && (visible || startedAt - lastHistoryAt >= 100_000_000L)) {
                 visualizerView.accept(data, bytes)
                 lastHistoryAt = startedAt

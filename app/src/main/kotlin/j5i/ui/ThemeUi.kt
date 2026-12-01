@@ -257,33 +257,44 @@ object ThemeUi {
 
     fun backgroundDrawable(context: Context, p: Palette): Drawable {
         if (p.finish == Finish.FLAT) return ColorDrawable(p.background)
-        val colors = when (p.finish) {
-            Finish.SOFT -> intArrayOf(
-                mix(p.background, p.accent, 0.08f),
-                p.background)
-            Finish.VIBRANT -> intArrayOf(
-                mix(p.background, p.accentAlt, 0.20f),
-                p.background,
-                mix(p.background, p.accent, 0.18f))
-            Finish.GLASS -> intArrayOf(
-                mix(p.background, p.accent, 0.24f),
-                mix(p.background, p.surface, 0.12f),
-                mix(p.background, p.accentAlt, 0.18f))
-            Finish.FROSTED -> intArrayOf(
-                lighten(p.background, 0.05f),
-                p.background,
-                darken(p.background, 0.04f))
-            Finish.AURORA -> intArrayOf(
-                mix(p.background, p.accentAlt, 0.18f),
-                p.background,
-                mix(p.background, p.accent, 0.22f))
-            Finish.FLAT -> intArrayOf(p.background, p.background)
-        }
         return StyleDrawable(0f).apply {
             tagColor = p.background
             orientation = GradientDrawable.Orientation.TL_BR
-            this.colors = colors
+            colors = backgroundColors(p)
         }
+    }
+
+    /** 页面与可视化画布共用的主题渐变，保证全屏动效不再固定为纯黑或纯白。 */
+    fun backgroundColors(p: Palette): IntArray = when (p.finish) {
+        Finish.SOFT -> intArrayOf(
+            mix(p.background, p.accent, 0.08f),
+            p.background)
+        Finish.VIBRANT -> intArrayOf(
+            mix(p.background, p.accentAlt, 0.20f),
+            p.background,
+            mix(p.background, p.accent, 0.18f))
+        Finish.GLASS -> intArrayOf(
+            mix(p.background, p.accent, 0.24f),
+            mix(p.background, p.surface, 0.12f),
+            mix(p.background, p.accentAlt, 0.18f))
+        Finish.FROSTED -> intArrayOf(
+            lighten(p.background, 0.05f),
+            p.background,
+            darken(p.background, 0.04f))
+        Finish.AURORA -> intArrayOf(
+            mix(p.background, p.accentAlt, 0.18f),
+            p.background,
+            mix(p.background, p.accent, 0.22f))
+        Finish.FLAT -> intArrayOf(p.background, p.background)
+    }
+
+    /**
+     * 卡片内嵌可视化的背景：以卡片底色为起点和终点，
+     * 中间只做轻微主题着色，避免渐变在卡片四边形成可见边界。
+     */
+    fun embeddedVisualColors(p: Palette): IntArray {
+        val tint = if (p.finish == Finish.FLAT) 0f else 0.06f
+        return intArrayOf(p.surface, mix(p.surface, p.accent, tint), p.surface)
     }
 
     /**

@@ -287,11 +287,21 @@ class Lyrics(context: Context) {
             val url = "https://lyrics.kugou.com/search?ver=1&man=yes&client=pc&keyword=${encode(query)}" +
                 if (duration > 0) "&duration=${(duration * 1000).toInt()}" else ""
             val rows = JSONObject(request(url) ?: "{}").optJSONArray("candidates") ?: JSONArray()
-            return parseKugouCandidates(JSONObject().put("candidates", rows))
+            val direct = parseKugouCandidates(JSONObject().put("candidates", rows))
+            if (direct.isNotEmpty()) return direct
+            return parseKugouSongCandidates(kugouSongSearch(query))
         }
         val query = listOf(title, artist).filter { it.isNotBlank() }.joinToString(" ")
         val candidates = search(query)
         return if (candidates.isEmpty() && artist.isNotBlank()) search(title) else candidates
+    }
+
+    private fun kugouSongSearch(query: String): JSONArray {
+        val url = "https://songsearch.kugou.com/song_search_v2?keyword=${encode(query)}" +
+            "&page=1&pagesize=20&userid=-1&clientver=&platform=WebFilter&tag=em" +
+            "&filter=2&iscorrection=1&privilege_filter=0"
+        val response = JSONObject(request(url) ?: "{}")
+        return response.optJSONObject("data")?.optJSONArray("lists") ?: JSONArray()
     }
 
     private fun fetchNeteaseCandidates(title: String, artist: String): List<LyricsCandidate> {
@@ -401,7 +411,19 @@ class Lyrics(context: Context) {
         artist: String,
         persist: Boolean
     ): LyricsResult {
-        val parts = decode(candidate.query).split("|", limit = 2)
+        val parts = decode(candidate.query).split("|", limit = 3)
+        if (parts.size == 3 && parts[0] == "hash") {
+            val hash = parts[1].takeIf { it.isNotBlank() }
+                ?: throw NoSuchElementException(text("lyrics.error.kugou_id"))
+            val durationMs = parts[2].toLongOrNull()
+                ?: throw NoSuchElementException(text("lyrics.error.kugou_id"))
+            val hashLyric = fetchKugouLrcByHash(hash, durationMs)
+            val hashLines = parseLrc(hashLyric)
+            if (hashLines.isEmpty()) throw NoSuchElementException(text("lyrics.error.content"))
+            val hashResult = LyricsResult(candidate.trackName, candidate.artistName, hashLines, toSimplified(hashLyric))
+            if (persist) writeCache(cacheFile(title, knownArtist(artist), 0.0), hashResult.toRow(candidate.durationSeconds))
+            return hashResult
+        }
         if (parts.size != 2 || parts[0].isBlank() || parts[1].isBlank()) throw NoSuchElementException(text("lyrics.error.kugou_id"))
         val lyricUrl = "https://lyrics.kugou.com/download?ver=1&client=pc&fmt=lrc&charset=utf8" +
             "&id=${encode(parts[0])}&accesskey=${encode(parts[1])}"
@@ -412,6 +434,11 @@ class Lyrics(context: Context) {
         val result = LyricsResult(candidate.trackName, candidate.artistName, lines, toSimplified(synced))
         if (persist) writeCache(cacheFile(title, knownArtist(artist), 0.0), result.toRow(candidate.durationSeconds))
         return result
+    }
+
+    private fun fetchKugouLrcByHash(hash: String, durationMs: Long): String {
+        val url = "https://m.kugou.com/app/i/krc.php?cmd=100&hash=${encode(hash)}&timelength=$durationMs"
+        return request(url).orEmpty()
     }
 
     private fun fetchNeteaseById(
@@ -588,37 +615,11 @@ class Lyrics(context: Context) {
 
     /** 酷狗公开歌词检索使用歌手与时长挑候选，避免把同名翻唱匹配到本地原曲。 */
     private fun fetchKugou(title: String, artist: String, duration: Double): LyricsResult {
-        fun search(query: String): List<JSONObject> {
-            val url = "https://lyrics.kugou.com/search?ver=1&man=yes&client=pc&keyword=${encode(query)}" +
-                if (duration > 0) "&duration=${(duration * 1000).toInt()}" else ""
-            val rows = JSONObject(request(url) ?: "{}").optJSONArray("candidates") ?: JSONArray()
-            return (0 until rows.length()).map { rows.getJSONObject(it) }
-        }
-        fun bestMatch(candidates: List<JSONObject>): JSONObject? = candidates.mapNotNull { row ->
-            val rowTitle = normalizeTitle(row.optString("song"))
-            val wanted = normalizeTitle(title)
-            if (rowTitle != wanted && !rowTitle.contains(wanted)) return@mapNotNull null
-            val actualArtist = normalize(row.optString("singer"))
-            val wantedArtist = normalize(artist)
-            val artistScore = if (wantedArtist.isEmpty()) 10
-            else if (actualArtist.contains(wantedArtist) || wantedArtist.contains(actualArtist)) 60 else -20
-            val difference = abs(duration - row.optDouble("duration") / 1000.0)
-            val score = (if (rowTitle == wanted) 100 else 60) + artistScore +
-                if (duration > 0) (30 - difference * 5).toInt().coerceAtLeast(-30) else 0
-            score to row
-        }.maxByOrNull { it.first }?.second
-        val query = listOf(title, artist).filter { it.isNotBlank() }.joinToString(" ")
-        val best = bestMatch(search(query))
-            ?: (if (artist.isNotBlank()) bestMatch(search(title)) else null)
+        val candidates = fetchKugouCandidates(title, artist, duration)
+            .filter { scoreCandidate(it, title, artist, duration) > 0 }
+        val best = candidates.maxByOrNull { scoreCandidate(it, title, artist, duration) }
             ?: throw NoSuchElementException(text("lyrics.error.kugou_match"))
-        val lyricUrl = "https://lyrics.kugou.com/download?ver=1&client=pc&fmt=lrc&charset=utf8" +
-            "&id=${encode(best.optString("id"))}&accesskey=${encode(best.optString("accesskey"))}"
-        val lyric = JSONObject(request(lyricUrl) ?: "{}")
-        val synced = String(Base64.decode(lyric.optString("content"), Base64.DEFAULT), Charsets.UTF_8)
-        val lines = parseLrc(synced)
-        if (lines.isEmpty() && synced.isBlank()) throw NoSuchElementException(text("lyrics.error.kugou_match"))
-        return LyricsResult(best.optString("song"), best.optString("singer"), lines, toSimplified(synced))
-            .also { writeCache(cacheFile(title, artist, duration), best, it) }
+        return fetchKugouById(best, title, artist, persist = true)
     }
 
     private fun fetchNetease(title: String, artist: String, duration: Double): LyricsResult {
@@ -714,6 +715,10 @@ class Lyrics(context: Context) {
             } else if (URL(url).host == "music.163.com") {
                 setRequestProperty("User-Agent", "Mozilla/5.0")
                 setRequestProperty("Referer", "https://music.163.com/")
+            } else if (URL(url).host.endsWith("kugou.com")) {
+                setRequestProperty("User-Agent",
+                    "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
+                setRequestProperty("Referer", "https://www.kugou.com/")
             } else {
                 setRequestProperty("User-Agent", "8dmusic-kt/1.0")
             }
@@ -752,6 +757,25 @@ class Lyrics(context: Context) {
                 )
             }
         }
+
+        internal fun parseKugouSongCandidates(rows: JSONArray): List<LyricsCandidate> =
+            (0 until rows.length()).mapNotNull { index ->
+                val row = rows.optJSONObject(index) ?: return@mapNotNull null
+                val hash = row.optString("FileHash").ifBlank { row.optString("HQFileHash") }
+                    .takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val durationSeconds = row.optDouble("Duration", row.optDouble("HQDuration", 0.0))
+                val durationMs = if (durationSeconds > 0) (durationSeconds * 1000).toLong() else 0L
+                val title = stripHtml(row.optString("SongName", row.optString("OriSongName")))
+                    .takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                LyricsCandidate(
+                    trackName = title,
+                    artistName = stripHtml(row.optString("SingerName")),
+                    durationSeconds = durationSeconds,
+                    source = "酷狗",
+                    query = encode("hash|$hash|$durationMs"),
+                    synced = true
+                )
+            }
 
         internal fun parseNeteaseCandidates(response: JSONObject): List<LyricsCandidate> {
             val rows = response.optJSONObject("result")?.optJSONArray("songs") ?: JSONArray()
@@ -819,6 +843,14 @@ class Lyrics(context: Context) {
         }.orEmpty()
         private fun encode(value: String) = URLEncoder.encode(value, "UTF-8")
         private fun decode(value: String) = Html.fromHtml(value, Html.FROM_HTML_MODE_LEGACY).toString()
+        private fun stripHtml(value: String) = value
+            .replace(Regex("<[^>]+>"), "")
+            .replace("&amp;", "&")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'")
+            .trim()
         private fun key(title: String, artist: String, duration: Double): String {
             val input = "${normalize(title)}|${normalize(artist)}"
             val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))

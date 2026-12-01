@@ -5,6 +5,8 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -20,6 +22,7 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -54,8 +57,9 @@ class PlaylistDialog(
     private lateinit var count: TextView
     private lateinit var status: TextView
     private lateinit var sortButton: TextView
-    private lateinit var orderButton: TextView
-    private lateinit var locate: TextView
+    private lateinit var orderButton: ImageView
+    private lateinit var locate: ImageView
+    private lateinit var rescan: ImageView
     private lateinit var search: EditText
     private lateinit var filterArea: LinearLayout
     private lateinit var filterToggle: TextView
@@ -179,6 +183,7 @@ class PlaylistDialog(
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
             setPadding(gap(6), gap(2), gap(4), gap(2))
+            gravity = Gravity.CENTER_VERTICAL
         }
         saveButton = actionChip(t("playlist.save")) { toggleSave() }
         cleanupButton = actionChip(t("playlist.clear_online")) { (context as? PlaylistHost)?.pruneOnlineReferences() }
@@ -191,9 +196,12 @@ class PlaylistDialog(
                 layoutParams = LinearLayout.LayoutParams(-1, -2)
             })
         }
-        sortButton = textAction("${t("sort.${store.sort}")} ⌄") { showSortOptions() }
+        sortButton = textAction(t("sort.${store.sort}")) { showSortOptions() }
         // 升降序对全部排序方式共用，固定在列表头部，不再作为排序菜单里的选项。
-        orderButton = textAction(if (store.ascending) "↑" else "↓") {
+        orderButton = iconButton(
+            if (store.ascending) HeaderGlyph.ARROW_UP else HeaderGlyph.ARROW_DOWN,
+            t(if (store.ascending) "sort.ascending" else "sort.descending")
+        ) {
             store.toggleAscending()
             refresh()
         }
@@ -207,13 +215,15 @@ class PlaylistDialog(
             }
         }
         locate = locateButton()
+        rescan = iconButton(HeaderGlyph.SCAN, t("scan")) { (context as? PlaylistHost)?.scanMusic() }
         root.addView(ThemeUi.row(c).apply {
-            addView(sortButton)
-            addView(count, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(sortButton, LinearLayout.LayoutParams(-2, dp(32)))
+            addView(count, LinearLayout.LayoutParams(0, dp(32), 1f))
             addView(filterToggle, LinearLayout.LayoutParams(-2, dp(32)))
-            addView(locate)
-            addView(orderButton)
-        }, LinearLayout.LayoutParams(-1, -2))
+            addView(rescan, LinearLayout.LayoutParams(dp(32), dp(32)))
+            addView(locate, LinearLayout.LayoutParams(dp(32), dp(32)))
+            addView(orderButton, LinearLayout.LayoutParams(dp(32), dp(32)))
+        }, LinearLayout.LayoutParams(-1, dp(32)))
         search = ThemeUi.input(c, p, t("playlist.filter")).apply {
             textSize = ThemeUi.TEXT_BODY
             setText(store.query)
@@ -283,7 +293,19 @@ class PlaylistDialog(
         filterArea.visibility = if (filtersExpanded) View.VISIBLE else View.GONE
         if (::filterToggle.isInitialized) {
             val active = filtersExpanded || store.query.isNotBlank()
-            filterToggle.text = "${t("playlist.filter.toggle")} ${if (filtersExpanded) "⌃" else "⌄"}"
+            filterToggle.text = t("playlist.filter.toggle")
+            filterToggle.setCompoundDrawablesRelativeWithIntrinsicBounds(
+                null,
+                null,
+                HeaderIconDrawable(
+                    if (filtersExpanded) HeaderGlyph.CHEVRON_UP else HeaderGlyph.CHEVRON_DOWN,
+                    if (active) p.accent else p.sub,
+                    dp(12),
+                    dp(1.6f)
+                ),
+                null
+            )
+            filterToggle.compoundDrawablePadding = dp(4)
             filterToggle.setTextColor(if (active) p.accent else p.sub)
         }
     }
@@ -341,10 +363,23 @@ class PlaylistDialog(
             }
         }
         sortButton.contentDescription = "${t("playlist.sort")}: ${t("sort.${store.sort}")}"
-        sortButton.text = "${t("sort.${store.sort}")} ⌄"
+        sortButton.text = t("sort.${store.sort}")
+        sortButton.setCompoundDrawablesRelativeWithIntrinsicBounds(
+            null, null,
+            HeaderIconDrawable(HeaderGlyph.CHEVRON_DOWN, p.accent, dp(12), dp(1.6f)),
+            null
+        )
+        sortButton.compoundDrawablePadding = dp(4)
         orderButton.visibility = if (store.sort == "manual") View.GONE else View.VISIBLE
-        orderButton.text = if (store.ascending) "↑" else "↓"
+        orderButton.setImageDrawable(HeaderIconDrawable(
+            if (store.ascending) HeaderGlyph.ARROW_UP else HeaderGlyph.ARROW_DOWN,
+            p.accent,
+            dp(16),
+            dp(1.7f)
+        ))
         orderButton.contentDescription = t(if (store.ascending) "sort.ascending" else "sort.descending")
+        rescan.setImageDrawable(HeaderIconDrawable(HeaderGlyph.SCAN, p.accent, dp(16), dp(1.7f)))
+        locate.setImageDrawable(HeaderIconDrawable(HeaderGlyph.LOCATE, p.accent, dp(16), dp(1.7f)))
         val localPlaying = (context as? PlaylistHost)?.isLocalMusicPlaying() == true
         locate.alpha = if (localPlaying) 1f else 0.4f
         list.removeAllViews()
@@ -406,16 +441,10 @@ class PlaylistDialog(
         }
     }
 
-    private fun locateButton(): TextView =
-        ThemeUi.text(context, "◎", 16f, p, role = ThemeUi.ROLE_ACCENT).apply {
-            contentDescription = t("playlist.locate")
-            gravity = Gravity.CENTER
-            minWidth = dp(32)
-            minHeight = dp(32)
-            setOnClickListener {
-                if ((context as? PlaylistHost)?.isLocalMusicPlaying() == true) scrollToCurrentRow()
-                else Toast.makeText(context, t("playlist.locate.local"), Toast.LENGTH_SHORT).show()
-            }
+    private fun locateButton(): ImageView =
+        iconButton(HeaderGlyph.LOCATE, t("playlist.locate")) {
+            if ((context as? PlaylistHost)?.isLocalMusicPlaying() == true) scrollToCurrentRow()
+            else Toast.makeText(context, t("playlist.locate.local"), Toast.LENGTH_SHORT).show()
         }
 
     private fun row(song: MusicItem, index: Int): View {
@@ -558,11 +587,27 @@ class PlaylistDialog(
                 }))
             } else {
                 grid(listOf(
+                    action(t("export.share")) { showShareOptions(song) },
                     action(t("playlist.rename")) { rename(song) },
                     action(t("metadata.edit")) { (context as? PlaylistMetadataHost)?.editMetadata(song) },
                     action(t("delete")) { confirmDelete(song) }
                 ))
             }
+        }
+        sheet.show()
+    }
+
+    private fun showShareOptions(song: MusicItem) {
+        lateinit var sheet: Dialog
+        sheet = ThemeUi.showSheet(context, p, t("share.choose.title")) {
+            addView(sheetButton(t("share.system"), ThemeUi.ROLE_CONTROL) {
+                sheet.dismiss()
+                (context as? PlaylistLibraryHost)?.shareLibrarySource(song)
+            })
+            addView(sheetButton(t("share.app_channel"), ThemeUi.ROLE_ACCENT_FILL) {
+                sheet.dismiss()
+                (context as? PlaylistLibraryHost)?.transferLibrarySource(song)
+            })
         }
         sheet.show()
     }
@@ -778,8 +823,24 @@ class PlaylistDialog(
             gravity = Gravity.CENTER
             setSingleLine()
             setPadding(gap(6), 0, gap(6), 0)
+            includeFontPadding = false
             minHeight = dp(32)
             minWidth = dp(32)
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { action() }
+        }
+
+    /**
+     * 表头图标按钮：固定 32dp 触摸区域，图标按视觉大小居中绘制，
+     * 不再依赖不同字形的字号去对齐。
+     */
+    private fun iconButton(glyph: HeaderGlyph, description: String, action: () -> Unit): ImageView =
+        ImageView(context).apply {
+            contentDescription = description
+            scaleType = ImageView.ScaleType.CENTER
+            setImageDrawable(HeaderIconDrawable(glyph, p.accent, dp(16), dp(1.7f)))
+            setPadding(0, 0, 0, 0)
             isClickable = true
             isFocusable = true
             setOnClickListener { action() }
@@ -805,6 +866,7 @@ class PlaylistDialog(
         }
 
     private fun dp(value: Int) = ThemeUi.dp(context, value.toFloat())
+    private fun dp(value: Float): Float = ThemeUi.dp(context, value).toFloat()
     private fun gap(value: Int) = ThemeUi.space(context, value.toFloat())
 
     private fun hasAudioPermission(): Boolean {
@@ -820,6 +882,111 @@ class PlaylistDialog(
         bytes >= 1_000_000L -> "%.1f MB".format(bytes / 1_000_000.0)
         bytes >= 1_000L -> "%.1f KB".format(bytes / 1_000.0)
         else -> "$bytes B"
+    }
+}
+
+/** 表头自绘图标类型，统一用线段绘制以保证视觉尺寸一致。 */
+private enum class HeaderGlyph { SCAN, LOCATE, ARROW_UP, ARROW_DOWN, CHEVRON_UP, CHEVRON_DOWN }
+
+/**
+ * 按控件边界居中的线段图标。绘制区域只由 sizePx 决定，与字号、字体无关。
+ */
+private class HeaderIconDrawable(
+    private val glyph: HeaderGlyph,
+    private val color: Int,
+    private val sizePx: Int,
+    private val strokePx: Float
+) : Drawable() {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+
+    override fun getIntrinsicWidth(): Int = sizePx
+    override fun getIntrinsicHeight(): Int = sizePx
+
+    override fun setAlpha(alpha: Int) {
+        paint.alpha = alpha
+        invalidateSelf()
+    }
+
+    override fun setColorFilter(colorFilter: android.graphics.ColorFilter?) {
+        paint.colorFilter = colorFilter
+        invalidateSelf()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun getOpacity(): Int = android.graphics.PixelFormat.TRANSLUCENT
+
+    override fun draw(canvas: Canvas) {
+        val side = minOf(bounds.width(), bounds.height()).toFloat()
+        if (side <= 0f) return
+        val cx = bounds.exactCenterX()
+        val cy = bounds.exactCenterY()
+        val u = side / 2f * 0.78f
+        paint.color = color
+        paint.strokeWidth = strokePx
+        when (glyph) {
+            HeaderGlyph.SCAN -> drawScan(canvas, cx, cy, u)
+            HeaderGlyph.LOCATE -> drawLocate(canvas, cx, cy, u)
+            HeaderGlyph.ARROW_UP -> drawArrow(canvas, cx, cy, u, up = true)
+            HeaderGlyph.ARROW_DOWN -> drawArrow(canvas, cx, cy, u, up = false)
+            HeaderGlyph.CHEVRON_UP -> drawChevron(canvas, cx, cy, u, up = true)
+            HeaderGlyph.CHEVRON_DOWN -> drawChevron(canvas, cx, cy, u, up = false)
+        }
+    }
+
+    private fun drawScan(canvas: Canvas, cx: Float, cy: Float, u: Float) {
+        val r = u * 0.82f
+        val rect = RectF(cx - r, cy - r, cx + r, cy + r)
+        val start = 55f
+        val sweep = 270f
+        canvas.drawArc(rect, start, sweep, false, paint)
+        val end = Math.toRadians((start + sweep).toDouble())
+        val tipX = cx + r * Math.cos(end).toFloat()
+        val tipY = cy + r * Math.sin(end).toFloat()
+        // 顺时针扫掠时，终点切线方向为 (-sin, cos)。
+        arrowHead(canvas, tipX, tipY, -Math.sin(end).toFloat(), Math.cos(end).toFloat(), u * 0.46f)
+    }
+
+    private fun drawLocate(canvas: Canvas, cx: Float, cy: Float, u: Float) {
+        val r = u * 0.56f
+        canvas.drawCircle(cx, cy, r, paint)
+        val inner = r + u * 0.16f
+        canvas.drawLine(cx, cy - inner, cx, cy - u, paint)
+        canvas.drawLine(cx, cy + inner, cx, cy + u, paint)
+        canvas.drawLine(cx - inner, cy, cx - u, cy, paint)
+        canvas.drawLine(cx + inner, cy, cx + u, cy, paint)
+    }
+
+    private fun drawArrow(canvas: Canvas, cx: Float, cy: Float, u: Float, up: Boolean) {
+        val tipY = if (up) cy - u else cy + u
+        val tailY = if (up) cy + u else cy - u
+        val headY = if (up) cy - u * 0.36f else cy + u * 0.36f
+        canvas.drawLine(cx, tipY, cx, tailY, paint)
+        canvas.drawLine(cx, tipY, cx - u * 0.5f, headY, paint)
+        canvas.drawLine(cx, tipY, cx + u * 0.5f, headY, paint)
+    }
+
+    private fun drawChevron(canvas: Canvas, cx: Float, cy: Float, u: Float, up: Boolean) {
+        val edgeY = if (up) cy + u * 0.32f else cy - u * 0.32f
+        val tipY = if (up) cy - u * 0.34f else cy + u * 0.34f
+        canvas.drawLine(cx - u * 0.66f, edgeY, cx, tipY, paint)
+        canvas.drawLine(cx, tipY, cx + u * 0.66f, edgeY, paint)
+    }
+
+    private fun arrowHead(canvas: Canvas, tipX: Float, tipY: Float, dirX: Float, dirY: Float, length: Float) {
+        val base = Math.toDegrees(Math.atan2(dirY.toDouble(), dirX.toDouble()))
+        for (offset in intArrayOf(-34, 34)) {
+            val angle = Math.toRadians(base + 180.0 + offset)
+            canvas.drawLine(
+                tipX, tipY,
+                tipX + length * Math.cos(angle).toFloat(),
+                tipY + length * Math.sin(angle).toFloat(),
+                paint
+            )
+        }
     }
 }
 
@@ -839,4 +1006,6 @@ interface PlaylistLibraryHost {
     fun onLibraryChanged(items: List<MusicItem>)
     fun deleteLibrarySource(item: MusicItem, onResult: (Boolean) -> Unit)
     fun renameLibrarySource(item: MusicItem, name: String, onResult: (MusicItem?) -> Unit)
+    fun shareLibrarySource(item: MusicItem)
+    fun transferLibrarySource(item: MusicItem)
 }

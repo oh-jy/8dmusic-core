@@ -15,6 +15,7 @@ import j5i.spatial8d.feature.source.openOnlineSearch
 import j5i.spatial8d.feature.source.showSourceSheet
 import j5i.spatial8d.feature.source.tryRadioSource
 import j5i.spatial8d.audio.PlaybackService
+import j5i.spatial8d.data.MusicItem
 import j5i.spatial8d.ui.ThemeUi
 
 internal fun MainActivity.openPlayerPage(tab: Int? = null) {
@@ -22,7 +23,7 @@ internal fun MainActivity.openPlayerPage(tab: Int? = null) {
     setPageSwipeEnabled(false)
     player.bringToFront()
     player.visibility = android.view.View.VISIBLE
-    if (tab == 2) playerPage?.selectLyricsTab()
+    if (tab == 3) playerPage?.selectLyricsTab()
     playerPage?.refresh()
 }
 
@@ -30,6 +31,7 @@ internal fun MainActivity.closePlayerPage() {
     playerPage?.stopImageMotion()
     playerPage?.stopArtistCarousel()
     playerPage?.detachLyrics()
+    detachVisualizer()
     playerPage?.root?.visibility = android.view.View.GONE
     setPageSwipeEnabled(true)
     homeQueuePanel?.scrollToCurrent()
@@ -51,6 +53,37 @@ internal fun MainActivity.attachLyricsView(container: ViewGroup) {
     lyricsView.visibility = android.view.View.VISIBLE
     container.addView(lyricsView, android.widget.FrameLayout.LayoutParams(-1, -1))
 }
+
+internal fun MainActivity.attachVisualizerView(container: ViewGroup) {
+    if (!isViewReady(this::visualizerView)) return
+    if (visualizerDialog?.isShowing == true || popupVisualizer === visualizerView) {
+        visualizerView.visibility = android.view.View.VISIBLE
+        return
+    }
+    if (visualizerView.parent === container) {
+        visualizerView.visibility = android.view.View.VISIBLE
+        return
+    }
+    (visualizerView.parent as? ViewGroup)?.removeView(visualizerView)
+    visualizerView.fullScreen = false
+    visualizerView.compact = false
+    visualizerView.visibility = android.view.View.VISIBLE
+    container.addView(visualizerView, android.widget.FrameLayout.LayoutParams(-1, -1))
+}
+
+internal fun MainActivity.detachVisualizer() {
+    if (!isViewReady(this::visualizerView) || !isViewReady(this::homeVisualHost)) return
+    if (visualizerDialog?.isShowing == true || popupVisualizer === visualizerView) return
+    if (visualizerView.parent === homeVisualHost) return
+    (visualizerView.parent as? ViewGroup)?.removeView(visualizerView)
+    visualizerView.fullScreen = false
+    visualizerView.compact = true
+    visualizerView.visibility = android.view.View.VISIBLE
+    homeVisualHost.addView(visualizerView, android.widget.FrameLayout.LayoutParams(-1, -1))
+}
+
+internal fun MainActivity.visualizerInPlayer(): Boolean =
+    playerPage?.containsVisualizer(visualizerView) == true
 
 internal fun MainActivity.coverBytesForDataset() = currentItem?.takeUnless { isLive }?.let(::coverBytesForExport)
 
@@ -341,11 +374,14 @@ internal fun MainActivity.showMiniPlayerMoreSheet() {
     }
 }
 
-internal fun MainActivity.showTransferSheet() {
-    val page = j5i.spatial8d.feature.transfer.TransferPage(this)
-    j5i.spatial8d.ui.ThemeUi.showSheet(this, palette, t("settings.transfer"), fullHeight = true, scrollable = false) {
+internal fun MainActivity.showTransferSheet(initialShare: MusicItem? = null) {
+    val page = j5i.spatial8d.feature.transfer.TransferPage(this, initialShare)
+    val dialog = j5i.spatial8d.ui.ThemeUi.showSheet(this, palette, t("settings.transfer"), fullHeight = true, scrollable = false) {
         addView(page, LinearLayout.LayoutParams(-1, 0, 1f))
-    }.show()
+    }
+    page.onClose = { dialog.dismiss() }
+    dialog.setOnDismissListener { page.shutdown() }
+    dialog.show()
 }
 
 internal fun MainActivity.playerActionLabel(key: String): String = when (key) {

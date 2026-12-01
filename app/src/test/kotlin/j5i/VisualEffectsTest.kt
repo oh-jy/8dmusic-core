@@ -291,6 +291,15 @@ class VisualEffectsTest {
         assertEquals(2, VisualCreative.decode("{\"version\":1,\"hue\":0,\"overlay\":0,\"outroMotif\":2}").outroMotifs)
         assertEquals(7, VisualCreative.decode("{\"version\":1,\"hue\":0,\"overlay\":0,\"outroMotif\":3}").outroMotifs)
         assertEquals(28, VisualCreative.decode(VisualCreative(outroMotifs = 28).encode()).outroMotifs)
+        assertEquals(24, VisualCreative.decode(VisualCreative(lyricOffset = 24, lyricEffect = 16).encode()).lyricOffset)
+        assertEquals(135, VisualCreative.decode(VisualCreative(lyricFontSize = 135).encode()).lyricFontSize)
+        assertEquals(-420, VisualCreative.decode(VisualCreative(lyricOffset = -420).encode()).lyricOffset)
+        val legacyLyrics = VisualCreative.decode(
+            org.json.JSONObject().put("version", 1).put("hue", 0).put("overlay", 0)
+                .put("lyricPosition", 0).put("lyricOffset", 12).toString()
+        )
+        assertEquals(12, legacyLyrics.lyricOffset)
+        assertEquals(100, legacyLyrics.lyricFontSize)
         assertFailsWith<IllegalArgumentException> { VisualCreative.decode("{\"version\":1,\"hue\":0,\"overlay\":0,\"outroMotifs\":0}") }
         assertFailsWith<IllegalArgumentException> { VisualCreative.decode("{\"version\":1,\"hue\":999,\"overlay\":0}") }
         assertFailsWith<IllegalArgumentException> { VisualCreative.decode("{\"version\":1,\"hue\":0,\"overlay\":0,\"mode\":999}") }

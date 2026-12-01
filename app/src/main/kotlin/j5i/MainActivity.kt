@@ -39,6 +39,7 @@ import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.SwitchCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import j5i.spatial8d.audio.PlaybackService
 import j5i.spatial8d.audio.Lyrics
 import j5i.spatial8d.audio.LyricsResult
@@ -90,6 +91,7 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
     internal var externalVideoPreviousOrientation: Int? = null
     internal var songs = mutableListOf<MusicItem>()
     internal var queue = listOf<MusicItem>()
+    private val transferRescan = Runnable { scanMusic() }
     internal var currentIndex = -1
     internal var currentQueue = listOf<MusicItem>()
     /** 调用 load 时显式指定本次播放的队列，优先于本地库全量队列。 */
@@ -100,6 +102,7 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
     internal var preset = SPACE_PRESETS[0]
     internal var customPresets = mutableListOf<SpacePreset>()
     internal var loading = false
+    internal var rescanAfterLoad = false
     internal var loadGeneration = 0
     internal var autoplayRequests = 0
     internal var currentUri: String? = null
@@ -140,7 +143,6 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
     internal lateinit var seek: SeekBar
     internal lateinit var visualization: SpatialVisualization
     internal var homeVisualLabel: TextView? = null
-    internal var homeVisualFullscreenButton: ImageButton? = null
     internal var homeVisualHideTask: Runnable? = null
     internal var hiddenLyricsHost: FrameLayout? = null
     internal lateinit var curve: CurveView
@@ -148,12 +150,14 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
     internal lateinit var visualizerView: VisualizerView
     internal lateinit var curveTabs: LinearLayout
     internal lateinit var curveContent: FrameLayout
+    internal lateinit var homeVisualHost: FrameLayout
     internal val lyrics by lazy { Lyrics(this) }
     internal var lyricsGeneration = 0
     internal var currentLyrics: LyricsResult? = null
     internal lateinit var presetPicker: TextView
     internal lateinit var homePresetButton: Button
     internal lateinit var homePitchButton: Button
+    internal lateinit var homeEqualizerQuick: Button
     internal lateinit var playButton: View
     internal lateinit var parameterPanel: LinearLayout
     internal lateinit var palette: ThemeUi.Palette
@@ -418,22 +422,32 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
         result.contents?.let { importProviderQr(it) }
     }
     internal val scanTransfer = registerForActivityResult(com.journeyapps.barcodescanner.ScanContract()) { result ->
-        result.contents?.let { pendingTransferAddress = it.trim() }
+        result.contents?.let {
+            val address = it.trim()
+            pendingTransferAddress = address
+            onTransferAddressScanned?.invoke(address)
+        }
     }
     internal val requestNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         showPendingFeatureGuide()
     }
     internal val openTransferFiles = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         pendingTransferUris = uris
+        onTransferFilesPicked?.invoke(uris)
     }
     internal val requestTransferPermissions = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { results ->
         transferPermissionGranted = results.values.all { it }
+        if (transferPermissionGranted) onTransferPermissionsGranted?.invoke()
     }
     internal var pendingTransferUris: List<android.net.Uri> = emptyList()
     internal var pendingTransferAddress: String = ""
     internal var transferPermissionGranted = false
+    internal var onTransferFilesPicked: ((List<android.net.Uri>) -> Unit)? = null
+    internal var onTransferAddressScanned: ((String) -> Unit)? = null
+    internal var onTransferPermissionsGranted: (() -> Unit)? = null
+    internal val transferHistory = mutableListOf<j5i.spatial8d.feature.transfer.TransferRecord>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -634,7 +648,10 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
     }
 
     override fun scanMusic() {
-        if (loading) return
+        if (loading) {
+            rescanAfterLoad = true
+            return
+        }
         if (!hasAudioPermission()) {
             // 仅在用户主动扫描时申请，冷启动静默扫描不能突然弹权限框。
             withUsageGuide("audio") { requestAudio.launch(audioPermission()) }
@@ -652,8 +669,17 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
                 playbackStatus = t("main.library.count").format(songs.size)
                 scheduleLyricsPrefetch()
                 refreshPlayback()
+                if (rescanAfterLoad) {
+                    rescanAfterLoad = false
+                    scanMusic()
+                }
             }
         }.start()
+    }
+
+    internal fun scheduleTransferRescan() {
+        window.decorView.removeCallbacks(transferRescan)
+        window.decorView.postDelayed(transferRescan, 1500)
     }
 
     internal val prefetchLyrics = Runnable {
@@ -838,6 +864,39 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
             try { startIntentSenderForResult(sender, 8145, null, 0, 0, 0) }
             catch (_: Exception) { pendingRenameResult = null; onResult(null) }
         } catch (_: Exception) { onResult(null) }
+    }
+
+    override fun shareLibrarySource(item: MusicItem) {
+        val source = runCatching { Uri.parse(item.uri) }.getOrNull() ?: return
+        val shareUri = when (source.scheme) {
+            "content" -> source
+            "file" -> runCatching {
+                FileProvider.getUriForFile(this, "$packageName.share", java.io.File(source.path.orEmpty()))
+            }.getOrNull()
+            else -> null
+        }
+        if (shareUri == null) {
+            toast(t("export.no_share"))
+            return
+        }
+        val mime = contentResolver.getType(shareUri) ?: when (item.name.substringAfterLast('.', "").lowercase()) {
+            "mp3" -> "audio/mpeg"
+            "m4a", "aac", "mp4" -> "audio/mp4"
+            "wav" -> "audio/wav"
+            "flac" -> "audio/flac"
+            "ogg", "opus" -> "audio/ogg"
+            else -> "application/octet-stream"
+        }
+        val intent = Intent(Intent.ACTION_SEND).setType(mime)
+            .putExtra(Intent.EXTRA_STREAM, shareUri)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        intent.clipData = android.content.ClipData.newRawUri(item.name, shareUri)
+        runCatching { startActivity(Intent.createChooser(intent, t("share.song.title"))) }
+            .onFailure { toast(t("export.no_share")) }
+    }
+
+    override fun transferLibrarySource(item: MusicItem) {
+        showTransferSheet(item)
     }
 
     override fun addAudio() = openAudio.launch(arrayOf("audio/*"))

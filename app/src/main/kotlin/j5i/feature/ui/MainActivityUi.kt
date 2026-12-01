@@ -100,24 +100,8 @@ internal fun MainActivity.buildUi() {
             clipToOutline = false
             clipChildren = true
         }
+        homeVisualHost = visualStage
         visualStage.addView(visualizerView, FrameLayout.LayoutParams(-1, -1))
-        homeVisualFullscreenButton = ImageButton(this).apply {
-            setImageResource(j5i.spatial8d.R.drawable.ic_fullscreen)
-            scaleType = ImageView.ScaleType.CENTER_INSIDE
-            imageTintList = ColorStateList.valueOf(palette.accent)
-            tag = "homeAccentIcon"
-            background = ThemeUi.bgDrawable(this@buildUi, palette.control, 15f)
-            setPadding(ThemeUi.dp(this@buildUi, 7f), ThemeUi.dp(this@buildUi, 7f),
-                ThemeUi.dp(this@buildUi, 7f), ThemeUi.dp(this@buildUi, 7f))
-            contentDescription = t("player.visualize.fullscreen")
-            setOnClickListener { showVisualizerSheet() }
-        }
-        visualStage.addView(homeVisualFullscreenButton, FrameLayout.LayoutParams(
-            ThemeUi.dp(this@buildUi, 30f), ThemeUi.dp(this@buildUi, 30f),
-            Gravity.TOP or Gravity.END).apply {
-            topMargin = ThemeUi.dp(this@buildUi, 8f)
-            rightMargin = ThemeUi.dp(this@buildUi, 8f)
-        })
         homeVisualLabel = ThemeUi.text(this, t("player.visualize"), 9f, palette,
             role = ThemeUi.ROLE_ACCENT).apply {
             tag = "visualPill"
@@ -129,6 +113,7 @@ internal fun MainActivity.buildUi() {
             background = ThemeUi.bgDrawable(this@buildUi, softAccent(42), 9f)
             contentDescription = t("visual.choose")
             setOnClickListener { if (!isPlayerPageVisible()) showVisualEffectPicker() }
+            visibility = View.GONE
         }
         visualStage.addView(homeVisualLabel, FrameLayout.LayoutParams(-2, ThemeUi.dp(this@buildUi, 26f),
             Gravity.BOTTOM or Gravity.START).apply {
@@ -222,29 +207,14 @@ internal fun MainActivity.buildUi() {
     }
 
 internal fun MainActivity.showHomeVisualControls(delayMs: Long = 3600L) {
-        val views = listOfNotNull(homeVisualFullscreenButton, homeVisualLabel)
-        if (views.isEmpty()) return
-        homeVisualHideTask?.let(main::removeCallbacks)
-        views.forEach { view ->
-            view.animate().cancel()
-            view.alpha = 1f
-            view.visibility = View.VISIBLE
-        }
-        val task = Runnable {
-            views.forEach { view ->
-                view.animate().alpha(0f).setDuration(450).withEndAction {
-                    if (view.alpha <= 0.01f) view.visibility = View.INVISIBLE
-                }.start()
-            }
-        }
-        homeVisualHideTask = task
-        if (delayMs > 0) main.postDelayed(task, delayMs) else task.run()
+        homeVisualLabel ?: return
+        hideHomeVisualControls()
     }
 
 internal fun MainActivity.hideHomeVisualControls() {
         homeVisualHideTask?.let(main::removeCallbacks)
         homeVisualHideTask = null
-        listOfNotNull(homeVisualFullscreenButton, homeVisualLabel).forEach { view ->
+        homeVisualLabel?.let { view ->
             view.animate().cancel()
             view.alpha = 0f
             view.visibility = View.INVISIBLE
@@ -604,8 +574,12 @@ internal fun MainActivity.refreshPlayback() {
             else -> playbackStatus
         }
         status.text = effectiveStatus
-        // 迷你播放条始终展示歌词，不随可视化模式切换；可视化默认不再展示歌词。
-        val currentLine = if (!isLive) {
+        // 歌词同时只出现在一处：仅首页/播放页/全屏可视化实际展示歌词时，迷你播放条才退避。
+        val homeVisualLyrics = appPages?.currentPage == AppPage.HOME &&
+            !isPlayerPageVisible() && curvePanel != 1 && curvePanel != 4 && visualizerView.showsLyrics
+        val visualLyrics = homeVisualLyrics || visualizerInPlayer() ||
+            popupVisualizer?.showsLyrics == true
+        val currentLine = if (!isLive && curvePanel != 4 && !visualLyrics) {
             val lines = currentLyrics?.lines
             lines?.let { ls ->
                 val idx = ls.indexOfLast { it.timeMs <= lyricPositionMs }
@@ -629,10 +603,12 @@ internal fun MainActivity.refreshPlayback() {
                 val right = remaining ?: if (player?.dualSwapped == true) dual.first else dual.second
                 "${dualText("left")} · ${Lyrics.displayTitle(left.name)}  |  ${dualText("right")} · ${Lyrics.displayTitle(right.name)}"
             } else currentLine ?: effectiveStatus
+        val album = currentItem?.album?.takeUnless { it.isBlank() || it in listOf("未知专辑", "<unknown>") }.orEmpty()
         (playerBar.findViewWithTag<TextView>("playerStatus"))?.let { subtitle ->
             val newText = if (isLive) SpannableString(statusLine).apply {
                 setSpan(ForegroundColorSpan(if (dark) 0xff66d990.toInt() else 0xff168345.toInt()), 0, "● LIVE".length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            } else statusLine
+            } else if (playing && currentLine == null)
+                playbackStatusWithInfo(statusLine, trackTechnicalInfo, album) else statusLine
             val oldColor = (subtitle.text as? Spanned)?.getSpans(0, subtitle.text.length, ForegroundColorSpan::class.java)?.firstOrNull()?.foregroundColor
             val newColor = (newText as? Spanned)?.getSpans(0, newText.length, ForegroundColorSpan::class.java)?.firstOrNull()?.foregroundColor
             if (!android.text.TextUtils.equals(subtitle.text, newText) || oldColor != newColor) subtitle.text = newText
@@ -708,8 +684,9 @@ internal fun MainActivity.refreshPlayback() {
         playerPage?.refresh()
         homeQueuePanel?.refresh()
         refreshHomeVisualLabel()
-        root.findViewWithTag<TextView>("homeEqualizerPreset")?.text =
-            "${equalizer.presetName} ▾"
+        if (isViewReady(this@refreshPlayback::homeEqualizerQuick)) {
+            homeEqualizerQuick.text = "${equalizer.presetName} ▾"
+        }
         equalizer.sync(service?.player, service?.radio)
     }
 
@@ -810,8 +787,9 @@ internal fun MainActivity.showVisualizerSheet() {
             (visualizerView.parent as? ViewGroup)?.removeView(visualizerView)
             restoreFullscreenHost(visualizerView)
             visualizerView.fullScreen = false
-            visualizerView.compact = true
-            visualizerView.visibility = if (curvePanel != 4) View.VISIBLE else View.GONE
+            val embedded = visualizerInPlayer()
+            visualizerView.compact = !embedded
+            visualizerView.visibility = if (embedded || curvePanel != 4) View.VISIBLE else View.GONE
             setPageSwipeEnabled(!isPlayerPageVisible())
             homeQueuePanel?.scrollToCurrent()
             showHomeVisualControls(2600L)

@@ -145,15 +145,18 @@ internal fun MainActivity.homeControlCard(
     equalizerColumn.addView(homeControlMain(R.drawable.ic_equalizer, t("player.equalizer")) {
         showEqualizerSheet()
     }, LinearLayout.LayoutParams(-1, ThemeUi.controlHeight(this, 34f)))
-    equalizerColumn.addView(ThemeUi.text(this, "${equalizer.presetName} ▾", ThemeUi.TEXT_CAPTION, palette,
-        role = ThemeUi.ROLE_SUB).apply {
-        tag = "homeEqualizerPreset"
-        gravity = Gravity.CENTER
+    // 与空间风格、变调两个快捷选择保持一致：同样的按钮角色、文字颜色和背景。
+    homeEqualizerQuick = ThemeUi.button(this, palette, "${equalizer.presetName} ▾",
+        ThemeUi.ROLE_SURFACE_ALT, minHeightDp = 30f).apply {
+        textSize = ThemeUi.TEXT_CAPTION
         maxLines = 1
         ellipsize = android.text.TextUtils.TruncateAt.END
-        background = ThemeUi.bgDrawable(this@homeControlCard, palette.surfaceAlt, 8f)
+        setPadding(ThemeUi.dp(this@homeControlCard, 4f), 0,
+            ThemeUi.dp(this@homeControlCard, 4f), 0)
         setOnClickListener { showEqualizerPresetPicker() }
-    }, LinearLayout.LayoutParams(-1, ThemeUi.controlHeight(this, 30f)).apply {
+    }
+    equalizerColumn.addView(homeEqualizerQuick, LinearLayout.LayoutParams(-1,
+        ThemeUi.controlHeight(this, 30f)).apply {
         topMargin = ThemeUi.space(this@homeControlCard, 3f)
     })
     grid.addView(equalizerColumn, LinearLayout.LayoutParams(0, -2, 1f))

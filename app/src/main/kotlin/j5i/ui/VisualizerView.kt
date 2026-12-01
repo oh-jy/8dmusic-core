@@ -37,9 +37,11 @@ import j5i.spatial8d.visual.PerfTrace
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -215,10 +217,12 @@ class VisualizerView(context: Context) : LinearLayout(context) {
     internal var creative = runCatching { VisualCreative.decode(creativePreferences.getString("settings", "") ?: "") }.getOrDefault(VisualCreative())
         private set
     internal fun setCreative(value: VisualCreative) {
+        val previous = creative
         creative = value
         creativePreferences.edit().putString("settings", value.encode()).apply()
         canvas.creative = value
-        canvas.invalidate()
+        lyricOverlay.applyStyle(value.lyricLines, value.lyricOffset, value.lyricEffect, value.lyricFontSize)
+        if (previous.lyricVisible != value.lyricVisible) updateMode() else canvas.invalidate()
     }
     internal fun setCreativeBackground(uri: String?) {
         creativeBackground = uri
@@ -382,39 +386,58 @@ class VisualizerView(context: Context) : LinearLayout(context) {
     private var visualMode = 0
     private val layers = booleanArrayOf(true, true, true, true)
     private val singleModes = booleanArrayOf(false, false, false, false)
-    private val effectButton = button(t("visual.choose")) { onChooseEffect?.invoke() }
+    private val effectButton = button(t("visual.choose")) { onChooseEffect?.invoke() }.apply {
+        textSize = 9f
+        setPadding(dp(9f), 0, dp(9f), 0)
+        setShadowLayer(dp(5f).toFloat(), 0f, 0f, 0x66000000)
+    }
     private val hideControls = Runnable {
         effectButton.animate().alpha(0f).setDuration(600).withEndAction {
             effectButton.visibility = View.INVISIBLE
         }.start()
     }
+    private fun showVisualControls(delayMs: Long = 3_600L) {
+        removeCallbacks(hideControls)
+        effectButton.animate().cancel()
+        effectButton.alpha = 1f
+        effectButton.visibility = View.VISIBLE
+        postDelayed(hideControls, delayMs)
+    }
+
+    private fun layoutEmbeddedControls() {
+        effectButton.layoutParams = FrameLayout.LayoutParams(-2, dp(26f), Gravity.BOTTOM or Gravity.START).apply {
+            leftMargin = dp(8f)
+            bottomMargin = dp(8f)
+        }
+    }
+
+    private fun layoutFullscreenControls() {
+        effectButton.layoutParams = FrameLayout.LayoutParams(-2, dp(44f), Gravity.TOP or Gravity.END).apply {
+            topMargin = dp(2f)
+            rightMargin = dp(4f)
+        }
+    }
+
     var fullScreen = false
         set(value) {
             field = value
-            removeCallbacks(hideControls)
-            effectButton.animate().cancel()
-            effectButton.alpha = 1f
             canvas.immersive = value
             canvas.invalidate()
             stage.invalidate()
-            effectButton.visibility = if (value) View.VISIBLE else View.INVISIBLE
-            if (value) postDelayed(hideControls, 3500L)
+            if (value) layoutFullscreenControls() else layoutEmbeddedControls()
+            showVisualControls(if (value) 3_500L else 3_600L)
         }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        if (fullScreen && event.actionMasked == MotionEvent.ACTION_DOWN) {
-            effectButton.animate().cancel()
-            effectButton.alpha = 1f
-            effectButton.visibility = View.VISIBLE
-            removeCallbacks(hideControls)
-            postDelayed(hideControls, 3500L)
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            showVisualControls(if (fullScreen) 3_500L else 3_600L)
         }
         return super.dispatchTouchEvent(event)
     }
     var drivingLyrics = false
         set(value) { field = value; updateMode() }
     val showsLyrics: Boolean get() = exclusive && visualMode != SPATIAL_CURVE_MODE &&
-        visualMode != SPATIAL_AVATAR_MODE && visualMode != 1 && visualMode != 39
+        visualMode != 1 && visualMode != 39 && creative.lyricVisible && lyricOverlay.hasLines
 
     init {
         orientation = VERTICAL
@@ -433,13 +456,18 @@ class VisualizerView(context: Context) : LinearLayout(context) {
         stage.addView(sandButton, FrameLayout.LayoutParams(-2, dp(44f), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
         stage.addView(sandLiveLabel, FrameLayout.LayoutParams(-1, -1))
         stage.addView(graphStyle, FrameLayout.LayoutParams(dp(126f), dp(40f), Gravity.TOP or Gravity.START))
-        stage.addView(effectButton, FrameLayout.LayoutParams(-2, dp(44f), Gravity.TOP or Gravity.END).apply {
-            rightMargin = dp(4f); topMargin = dp(2f)
-        })
+        layoutEmbeddedControls()
+        stage.addView(effectButton)
         updateMode()
         canvas.creative = creative
+        lyricOverlay.applyStyle(creative.lyricLines, creative.lyricOffset, creative.lyricEffect, creative.lyricFontSize)
+        lyricOverlay.onOffsetChanged = { offset ->
+            creative = creative.copy(lyricOffset = offset)
+            creativePreferences.edit().putString("settings", creative.encode()).apply()
+        }
         creativeBackground?.let { setCreativeBackground(it) }
-        effectButton.visibility = View.INVISIBLE
+        effectButton.visibility = View.VISIBLE
+        showVisualControls(4_200L)
     }
 
     fun accept(data: ByteArray, bytes: Int) {
@@ -664,9 +692,8 @@ class VisualizerView(context: Context) : LinearLayout(context) {
             graphStyle.visibility = View.GONE
             sandButton.visibility = View.GONE
             sandLiveLabel.visibility = View.GONE
-            effectButton.visibility = View.GONE
-            lyricOverlay.visibility = View.GONE
         }
+        effectButton.text = t(visualLabelKey())
         restyle()
     }
 
@@ -696,10 +723,17 @@ class VisualizerView(context: Context) : LinearLayout(context) {
         }
         ThemeUi.configureSpinner(graphStyle, palette)
         graphStyle.setSelection(selectedGraphStyle)
-        effectButton.setTextColor(palette.text)
-        ThemeUi.bg(effectButton, palette.surface, 8f)
+        effectButton.setTextColor(palette.accent)
+        effectButton.background = ColorDrawable(Color.TRANSPARENT)
         sandButton.setTextColor(palette.text)
         ThemeUi.bg(sandButton, palette.surfaceAlt, 8f)
+    }
+
+    private fun visualLabelKey(): String = when {
+        !exclusive -> "analysis"
+        visualMode == SPATIAL_CURVE_MODE -> "curve"
+        visualMode == SPATIAL_AVATAR_MODE -> "visual.spatial_avatar"
+        else -> visualTitleKey(visualMode)
     }
 
     private fun dp(value: Float) = ThemeUi.dp(context, value)
@@ -738,6 +772,12 @@ class VisualizerView(context: Context) : LinearLayout(context) {
         var creativeBackgroundBlurred: Bitmap? = null
         var exporting = false
         private val creativePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val surfacePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private var surfaceShader: Shader? = null
+        private var surfaceShaderPalette: ThemeUi.Palette? = null
+        private var surfaceShaderEmbedded = false
+        private var surfaceShaderWidth = 0
+        private var surfaceShaderHeight = 0
         var layers = BooleanArray(4) { true }
         var singleLayer = -1
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -758,6 +798,33 @@ class VisualizerView(context: Context) : LinearLayout(context) {
         private val proceduralVisuals = ProceduralVisuals()
         private val dreamStreaks = Path()
         private val dreamRandom = java.util.Random(970813L)
+
+        /** 全部动效共用主题渐变背景，与图谱、立体空间保持一致。 */
+        private fun drawThemedSurface(c: Canvas, palette: ThemeUi.Palette, embedded: Boolean) {
+            if (surfaceShader == null || surfaceShaderPalette != palette ||
+                surfaceShaderEmbedded != embedded ||
+                surfaceShaderWidth != width || surfaceShaderHeight != height) {
+                surfaceShader = if (embedded) {
+                    // 卡片内只做上下对称的主题着色，四边回收到底色，不画出矩形边界。
+                    LinearGradient(0f, 0f, 0f, height.toFloat().coerceAtLeast(1f),
+                        ThemeUi.embeddedVisualColors(palette), null, Shader.TileMode.CLAMP)
+                } else {
+                    LinearGradient(0f, 0f,
+                        width.toFloat().coerceAtLeast(1f), height.toFloat().coerceAtLeast(1f),
+                        ThemeUi.backgroundColors(palette), null, Shader.TileMode.CLAMP)
+                }
+                surfaceShaderPalette = palette
+                surfaceShaderEmbedded = embedded
+                surfaceShaderWidth = width
+                surfaceShaderHeight = height
+            }
+            surfacePaint.reset()
+            surfacePaint.isAntiAlias = true
+            surfacePaint.style = Paint.Style.FILL
+            surfacePaint.shader = surfaceShader
+            surfacePaint.alpha = 255
+            c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), surfacePaint)
+        }
         private val dreamAngle = FloatArray(1200) { dreamRandom.nextFloat() * 2f * PI.toFloat() }
         private val dreamDepth = FloatArray(1200) { dreamRandom.nextFloat() }
         private val dreamOffset = FloatArray(1200) { dreamRandom.nextFloat() * 2f - 1f }
@@ -992,7 +1059,7 @@ class VisualizerView(context: Context) : LinearLayout(context) {
                 val embedded = compact && !immersive && !exporting
                 val blendBackground = embedded && creativeBackground == null
                 val surface = if (embedded) palette.background else palette.surface
-                c.drawColor(surface)
+                drawThemedSurface(c, palette, embedded)
                 if (mode == 39) {
                     if (!sandLive) sandFrame?.let { sand ->
                         if (!embedded) c.drawColor(sand.background)
@@ -2232,15 +2299,53 @@ class VisualizerView(context: Context) : LinearLayout(context) {
         }
     }
 
-    /** 所有独占模式共用的歌词顶层，独立背景确保粒子、图谱与彗尾不会遮住文字。 */
+    /**
+     * 首页与全屏可视化共用的歌词层：支持单行/三行、上中下位置和多达 12 种动效。
+     * 三行模式固定把当前播放行放在第二行。
+     */
     private class LyricOverlay(context: Context, private val pcmClock: PcmVisualClock) : View(context) {
         var dark = true
+        var onOffsetChanged: ((Int) -> Unit)? = null
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val camera = android.graphics.Camera()
+        private val cameraMatrix = android.graphics.Matrix()
         private var lines: List<LyricLine> = emptyList()
         private var rightLines: List<LyricLine>? = null
         private var positionMs = 0L
         private var activeIndex = -1
         private var lineStartedAtNs = 0L
+        private var lineMode = 1
+        private var offsetDp = 0
+        private var effect = EFFECT_TYPEWRITER
+        private var fontScale = 100
+        private var dragStartY = 0f
+        private var dragStartOffset = 0
+        private var dragging = false
+        private val lyricHitRect = RectF()
+        private val density get() = resources.displayMetrics.density
+
+        private fun dp(value: Float) = value * density
+        private fun offsetLimitDp(): Int =
+            if (height > 0) (height / density).toInt().coerceAtLeast(80) else 2000
+
+        fun applyStyle(lines: Int, offset: Int, effect: Int, fontScale: Int) {
+            val nextLines = if (lines == 3) 3 else 1
+            val nextOffset = offset.coerceIn(-offsetLimitDp(), offsetLimitDp())
+            val nextEffect = effect.coerceIn(0, EFFECT_COUNT - 1)
+            val nextFontScale = fontScale.coerceIn(50, 200)
+            val styleChanged = lineMode != nextLines || this.effect != nextEffect || this.fontScale != nextFontScale
+            val offsetChanged = offsetDp != nextOffset
+            if (!styleChanged && !offsetChanged) return
+            lineMode = nextLines
+            offsetDp = nextOffset
+            this.effect = nextEffect
+            this.fontScale = nextFontScale
+            if (styleChanged) {
+                activeIndex = -1
+                lineStartedAtNs = 0L
+            }
+            invalidate()
+        }
 
         fun setLyrics(result: LyricsResult?) {
             lines = result?.lines ?: emptyList()
@@ -2249,6 +2354,8 @@ class VisualizerView(context: Context) : LinearLayout(context) {
             lineStartedAtNs = 0L
             invalidate()
         }
+
+        val hasLines: Boolean get() = lines.isNotEmpty()
 
         fun setDualLyrics(left: LyricsResult?, right: LyricsResult?) {
             val nextLeft = left?.lines ?: emptyList()
@@ -2265,61 +2372,809 @@ class VisualizerView(context: Context) : LinearLayout(context) {
             postInvalidateOnAnimation()
         }
 
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    if (!lyricHitRect.contains(event.x, event.y)) return false
+                    dragStartY = event.y
+                    dragStartOffset = offsetDp
+                    dragging = false
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dy = event.y - dragStartY
+                    if (!dragging && abs(dy) > dp(4f)) dragging = true
+                    if (dragging) {
+                        val limit = offsetLimitDp()
+                        val next = (dragStartOffset + dy / density).toInt().coerceIn(-limit, limit)
+                        if (next != offsetDp) {
+                            offsetDp = next
+                            invalidate()
+                            onOffsetChanged?.invoke(next)
+                        }
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
+                    parent?.requestDisallowInterceptTouchEvent(false)
+            }
+            return true
+        }
+
         override fun onDraw(c: Canvas) {
             super.onDraw(c)
             rightLines?.let { right ->
-                val density = resources.displayMetrics.density
-                paint.textSize = 14f * density
-                paint.textAlign = Paint.Align.CENTER
-                paint.typeface = android.graphics.Typeface.DEFAULT
-                paint.color = if (dark) 0xffe8f4ff.toInt() else 0xff102a43.toInt()
-                paint.alpha = 255
-                paint.setShadowLayer(3f * density, 0f, 0f, if (dark) Color.BLACK else Color.WHITE)
-                listOf(lines, right).forEachIndexed { side, lyrics ->
-                    val text = lyrics.lastOrNull { it.timeMs <= positionMs }?.text.orEmpty()
-                    val display = android.text.TextUtils.ellipsize(text, android.text.TextPaint(paint), width / 2f - 12f * density, android.text.TextUtils.TruncateAt.END)
-                    c.drawText(display.toString(), width * (if (side == 0) .25f else .75f), height - 10f * density, paint)
-                }
-                paint.clearShadowLayer()
+                val palette = ThemeUi.palette(dark)
+                val size = 14f * density
+                val left = lines.lastOrNull { it.timeMs <= positionMs }?.text.orEmpty()
+                val rightText = right.lastOrNull { it.timeMs <= positionMs }?.text.orEmpty()
+                drawStatic(c, left, width * .25f, height - dp(10f), size, palette.text, 235, width / 2f - dp(12f))
+                drawStatic(c, rightText, width * .75f, height - dp(10f), size, palette.text, 235, width / 2f - dp(12f))
                 return
             }
-            if (lines.isEmpty()) return
+            if (lines.isEmpty()) {
+                lyricHitRect.setEmpty()
+                return
+            }
             val index = lines.indexOfLast { it.timeMs <= positionMs }
-            if (index < 0) return
+            if (index < 0) {
+                lyricHitRect.setEmpty()
+                return
+            }
             if (index != activeIndex) {
                 activeIndex = index
                 lineStartedAtNs = pcmClock.nowNs()
             }
+            val palette = ThemeUi.palette(dark)
             val line = lines[index]
-            val elapsedMs = (pcmClock.nowNs() - lineStartedAtNs) / 1_000_000
-            val typeDuration = 900L
-            val fadeDuration = 500L
-            val remainingMs = lines.getOrNull(index + 1)?.let { it.timeMs - positionMs } ?: Long.MAX_VALUE
-            val fade = if (remainingMs < fadeDuration) 1f - remainingMs.toFloat() / fadeDuration else 0f
-            val visibleChars = if (elapsedMs >= typeDuration) line.text.length
-            else (line.text.length * elapsedMs.toFloat() / typeDuration).toInt().coerceAtLeast(0)
-            val text = line.text.take(visibleChars)
-            if (text.isEmpty()) return
-            val density = resources.displayMetrics.density
-            paint.textSize = 16f * density
-            paint.textAlign = Paint.Align.CENTER
-            paint.style = Paint.Style.FILL
-            paint.typeface = android.graphics.Typeface.DEFAULT
-            val baseline = height - 10f * density
-            val metrics = paint.fontMetrics
-            paint.color = if (dark) 0xffe8f4ff.toInt() else 0xff102a43.toInt()
-            paint.alpha = ((1f - fade) * 255).toInt().coerceIn(0, 255)
-            paint.setShadowLayer(3f * density, 0f, 0f, if (dark) android.graphics.Color.BLACK else android.graphics.Color.WHITE)
-            c.drawText(text, width / 2f, baseline, paint)
-            paint.clearShadowLayer()
-            if ((pcmClock.nowNs() / 300_000_000) % 2 == 0L) {
-                val cursorX = width / 2f + paint.measureText(text) / 2 + 2f * density
-                // 输入法式光标略高于文字上下两端。
-                c.drawRect(cursorX, baseline + metrics.top - 3f * density,
-                    cursorX + 2f * density, baseline + metrics.bottom + 3f * density, paint)
+            val next = lines.getOrNull(index + 1)
+            val elapsed = ((pcmClock.nowNs() - lineStartedAtNs) / 1_000_000L).coerceAtLeast(0L)
+            val lineDuration = ((next?.timeMs ?: (line.timeMs + 5000L)) - line.timeMs).coerceAtLeast(600L)
+            val rows = if (lineMode == 3) 3 else 1
+            val heightDp = height / density
+            val baseSize = (if (rows == 3) min(15f, heightDp * .095f)
+                else min(18f, heightDp * .13f)).coerceAtLeast(10f) * density * fontScale / 100f
+            val lineHeight = baseSize * 1.62f
+            val blockHeight = lineHeight * rows
+            val baseTop = height - dp(12f) - blockHeight
+            val maxTop = (height - blockHeight - dp(2f)).coerceAtLeast(dp(2f))
+            val top = (baseTop + offsetDp * density).coerceIn(dp(2f), maxTop)
+            lyricHitRect.set(
+                width / 2f - (paint.measureText(fitText(line.text, baseSize, width - dp(24f))) / 2f) - dp(12f),
+                top - dp(6f),
+                width / 2f + (paint.measureText(fitText(line.text, baseSize, width - dp(24f))) / 2f) + dp(12f),
+                top + blockHeight + dp(6f)
+            )
+            if (rows == 3) {
+                val neighborSize = baseSize * .72f
+                lines.getOrNull(index - 1)?.let {
+                    drawStatic(c, it.text, width / 2f, top + lineHeight * .5f + neighborSize * .35f,
+                        neighborSize, palette.sub, 120)
+                }
+                next?.let {
+                    drawStatic(c, it.text, width / 2f, top + lineHeight * 2.5f + neighborSize * .35f,
+                        neighborSize, palette.sub, 120)
+                }
+            }
+            val baseline = top + lineHeight * (if (rows == 3) 1.5f else .5f) + baseSize * .35f
+            val text = fitText(line.text, baseSize, width - dp(24f))
+            if (text.isNotEmpty()) {
+                val cx = width / 2f
+                drawAtmosphere(c, palette, cx, baseline, baseSize, text, elapsed)
+                when (effect) {
+                    EFFECT_TYPEWRITER -> drawTypewriter(c, text, cx, baseline, baseSize, palette, elapsed, lineDuration)
+                    EFFECT_FADE -> drawFade(c, text, cx, baseline, baseSize, palette, elapsed, lineDuration)
+                    EFFECT_FLY -> drawFly(c, text, cx, baseline, baseSize, palette, elapsed, lineDuration)
+                    EFFECT_ROTATE3D -> drawRotate3d(c, text, cx, baseline, baseSize, palette, elapsed, lineDuration, index)
+                    EFFECT_NEON -> drawNeon(c, text, cx, baseline, baseSize, palette, elapsed, lineDuration)
+                    EFFECT_SHOCKWAVE -> drawShockwave(c, text, cx, baseline, baseSize, palette, elapsed, lineDuration)
+                    EFFECT_BOUNCE -> drawBounce(c, text, cx, baseline, baseSize, palette, elapsed, lineDuration)
+                    EFFECT_SHINE -> drawShine(c, text, cx, baseline, baseSize, palette, line, lineDuration)
+                    EFFECT_GLITCH -> drawGlitch(c, text, cx, baseline, baseSize, palette, elapsed, lineDuration)
+                    EFFECT_CONVERGE -> drawConverge(c, text, cx, baseline, baseSize, palette, elapsed, lineDuration)
+                    EFFECT_ELASTIC -> drawElastic(c, text, cx, baseline, baseSize, palette, elapsed, lineDuration)
+                    EFFECT_SNAKE -> drawSnake(c, text, cx, baseline, baseSize, palette, elapsed, lineDuration)
+                    EFFECT_RAIN -> drawRain(c, text, cx, baseline, baseSize, palette, elapsed, lineDuration)
+                    EFFECT_BURST -> drawBurst(c, text, cx, baseline, baseSize, palette, elapsed, lineDuration)
+                    EFFECT_FLIP -> drawFlip(c, text, cx, baseline, baseSize, palette, elapsed, lineDuration)
+                    EFFECT_RIPPLE -> drawRipple(c, text, cx, baseline, baseSize, palette, elapsed, lineDuration)
+                    else -> drawKaraoke(c, text, cx, baseline, baseSize, palette, line, lineDuration)
+                }
             }
             paint.alpha = 255
-            postInvalidateOnAnimation()
+            paint.clearShadowLayer()
+            postInvalidateDelayed(40L)
+        }
+
+        private fun drawStatic(c: Canvas, raw: String, cx: Float, baseline: Float, size: Float, color: Int,
+                               alpha: Int, maxWidth: Float = width - dp(24f), shadow: Int? = null) {
+            if (raw.isBlank()) return
+            paint.textSize = size
+            paint.typeface = android.graphics.Typeface.DEFAULT
+            paint.textAlign = Paint.Align.CENTER
+            paint.style = Paint.Style.FILL
+            paint.shader = null
+            paint.color = color
+            paint.alpha = alpha.coerceIn(0, 255)
+            paint.clearShadowLayer()
+            if (shadow != null) paint.setShadowLayer(dp(8f), 0f, 0f, shadow)
+            c.drawText(fitText(raw, size, maxWidth), cx, baseline, paint)
+            paint.clearShadowLayer()
+        }
+
+        private fun withAlpha(color: Int, alpha: Float): Int =
+            (color and 0x00FFFFFF) or (alpha.toInt().coerceIn(0, 255) shl 24)
+
+        private fun beatPulse(): Float {
+            val beat = pcmClock.beatAtNs
+            if (beat == 0L) return 0f
+            val age = (pcmClock.nowNs() - beat).coerceAtLeast(0L) / 1_000_000_000f
+            return exp(-age * 5.2f).coerceIn(0f, 1f)
+        }
+
+        private fun audioEnergy(): Float =
+            (pcmClock.rms * 7.0 + pcmClock.peak * .38).coerceIn(0.0, 1.0).toFloat()
+
+        /** 随节拍呼吸的柔光底，让所有歌词动效都有一致的“舞台感”。 */
+        private fun drawAtmosphere(c: Canvas, palette: ThemeUi.Palette, cx: Float, baseline: Float,
+                                   size: Float, text: String, elapsed: Long) {
+            val appear = (elapsed / 220f).coerceIn(0f, 1f)
+            if (appear <= 0f) return
+            val pulse = beatPulse()
+            val energy = audioEnergy()
+            paint.textSize = size
+            paint.typeface = android.graphics.Typeface.DEFAULT_BOLD
+            val total = paint.measureText(text)
+            val centerY = baseline - size * .34f
+            val radius = max(total * .62f, size * 4.4f) * (1f + pulse * .1f + energy * .05f)
+            val glowRect = RectF(cx - radius, centerY - radius * .48f,
+                cx + radius, centerY + radius * .48f)
+            paint.style = Paint.Style.FILL
+            paint.alpha = 255
+            paint.color = Color.TRANSPARENT
+            paint.clearShadowLayer()
+            paint.shader = RadialGradient(cx, centerY, radius,
+                withAlpha(palette.accent, (26f + energy * 34f + pulse * 30f) * appear),
+                Color.TRANSPARENT, Shader.TileMode.CLAMP)
+            c.drawOval(glowRect, paint)
+            paint.shader = null
+
+            val half = max(total * .75f, size * 5f) * (.82f + pulse * .13f)
+            paint.shader = LinearGradient(cx - half, 0f, cx + half, 0f,
+                intArrayOf(Color.TRANSPARENT,
+                    withAlpha(palette.accent, (48f + energy * 62f + pulse * 58f) * appear),
+                    Color.TRANSPARENT),
+                floatArrayOf(0f, .5f, 1f), Shader.TileMode.CLAMP)
+            val lineY = baseline + size * .5f
+            c.drawRect(cx - half, lineY, cx + half, lineY + dp(1.1f), paint)
+            paint.shader = null
+        }
+
+        private fun fitText(raw: String, size: Float, maxWidth: Float): String {
+            paint.textSize = size
+            if (paint.measureText(raw) <= maxWidth) return raw
+            return android.text.TextUtils.ellipsize(raw, android.text.TextPaint(paint), maxWidth,
+                android.text.TextUtils.TruncateAt.END).toString()
+        }
+
+        private inline fun forEachChar(text: String, cx: Float, size: Float,
+                                       action: (index: Int, ch: String, left: Float, width: Float) -> Unit) {
+            paint.textSize = size
+            paint.textAlign = Paint.Align.LEFT
+            val total = paint.measureText(text)
+            var left = cx - total / 2f
+            for (i in text.indices) {
+                val ch = text.substring(i, i + 1)
+                val width = paint.measureText(ch)
+                action(i, ch, left, width)
+                left += width
+            }
+        }
+
+        private fun prepareCharPaint(color: Int, alpha: Int) {
+            paint.typeface = android.graphics.Typeface.DEFAULT_BOLD
+            paint.style = Paint.Style.FILL
+            paint.shader = null
+            paint.color = color
+            paint.alpha = alpha.coerceIn(0, 255)
+            paint.clearShadowLayer()
+        }
+
+        private fun charTiming(lineDuration: Long, count: Int, share: Float = .62f): Pair<Long, Long> {
+            val safeCount = count.coerceAtLeast(1)
+            val window = (lineDuration * share).toLong().coerceIn(360L, 1_600L)
+            val stagger = (window / (safeCount + 3)).coerceAtLeast(18L)
+            val duration = (stagger * 2.4f).toLong().coerceIn(220L, 650L)
+            return stagger to duration
+        }
+
+        private fun drawCharSpark(c: Canvas, palette: ThemeUi.Palette, x: Float, y: Float, phase: Float, alpha: Float) {
+            val oldStyle = paint.style
+            val oldWidth = paint.strokeWidth
+            paint.style = Paint.Style.FILL
+            paint.shader = null
+            paint.clearShadowLayer()
+            for (spark in 0 until 3) {
+                val angle = phase + spark * TWO_PI / 3f
+                val radius = dp(4f + spark * 2.5f)
+                paint.color = withAlpha(palette.accent, (alpha * (70 - spark * 14)).toInt().toFloat())
+                c.drawCircle(x + cos(angle) * radius, y + sin(angle) * radius * .65f,
+                    dp(1.15f - spark * .18f), paint)
+            }
+            paint.style = oldStyle
+            paint.strokeWidth = oldWidth
+        }
+
+        private fun drawTypewriter(c: Canvas, text: String, cx: Float, baseline: Float, size: Float,
+                                   palette: ThemeUi.Palette, elapsed: Long, lineDuration: Long) {
+            val (stagger, duration) = charTiming(lineDuration, text.length, .58f)
+            val progress = ((elapsed - duration) / (stagger * text.length).toFloat()).coerceIn(0f, 1f)
+            val shown = text.take((text.length * progress).toInt().coerceAtMost(text.length))
+            val exit = exitProgress(elapsed, lineDuration)
+            val save = c.save()
+            c.translate(exit * dp(34f), 0f)
+            drawStatic(c, shown, cx, baseline, size, palette.text, 255, shadow = palette.accent)
+            paint.textSize = size
+            paint.typeface = android.graphics.Typeface.DEFAULT_BOLD
+            paint.textAlign = Paint.Align.CENTER
+            val width = paint.measureText(shown)
+            paint.style = Paint.Style.FILL
+            paint.shader = null
+            paint.clearShadowLayer()
+            paint.color = withAlpha(palette.accent, 90f)
+            val left = cx + width / 2f + dp(2f)
+            c.drawCircle(left + dp(1f), baseline - size * .32f, dp(4f + beatPulse() * 1.6f), paint)
+            paint.color = palette.accent
+            paint.alpha = if ((pcmClock.nowNs() / 180_000_000) % 2 == 0L) 235 else 80
+            c.drawRect(left, baseline - size * .82f, left + dp(1.8f), baseline + size * .18f, paint)
+            c.restoreToCount(save)
+        }
+
+        private fun drawFade(c: Canvas, text: String, cx: Float, baseline: Float, size: Float,
+                             palette: ThemeUi.Palette, elapsed: Long, lineDuration: Long) {
+            val progress = easeOut((elapsed / (lineDuration * .18f).coerceIn(280f, 900f)).coerceIn(0f, 1f))
+            val exit = exitProgress(elapsed, lineDuration)
+            val scale = (.82f + .18f * progress) * (1f + beatPulse() * .025f) * (1f - .18f * exit)
+            val save = c.save()
+            c.scale(scale, scale, cx, baseline)
+            drawStatic(c, text, cx, baseline + (1f - progress) * dp(14f), size, palette.text,
+                (255 * progress * (1f - exit)).toInt(), shadow = palette.accent)
+            if (progress < 1f) drawCharSpark(c, palette, cx, baseline - size * .5f, progress * TWO_PI, 1f - progress)
+            c.restoreToCount(save)
+        }
+
+        private fun drawFly(c: Canvas, text: String, cx: Float, baseline: Float, size: Float,
+                            palette: ThemeUi.Palette, elapsed: Long, lineDuration: Long) {
+            val (stagger, duration) = charTiming(lineDuration, text.length)
+            val exit = exitProgress(elapsed, lineDuration)
+            forEachChar(text, cx, size) { index, ch, left, width ->
+                val progress = easeOut(((elapsed - index * stagger).toFloat() / duration).coerceIn(0f, 1f))
+                if (progress <= 0f) return@forEachChar
+                val direction = if (index % 2 == 0) -1f else 1f
+                val travel = direction * (1f - progress) * dp(68f) - exit * direction * dp(34f)
+                val rotate = direction * (1f - progress) * 34f + exit * direction * 18f
+                for (trail in 2 downTo 1) {
+                    prepareCharPaint(palette.accent, (58 * progress * (1f - exit) / trail).toInt())
+                    paint.setShadowLayer(dp(5f), 0f, 0f, palette.accent)
+                    val ghost = c.save()
+                    c.translate(left + width / 2f + travel * (1f + trail * .32f), baseline)
+                    c.rotate(rotate)
+                    c.drawText(ch, -width / 2f, 0f, paint)
+                    c.restoreToCount(ghost)
+                }
+                prepareCharPaint(palette.text, (255 * progress * (1f - exit)).toInt())
+                paint.setShadowLayer(dp(7f), 0f, 0f, palette.accent)
+                val save = c.save()
+                c.translate(left + width / 2f + travel, baseline)
+                c.rotate(rotate)
+                c.drawText(ch, -width / 2f, 0f, paint)
+                c.restoreToCount(save)
+                if (progress < .96f && index % 2 == 0) {
+                    drawCharSpark(c, palette, left + width / 2f, baseline - size * .48f,
+                        index * 1.7f + elapsed * .006f, 1f - progress)
+                }
+            }
+        }
+
+        private fun drawRotate3d(c: Canvas, text: String, cx: Float, baseline: Float, size: Float,
+                                 palette: ThemeUi.Palette, elapsed: Long, lineDuration: Long, index: Int) {
+            val centerY = baseline - size * .35f
+            val direction = if (index % 2 == 0) 1f else -1f
+            val (stagger, duration) = charTiming(lineDuration, text.length, .72f)
+            val exit = exitProgress(elapsed, lineDuration)
+            forEachChar(text, cx, size) { charIndex, ch, left, width ->
+                val progress = easeOut(((elapsed - charIndex * stagger).toFloat() / duration).coerceIn(0f, 1f))
+                if (progress <= 0f) return@forEachChar
+                val charCx = left + width / 2f
+                val angle = (1f - progress) * 118f * direction + exit * 76f * -direction
+                camera.save()
+                camera.rotateY(angle)
+                camera.rotateX((1f - progress) * -18f + exit * 14f)
+                camera.getMatrix(cameraMatrix)
+                camera.restore()
+                cameraMatrix.preTranslate(-charCx, -centerY)
+                cameraMatrix.postTranslate(charCx, centerY)
+                prepareCharPaint(palette.text, (255 * progress * (1f - exit)).toInt())
+                paint.textAlign = Paint.Align.CENTER
+                paint.setShadowLayer(dp(8f), 0f, 0f, palette.accent)
+                val save = c.save()
+                c.concat(cameraMatrix)
+                c.drawText(ch, charCx, baseline, paint)
+                c.restoreToCount(save)
+                if (progress < .98f) {
+                    drawCharSpark(c, palette, charCx, centerY, charIndex * 1.3f, (1f - progress) * .75f)
+                }
+            }
+        }
+
+        private fun drawNeon(c: Canvas, text: String, cx: Float, baseline: Float, size: Float,
+                             palette: ThemeUi.Palette, elapsed: Long, lineDuration: Long) {
+            val fade = (elapsed / (lineDuration * .16f).coerceIn(240f, 720f)).coerceIn(0f, 1f)
+            val exit = exitProgress(elapsed, lineDuration)
+            val beat = beatPulse()
+            val pulse = 1f + .018f * sin((pcmClock.nowNs() / 1_000_000_000.0 * 4.2)).toFloat() +
+                beat * .052f + audioEnergy() * .018f
+            val scaled = size * pulse
+            paint.textSize = scaled
+            paint.typeface = android.graphics.Typeface.DEFAULT_BOLD
+            paint.textAlign = Paint.Align.CENTER
+            paint.style = Paint.Style.FILL
+            paint.shader = null
+            paint.color = palette.text
+            paint.alpha = (255 * fade * (1f - exit)).toInt()
+            paint.setShadowLayer(dp(14f + beat * 6f), 0f, 0f, palette.accent)
+            c.drawText(text, cx, baseline, paint)
+            paint.setShadowLayer(dp(6f + beat * 3f), 0f, 0f, palette.accent)
+            c.drawText(text, cx, baseline, paint)
+            paint.clearShadowLayer()
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = dp(.9f)
+            paint.color = withAlpha(palette.accent, (120 * fade * (1f - exit)).toInt().toFloat())
+            c.drawText(text, cx, baseline, paint)
+            paint.style = Paint.Style.FILL
+            paint.color = palette.accent
+            paint.alpha = ((86 + 42 * beat) * fade * (1f - exit)).toInt().coerceIn(0, 255)
+            c.drawText(text, cx, baseline, paint)
+            paint.style = Paint.Style.FILL
+            paint.shader = null
+            if (fade < 1f || exit > 0f) {
+                drawCharSpark(c, palette, cx, baseline - size * .62f,
+                    elapsed * .008f, max(fade * (1f - fade), exit) * .9f)
+            }
+        }
+
+        private fun drawShockwave(c: Canvas, text: String, cx: Float, baseline: Float, size: Float,
+                                  palette: ThemeUi.Palette, elapsed: Long, lineDuration: Long) {
+            val introMs = (lineDuration * .22f).toLong().coerceIn(420L, 900L)
+            val progress = (elapsed / introMs.toFloat()).coerceIn(0f, 1f)
+            val exit = exitProgress(elapsed, lineDuration)
+            val eased = easeOut(progress)
+            paint.textSize = size * (1.42f - .42f * eased)
+            paint.typeface = android.graphics.Typeface.DEFAULT_BOLD
+            paint.textAlign = Paint.Align.CENTER
+            paint.style = Paint.Style.FILL
+            paint.shader = null
+            paint.color = palette.text
+            paint.alpha = (255 * eased * (1f - exit)).toInt()
+            paint.setShadowLayer(dp(9f), 0f, 0f, palette.accent)
+            if (progress < .62f) {
+                paint.color = Color.rgb(255, 72, 104)
+                paint.alpha = ((1f - progress / .62f) * 80 * (1f - exit)).toInt()
+                c.drawText(text, cx - dp(3f), baseline, paint)
+                paint.color = Color.rgb(68, 220, 255)
+                c.drawText(text, cx + dp(3f) + exit * dp(5f), baseline, paint)
+            }
+            paint.color = palette.text
+            paint.alpha = (255 * eased * (1f - exit)).toInt()
+            c.drawText(text, cx, baseline, paint)
+            paint.clearShadowLayer()
+            if (progress < 1f) {
+                paint.textSize = size
+                paint.style = Paint.Style.STROKE
+                val base = paint.measureText(text) * .5f
+                for (ring in 0 until 3) {
+                    val ringProgress = ((progress - ring * .12f) / (1f - ring * .12f)).coerceIn(0f, 1f)
+                    if (ringProgress <= 0f) continue
+                    val radius = base + ringProgress * dp(110f + ring * 42f)
+                    paint.strokeWidth = dp(1.8f - ring * .42f)
+                    paint.color = palette.accent
+                    paint.alpha = ((1f - ringProgress) * (110 - ring * 22) * (1f - exit)).toInt().coerceAtLeast(0)
+                    c.drawCircle(cx, baseline - size * .35f, radius, paint)
+                }
+                val burstCount = 10
+                paint.strokeWidth = dp(1.1f)
+                paint.color = palette.accent
+                paint.alpha = ((1f - progress) * 90 * (1f - exit)).toInt()
+                for (spark in 0 until burstCount) {
+                    val angle = (spark / burstCount.toFloat()) * TWO_PI + progress * .5f
+                    val inner = base + progress * dp(24f)
+                    val outer = inner + progress * dp(28f + (spark % 3) * 12f)
+                    c.drawLine(cx + cos(angle) * inner, baseline - size * .35f + sin(angle) * inner * .5f,
+                        cx + cos(angle) * outer, baseline - size * .35f + sin(angle) * outer * .5f, paint)
+                }
+                if (exit > 0f) {
+                    paint.color = palette.accent
+                    paint.alpha = (exit * 120).toInt()
+                    c.drawCircle(cx, baseline - size * .35f, base + exit * dp(180f), paint)
+                }
+                paint.style = Paint.Style.FILL
+            }
+        }
+
+        private fun drawBounce(c: Canvas, text: String, cx: Float, baseline: Float, size: Float,
+                               palette: ThemeUi.Palette, elapsed: Long, lineDuration: Long) {
+            val (stagger, duration) = charTiming(lineDuration, text.length, .68f)
+            val exit = exitProgress(elapsed, lineDuration)
+            forEachChar(text, cx, size) { index, ch, left, width ->
+                val progress = ((elapsed - index * stagger).toFloat() / duration).coerceIn(0f, 1f)
+                if (progress <= 0f) return@forEachChar
+                val lift = -abs(sin(progress * PI.toFloat() * 1.2f)) * (1f - progress) * dp(28f) +
+                    exit * sin(index * 1.47f) * dp(18f)
+                val squash = 1f + .14f * sin(progress * PI.toFloat()) * (1f - progress)
+                prepareCharPaint(palette.text, (255 * min(1f, progress * 3f) * (1f - exit)).toInt())
+                paint.setShadowLayer(dp(7f), 0f, 0f, palette.accent)
+                val save = c.save()
+                c.scale((1f / squash) * (1f - .25f * exit), squash * (1f - .25f * exit),
+                    left + width / 2f, baseline)
+                c.drawText(ch, left, baseline + lift, paint)
+                c.restoreToCount(save)
+                if (progress < .9f) drawCharSpark(c, palette, left + width / 2f,
+                    baseline + size * .22f, index * 1.9f, (1f - progress) * .65f)
+            }
+        }
+
+        private fun drawShine(c: Canvas, text: String, cx: Float, baseline: Float, size: Float,
+                              palette: ThemeUi.Palette, line: LyricLine, lineDuration: Long) {
+            drawStatic(c, text, cx, baseline, size, palette.text, 235, shadow = palette.accent)
+            paint.textSize = size
+            paint.typeface = android.graphics.Typeface.DEFAULT_BOLD
+            paint.textAlign = Paint.Align.CENTER
+            val total = paint.measureText(text)
+            val cycleMs = lineDuration.coerceIn(1_200L, 4_200L)
+            val cycle = (positionMs - line.timeMs).mod(cycleMs)
+            val band = cx - total / 2f - dp(46f) + (cycle.toFloat() / cycleMs) * (total + dp(92f))
+            val save = c.save()
+            c.clipRect(band - dp(26f), baseline - size * 1.25f, band + dp(26f), baseline + size * .35f)
+            paint.style = Paint.Style.FILL
+            paint.alpha = 255
+            paint.clearShadowLayer()
+            paint.shader = LinearGradient(band - dp(28f), 0f, band + dp(28f), 0f,
+                intArrayOf(Color.TRANSPARENT, withAlpha(palette.accent, 120f),
+                    0xF2FFFFFF.toInt(), withAlpha(palette.accent, 120f), Color.TRANSPARENT),
+                floatArrayOf(0f, .22f, .5f, .78f, 1f), Shader.TileMode.CLAMP)
+            c.drawText(text, cx, baseline, paint)
+            paint.shader = null
+            paint.color = withAlpha(palette.accent, 150f)
+            c.drawCircle(band - dp(16f), baseline - size * .55f, dp(1.6f), paint)
+            c.drawCircle(band + dp(20f), baseline - size * .08f, dp(1.1f), paint)
+            drawCharSpark(c, palette, band, baseline - size * .46f, cycle * .01f, .55f)
+            c.restoreToCount(save)
+            paint.alpha = 255
+        }
+
+        private fun drawGlitch(c: Canvas, text: String, cx: Float, baseline: Float, size: Float,
+                               palette: ThemeUi.Palette, elapsed: Long, lineDuration: Long) {
+            val enter = (elapsed / (lineDuration * .18f).coerceIn(260f, 720f)).coerceIn(0f, 1f)
+            val exit = exitProgress(elapsed, lineDuration)
+            val frame = pcmClock.nowNs() / (55_000_000L - (audioEnergy() * 18_000L).toLong())
+            val jitter = ((frame * 37) % 7).toFloat() * .5f
+            val save0 = c.save()
+            c.translate((1f - enter) * jitter * dp(4f) + exit * jitter * dp(3f), 0f)
+            drawStatic(c, text, cx, baseline, size, palette.text,
+                (245 * enter * (1f - exit)).toInt(), shadow = palette.accent)
+            paint.textSize = size
+            paint.typeface = android.graphics.Typeface.DEFAULT_BOLD
+            paint.textAlign = Paint.Align.CENTER
+            paint.style = Paint.Style.FILL
+            paint.shader = null
+            paint.clearShadowLayer()
+            paint.color = Color.rgb(255, 64, 96)
+            paint.alpha = ((72 + (frame % 5) * 8) * enter * (1f - exit)).toInt().coerceIn(0, 120)
+            c.drawText(text, cx - dp(1.5f) - dp(jitter), baseline + dp(.8f), paint)
+            paint.color = Color.rgb(64, 210, 255)
+            paint.alpha = ((68 + (frame % 4) * 9) * enter * (1f - exit)).toInt().coerceIn(0, 120)
+            c.drawText(text, cx + dp(1.5f) + dp(jitter), baseline - dp(.8f), paint)
+            for (slice in 0 until 3) {
+                if ((frame + slice) % 7L != 0L) continue
+                val sliceTop = baseline - size * (.22f + slice * .18f)
+                val sliceOffset = ((frame * 13 + slice * 17) % 9 - 4) * dp(.8f)
+                val save = c.save()
+                c.clipRect(cx - width / 2f, sliceTop, cx + width / 2f, sliceTop + size * .32f)
+                paint.color = if (slice % 2 == 0) Color.WHITE else palette.accent
+                paint.alpha = (205 * (1f - exit)).toInt()
+                c.drawText(text, cx + sliceOffset, baseline, paint)
+                c.restoreToCount(save)
+            }
+            c.restoreToCount(save0)
+            if (frame % 4L == 0L) {
+                paint.color = withAlpha(palette.accent, 55f * (1f - exit))
+                val scanY = baseline - size * (((frame * 11) % 17) / 17f)
+                c.drawRect(cx - width / 2f, scanY, cx + width / 2f, scanY + dp(1f), paint)
+            }
+        }
+
+        private fun drawConverge(c: Canvas, text: String, cx: Float, baseline: Float, size: Float,
+                                 palette: ThemeUi.Palette, elapsed: Long, lineDuration: Long) {
+            val (stagger, duration) = charTiming(lineDuration, text.length, .7f)
+            val exit = exitProgress(elapsed, lineDuration)
+            forEachChar(text, cx, size) { index, ch, left, width ->
+                val progress = easeOut(((elapsed - index * stagger).toFloat() / duration).coerceIn(0f, 1f))
+                if (progress <= 0f) return@forEachChar
+                val angle = index * 2.399f
+                val distance = (1f - progress) * dp(72f) + exit * dp(96f)
+                for (trail in 3 downTo 1) {
+                    prepareCharPaint(palette.accent, (48 * progress * (1f - exit) / trail).toInt())
+                    c.drawText(ch, left + cos(angle) * distance * (1f + trail * .25f),
+                        baseline + sin(angle) * distance * .6f * (1f + trail * .25f), paint)
+                }
+                prepareCharPaint(palette.text, (255 * progress * (1f - exit)).toInt())
+                paint.setShadowLayer(dp(8f), 0f, 0f, palette.accent)
+                c.drawText(ch, left + cos(angle) * distance, baseline + sin(angle) * distance * .6f, paint)
+                drawCharSpark(c, palette, left + width / 2f, baseline - size * .45f,
+                    angle + progress * TWO_PI, (1f - progress) * .8f)
+            }
+        }
+
+        private fun drawElastic(c: Canvas, text: String, cx: Float, baseline: Float, size: Float,
+                                palette: ThemeUi.Palette, elapsed: Long, lineDuration: Long) {
+            val introMs = (lineDuration * .24f).coerceIn(420f, 900f)
+            val progress = (elapsed / introMs).coerceIn(0f, 1f)
+            val exit = exitProgress(elapsed, lineDuration)
+            val scale = if (progress >= 1f) 1f else elasticOut(progress)
+            if (progress < .85f) {
+                paint.style = Paint.Style.STROKE
+                paint.shader = null
+                paint.strokeWidth = dp(1.4f)
+                paint.color = palette.accent
+                paint.alpha = ((1f - progress / .85f) * 110).toInt()
+                paint.clearShadowLayer()
+                c.drawCircle(cx, baseline - size * .35f, size * (1.4f + progress * 2.6f), paint)
+                paint.style = Paint.Style.FILL
+            }
+            paint.textSize = size * scale
+            paint.typeface = android.graphics.Typeface.DEFAULT_BOLD
+            paint.textAlign = Paint.Align.CENTER
+            paint.style = Paint.Style.FILL
+            paint.color = palette.text
+            paint.alpha = (255 * (1f - exit)).toInt()
+            paint.setShadowLayer(dp(10f), 0f, 0f, palette.accent)
+            val save = c.save()
+            c.scale(scale * (1f - .35f * exit), scale * (1f - .35f * exit), cx, baseline - size * .35f)
+            c.translate(exit * dp(42f), 0f)
+            c.drawText(text, cx, baseline, paint)
+            c.restoreToCount(save)
+            if (exit > 0f) drawCharSpark(c, palette, cx, baseline - size * .45f, exit * TWO_PI, exit)
+        }
+
+        private fun drawKaraoke(c: Canvas, text: String, cx: Float, baseline: Float, size: Float,
+                                palette: ThemeUi.Palette, line: LyricLine, lineDuration: Long) {
+            drawStatic(c, text, cx, baseline, size, palette.sub, 230)
+            val progress = ((positionMs - line.timeMs).toFloat() / lineDuration).coerceIn(0f, 1f)
+            if (progress <= 0f) return
+            paint.textSize = size
+            paint.typeface = android.graphics.Typeface.DEFAULT_BOLD
+            paint.textAlign = Paint.Align.CENTER
+            val total = paint.measureText(text)
+            val left = cx - total / 2f
+            val save = c.save()
+            c.clipRect(left, baseline - size * 1.15f, left + total * progress, baseline + size * .35f)
+            paint.style = Paint.Style.FILL
+            paint.alpha = 255
+            paint.clearShadowLayer()
+            paint.shader = LinearGradient(left, 0f, left + total, 0f,
+                intArrayOf(palette.accent, withAlpha(palette.text, 235f), palette.accent),
+                floatArrayOf(0f, .5f, 1f), Shader.TileMode.CLAMP)
+            c.drawText(text, cx, baseline, paint)
+            paint.shader = null
+            c.restoreToCount(save)
+            val edge = left + total * progress
+            paint.color = withAlpha(palette.accent, 150f)
+            paint.alpha = 255
+            paint.setShadowLayer(dp(8f), 0f, 0f, palette.accent)
+            c.drawRect(edge - dp(1f), baseline - size * .9f, edge + dp(1f), baseline + size * .25f, paint)
+            paint.clearShadowLayer()
+            paint.color = withAlpha(palette.accent, 72f)
+            c.drawRect(left, baseline + size * .5f, edge, baseline + size * .58f, paint)
+        }
+
+        private fun exitProgress(elapsed: Long, lineDuration: Long): Float {
+            val tail = min(420L, (lineDuration / 3).coerceAtLeast(180L))
+            return ((elapsed - (lineDuration - tail)).toFloat() / tail).coerceIn(0f, 1f)
+        }
+
+        private fun drawSnake(c: Canvas, text: String, cx: Float, baseline: Float, size: Float,
+                              palette: ThemeUi.Palette, elapsed: Long, lineDuration: Long) {
+            val (stagger, charDuration) = charTiming(lineDuration, text.length, .74f)
+            val headIndex = text.indices.lastOrNull {
+                ((elapsed - it * stagger).toFloat() / charDuration).coerceIn(0f, 1f) > 0f
+            } ?: return
+            forEachChar(text, cx, size) { index, ch, left, width ->
+                val appear = easeOut(((elapsed - index * stagger).toFloat() / charDuration).coerceIn(0f, 1f))
+                if (appear <= 0f) return@forEachChar
+                val exit = exitProgress(elapsed, lineDuration)
+                val wave = sin(index * .78f + elapsed * .006f) * size * .42f
+                val x = left - (1f - appear) * dp(46f) + exit * dp(78f)
+                val y = baseline + (1f - appear) * wave + exit * sin(index * 1.31f) * dp(18f)
+                val alpha = (255f * appear * (1f - exit)).toInt().coerceIn(0, 255)
+                if (alpha <= 0) return@forEachChar
+                val scale = (.72f + .28f * appear) * (1f - .34f * exit)
+                prepareCharPaint(palette.text, alpha)
+                paint.setShadowLayer(dp(7f), 0f, 0f, palette.accent)
+                val save = c.save()
+                c.scale(scale, scale, x + width / 2f, y)
+                c.drawText(ch, x, y, paint)
+                c.restoreToCount(save)
+                if (index == headIndex) {
+                    val headX = x + width + dp(2f)
+                    val headY = y - size * .3f
+                    paint.style = Paint.Style.FILL
+                    paint.shader = null
+                    paint.clearShadowLayer()
+                    paint.color = withAlpha(palette.accent, (190f * (1f - exit)).toInt().toFloat())
+                    c.drawCircle(headX, headY, dp(2.8f), paint)
+                    paint.style = Paint.Style.STROKE
+                    paint.strokeWidth = dp(1.1f)
+                    paint.color = withAlpha(palette.accent, (90f * (1f - exit)).toInt().toFloat())
+                    c.drawCircle(headX, headY, dp(5.4f), paint)
+                    paint.style = Paint.Style.FILL
+                }
+            }
+        }
+
+        private fun drawRain(c: Canvas, text: String, cx: Float, baseline: Float, size: Float,
+                             palette: ThemeUi.Palette, elapsed: Long, lineDuration: Long) {
+            forEachChar(text, cx, size) { index, ch, left, width ->
+                val appear = easeOut(((elapsed - index * 26L) / 380f).coerceIn(0f, 1f))
+                if (appear <= 0f) return@forEachChar
+                val exit = exitProgress(elapsed, lineDuration)
+                val y = baseline - (1f - appear) * size * 2.2f + exit * size * 2.4f
+                val alpha = (255f * appear * (1f - exit)).toInt().coerceIn(0, 255)
+                if (alpha <= 0) return@forEachChar
+                prepareCharPaint(palette.text, alpha)
+                paint.setShadowLayer(dp(7f), 0f, 0f, palette.accent)
+                if (appear < .96f) {
+                    paint.style = Paint.Style.STROKE
+                    paint.shader = null
+                    paint.strokeWidth = dp(1f)
+                    paint.color = withAlpha(palette.accent, (70f * appear * (1f - exit)).toInt().toFloat())
+                    c.drawLine(left + width / 2f, y - size * 1.1f, left + width / 2f, y - size * .1f, paint)
+                    paint.style = Paint.Style.FILL
+                    prepareCharPaint(palette.text, alpha)
+                }
+                c.drawText(ch, left, y, paint)
+                if (appear > .82f && exit <= 0f) {
+                    val splash = (appear - .82f) / .18f
+                    paint.style = Paint.Style.STROKE
+                    paint.shader = null
+                    paint.clearShadowLayer()
+                    paint.strokeWidth = dp(1f)
+                    paint.color = withAlpha(palette.accent, ((1f - splash) * 80f).toInt().toFloat())
+                    val centerX = left + width / 2f
+                    c.drawOval(centerX - size * (.25f + splash * .5f), baseline + size * .28f,
+                        centerX + size * (.25f + splash * .5f), baseline + size * .44f, paint)
+                    paint.style = Paint.Style.FILL
+                }
+            }
+        }
+
+        private fun drawBurst(c: Canvas, text: String, cx: Float, baseline: Float, size: Float,
+                              palette: ThemeUi.Palette, elapsed: Long, lineDuration: Long) {
+            forEachChar(text, cx, size) { index, ch, left, width ->
+                val appear = easeOut(((elapsed - index * 24L) / 420f).coerceIn(0f, 1f))
+                if (appear <= 0f) return@forEachChar
+                val exit = exitProgress(elapsed, lineDuration)
+                val angle = index * 2.399f
+                val distance = (1f - appear) * dp(54f) + exit * dp(92f)
+                val x = left + cos(angle) * distance
+                val y = baseline + sin(angle) * distance * .56f
+                val alpha = (255f * appear * (1f - exit)).toInt().coerceIn(0, 255)
+                if (alpha <= 0) return@forEachChar
+                prepareCharPaint(palette.text, alpha)
+                paint.setShadowLayer(dp(8f), 0f, 0f, palette.accent)
+                paint.textAlign = Paint.Align.LEFT
+                val rotate = (1f - appear) * -34f + exit * 46f
+                val save = c.save()
+                c.translate(x + width / 2f, y)
+                c.rotate(rotate)
+                c.drawText(ch, -width / 2f, 0f, paint)
+                c.restoreToCount(save)
+                paint.style = Paint.Style.FILL
+                paint.shader = null
+                paint.clearShadowLayer()
+                for (spark in 1..2) {
+                    paint.color = withAlpha(palette.accent, (68f * appear * (1f - exit) / spark).toInt().toFloat())
+                    c.drawCircle(x + width / 2f - cos(angle) * dp(5f + spark * 4f),
+                        y - sin(angle) * dp(3f + spark * 2f), dp(1.2f), paint)
+                }
+            }
+        }
+
+        private fun drawFlip(c: Canvas, text: String, cx: Float, baseline: Float, size: Float,
+                             palette: ThemeUi.Palette, elapsed: Long, lineDuration: Long) {
+            val centerY = baseline - size * .35f
+            forEachChar(text, cx, size) { index, ch, left, width ->
+                val appear = easeOut(((elapsed - index * 30L) / 460f).coerceIn(0f, 1f))
+                if (appear <= 0f) return@forEachChar
+                val exit = exitProgress(elapsed, lineDuration)
+                val alpha = (255f * appear * (1f - exit)).toInt().coerceIn(0, 255)
+                if (alpha <= 0) return@forEachChar
+                val charCx = left + width / 2f
+                val angle = (1f - appear) * -90f + exit * 90f
+                camera.save()
+                camera.rotateX(angle)
+                camera.rotateY((if (index % 2 == 0) 1f else -1f) * (1f - appear) * 10f)
+                camera.getMatrix(cameraMatrix)
+                camera.restore()
+                cameraMatrix.preTranslate(-charCx, -centerY)
+                cameraMatrix.postTranslate(charCx, centerY)
+                prepareCharPaint(palette.text, alpha)
+                paint.textAlign = Paint.Align.CENTER
+                paint.setShadowLayer(dp(8f), 0f, 0f, palette.accent)
+                val save = c.save()
+                c.concat(cameraMatrix)
+                c.drawText(ch, charCx, baseline, paint)
+                c.restoreToCount(save)
+            }
+        }
+
+        private fun drawRipple(c: Canvas, text: String, cx: Float, baseline: Float, size: Float,
+                               palette: ThemeUi.Palette, elapsed: Long, lineDuration: Long) {
+            forEachChar(text, cx, size) { index, ch, left, width ->
+                val appear = easeOut(((elapsed - index * 24L) / 420f).coerceIn(0f, 1f))
+                if (appear <= 0f) return@forEachChar
+                val exit = exitProgress(elapsed, lineDuration)
+                val alpha = (255f * appear * (1f - exit)).toInt().coerceIn(0, 255)
+                if (alpha <= 0) return@forEachChar
+                val charCx = left + width / 2f
+                val charCy = baseline - size * .32f
+                paint.style = Paint.Style.STROKE
+                paint.shader = null
+                paint.clearShadowLayer()
+                paint.strokeWidth = dp(1f)
+                paint.color = withAlpha(palette.accent, ((1f - appear) * 95f).toInt().toFloat())
+                c.drawCircle(charCx, charCy, size * (.25f + appear * 1.15f), paint)
+                paint.color = withAlpha(palette.accent, ((1f - exit) * 72f).toInt().toFloat())
+                c.drawCircle(charCx, charCy, size * (.4f + exit * 1.5f), paint)
+                paint.style = Paint.Style.FILL
+                val scale = (.2f + .8f * appear) * (1f - .55f * exit)
+                prepareCharPaint(palette.text, alpha)
+                paint.textAlign = Paint.Align.LEFT
+                paint.setShadowLayer(dp(7f), 0f, 0f, palette.accent)
+                val save = c.save()
+                c.scale(scale, scale, charCx, charCy)
+                c.drawText(ch, left, baseline, paint)
+                c.restoreToCount(save)
+            }
+        }
+
+        private fun easeOut(value: Float): Float = 1f - (1f - value) * (1f - value)
+
+        private fun elasticOut(value: Float): Float {
+            if (value <= 0f) return 0f
+            if (value >= 1f) return 1f
+            val c = (2f * PI.toFloat()) / 3f
+            return (2f.pow(-10f * value) * sin((value * 10f - .75f) * c) + 1f)
+        }
+
+        private companion object {
+            const val EFFECT_TYPEWRITER = 0
+            const val EFFECT_FADE = 1
+            const val EFFECT_FLY = 2
+            const val EFFECT_ROTATE3D = 3
+            const val EFFECT_NEON = 4
+            const val EFFECT_SHOCKWAVE = 5
+            const val EFFECT_BOUNCE = 6
+            const val EFFECT_SHINE = 7
+            const val EFFECT_GLITCH = 8
+            const val EFFECT_CONVERGE = 9
+            const val EFFECT_ELASTIC = 10
+            const val EFFECT_KARAOKE = 11
+            const val EFFECT_SNAKE = 12
+            const val EFFECT_RAIN = 13
+            const val EFFECT_BURST = 14
+            const val EFFECT_FLIP = 15
+            const val EFFECT_RIPPLE = 16
+            const val EFFECT_COUNT = 17
+            const val TWO_PI = 6.2831855f
         }
     }
 }

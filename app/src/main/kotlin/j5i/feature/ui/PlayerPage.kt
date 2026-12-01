@@ -27,6 +27,7 @@ import j5i.spatial8d.feature.source.ensureRadioArt
 import j5i.spatial8d.feature.source.importedStations
 import j5i.spatial8d.ui.ThemeUi
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 /**
  * 独立播放页：媒体区（专辑/歌手/歌词）、快捷入口、标题进度、播放控制与底部四项固定功能。
@@ -50,6 +51,7 @@ internal class PlayerPage(private val activity: MainActivity) {
     private val footer: LinearLayout
     private val albumTab = TextView(activity)
     private val artistTab = TextView(activity)
+    private val visualTab = TextView(activity)
     private val lyricsTab = TextView(activity)
     private val mediaHost = FrameLayout(activity)
     private val albumFrame: SquareFrame
@@ -59,6 +61,7 @@ internal class PlayerPage(private val activity: MainActivity) {
     private val artistImageNext = ImageView(activity)
     private val albumPlaceholder: LinearLayout
     private val artistPlaceholder: LinearLayout
+    private val visualHost = FrameLayout(activity)
     private val lyricsHost = FrameLayout(activity)
     private val liveCaption = ThemeUi.text(activity, "", 16f, activity.palette).apply {
         gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
@@ -319,12 +322,13 @@ internal class PlayerPage(private val activity: MainActivity) {
             activity.palette, bold = true).apply {
             gravity = Gravity.CENTER
         }, LinearLayout.LayoutParams(0, -2, 1f))
-        topBar.addView(iconButton(R.drawable.ic_more_vertical, activity.t("player.more"), action = {
-            activity.showMiniPlayerMoreSheet()
-        }).apply { rotation = 90f })
+        // 右侧留出与关闭按钮等宽的占位，保证标题仍在整行居中。
+        topBar.addView(View(activity), LinearLayout.LayoutParams(
+            ThemeUi.dp(activity, 38f), 1
+        ))
         root.addView(topBar)
 
-        listOf(albumTab, artistTab, lyricsTab).forEachIndexed { index, tab ->
+        listOf(albumTab, artistTab, visualTab, lyricsTab).forEachIndexed { index, tab ->
             tab.textSize = 9.5f
             tab.gravity = Gravity.CENTER
             tab.includeFontPadding = false
@@ -336,6 +340,7 @@ internal class PlayerPage(private val activity: MainActivity) {
         }
         albumTab.text = activity.t("player.tab.album")
         artistTab.text = activity.t("player.tab.artist")
+        visualTab.text = activity.t("visualizer")
         lyricsTab.text = activity.t("lyrics")
 
         val content = LinearLayout(activity).apply {
@@ -377,6 +382,10 @@ internal class PlayerPage(private val activity: MainActivity) {
             if (activity.isLive) false else { activity.showArtistImageSheet(); true }
         }
         mediaHost.addView(artistFrame, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+
+        visualHost.background = ThemeUi.bgDrawable(activity, activity.palette.surfaceAlt, 16f)
+        visualHost.clipToOutline = true
+        mediaHost.addView(visualHost, FrameLayout.LayoutParams(-1, -1))
 
         lyricsHost.background = ThemeUi.bgDrawable(activity, activity.palette.surfaceAlt, 16f)
         lyricsHost.clipToOutline = true
@@ -505,7 +514,8 @@ internal class PlayerPage(private val activity: MainActivity) {
         val transport = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            setPadding(0, ThemeUi.dp(activity, 3f), 0, 0)
+            // 上下留出等距空间，避免播放键与底部操作栏贴在一起。
+            setPadding(0, ThemeUi.space(activity, 8f), 0, ThemeUi.space(activity, 10f))
         }
         transport.addView(iconButton(R.drawable.ic_prev, activity.t("previous"),
             { activity.previous() }, 38f, null).apply {
@@ -531,7 +541,31 @@ internal class PlayerPage(private val activity: MainActivity) {
             setPadding(ThemeUi.dp(activity, 10f), ThemeUi.dp(activity, 10f),
                 ThemeUi.dp(activity, 10f), ThemeUi.dp(activity, 10f))
         })
-        content.addView(transport)
+
+        // 更多按钮并入播放控制行，中心与底部歌曲列表按钮对齐。
+        val moreButton = iconButton(R.drawable.ic_more_vertical, activity.t("player.more"),
+            action = { activity.showMiniPlayerMoreSheet() }, background = null).apply { rotation = 90f }
+        val transportHost = FrameLayout(activity).apply {
+            // 播放控制始终整组居中；更多按钮独立叠加在右侧，不参与居中排版。
+            addView(transport, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+            addView(moreButton, FrameLayout.LayoutParams(
+                ThemeUi.dp(activity, 38f), ThemeUi.dp(activity, 38f),
+                Gravity.END or Gravity.CENTER_VERTICAL
+            ))
+            addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
+                val inset = ThemeUi.space(activity, 9f)
+                val gap = ThemeUi.space(activity, 4f)
+                val cell = (view.width - 2 * inset - 4 * gap) / 5f
+                val margin = (inset + cell / 2f - ThemeUi.dp(activity, 19f))
+                    .roundToInt().coerceAtLeast(0)
+                val lp = moreButton.layoutParams as FrameLayout.LayoutParams
+                if (lp.rightMargin != margin) {
+                    lp.rightMargin = margin
+                    moreButton.requestLayout()
+                }
+            }
+        }
+        content.addView(transportHost)
         root.addView(content)
 
         footer.addView(View(activity).apply { setBackgroundColor(activity.palette.divider) },
@@ -579,7 +613,7 @@ internal class PlayerPage(private val activity: MainActivity) {
     }
 
     private fun applyTabStyles() {
-        val tabs = listOf(albumTab, artistTab, lyricsTab)
+        val tabs = listOf(albumTab, artistTab, visualTab, lyricsTab)
         tabs.forEachIndexed { index, tab ->
             val active = index == mediaTab
             tab.background = if (active) {
@@ -593,17 +627,20 @@ internal class PlayerPage(private val activity: MainActivity) {
     }
 
     private fun selectTab(index: Int) {
-        mediaTab = ((index % 3) + 3) % 3
+        mediaTab = ((index % 4) + 4) % 4
         applyTabStyles()
-        albumFrame.visibility = if (!activity.isLive && index == 0) View.VISIBLE else View.GONE
-        artistFrame.visibility = if (!activity.isLive && index == 1) View.VISIBLE else View.GONE
-        lyricsHost.visibility = if (!activity.isLive && index == 2) View.VISIBLE else View.GONE
-        if (!activity.isLive && index == 2) activity.attachLyricsView(lyricsHost)
-        if (index == 1) scheduleArtistCarousel() else stopArtistCarousel()
+        albumFrame.visibility = if (!activity.isLive && mediaTab == 0) View.VISIBLE else View.GONE
+        artistFrame.visibility = if (!activity.isLive && mediaTab == 1) View.VISIBLE else View.GONE
+        visualHost.visibility = if (!activity.isLive && mediaTab == 2) View.VISIBLE else View.GONE
+        lyricsHost.visibility = if (!activity.isLive && mediaTab == 3) View.VISIBLE else View.GONE
+        if (!activity.isLive && mediaTab == 2) activity.attachVisualizerView(visualHost)
+        else activity.detachVisualizer()
+        if (!activity.isLive && mediaTab == 3) activity.attachLyricsView(lyricsHost)
+        if (mediaTab == 1) scheduleArtistCarousel() else stopArtistCarousel()
         refreshImageMotion()
     }
 
-    internal fun selectLyricsTab() = selectTab(2)
+    internal fun selectLyricsTab() = selectTab(3)
 
     private fun installMediaSwipe(view: View) {
         view.setOnTouchListener { _, event ->
@@ -631,16 +668,21 @@ internal class PlayerPage(private val activity: MainActivity) {
         tabHost.visibility = if (live) View.GONE else View.VISIBLE
         albumFrame.visibility = if (live || mediaTab == 0) View.VISIBLE else View.GONE
         artistFrame.visibility = if (!live && mediaTab == 1) View.VISIBLE else View.GONE
-        lyricsHost.visibility = if (!live && mediaTab == 2) View.VISIBLE else View.GONE
+        visualHost.visibility = if (!live && mediaTab == 2) View.VISIBLE else View.GONE
+        lyricsHost.visibility = if (!live && mediaTab == 3) View.VISIBLE else View.GONE
         liveCaption.visibility = if (live) View.VISIBLE else View.GONE
         dualButton.visibility = if (live) View.GONE else View.VISIBLE
         motionButton.visibility = if (live) View.GONE else View.VISIBLE
         if (live) {
             detachLyrics()
+            activity.detachVisualizer()
             liveCaption.text = activity.asrTranscript.takeIf { it.isNotBlank() }
                 ?: activity.t("ui.radio.processing")
         }
-        if (!live && root.visibility == View.VISIBLE && mediaTab == 2 && activity.lyricsFullscreenDialog?.isShowing != true) {
+        if (!live && root.visibility == View.VISIBLE && mediaTab == 2) {
+            activity.attachVisualizerView(visualHost)
+        }
+        if (!live && root.visibility == View.VISIBLE && mediaTab == 3 && activity.lyricsFullscreenDialog?.isShowing != true) {
             activity.attachLyricsView(lyricsHost)
         }
         val player = activity.service?.player?.takeUnless { live }
@@ -804,6 +846,7 @@ internal class PlayerPage(private val activity: MainActivity) {
     }
 
     internal fun containsLyrics(view: View): Boolean = view.parent === lyricsHost
+    internal fun containsVisualizer(view: View): Boolean = view.parent === visualHost
 
     private fun canRunArtistCarousel(): Boolean =
         !activity.isLive && root.visibility == View.VISIBLE && mediaTab == 1 && activity.pageActive && artistPaths.size > 1

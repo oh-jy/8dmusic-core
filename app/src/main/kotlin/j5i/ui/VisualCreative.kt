@@ -11,7 +11,9 @@ internal data class VisualCreative(val hue: Int = 0, val overlay: Int = 0, val w
     val backgroundBlur: Int = 0, val outroText: String = "", val outroMotif: Int = 3, val outroDuration: Int = 2,
     val outroMotifs: Int = when (outroMotif) { 1 -> 1; 2 -> 2; else -> 7 },
     val randomVisual: Boolean = false, val randomMinSeconds: Int = 5, val randomMaxSeconds: Int = 10,
-    val randomModes: List<Int> = listOf(0) + exclusiveVisualModes.map { it.second }.filter { it != 39 }) {
+    val randomModes: List<Int> = listOf(0) + exclusiveVisualModes.map { it.second }.filter { it != 39 },
+    val lyricVisible: Boolean = true, val lyricLines: Int = 1,
+    val lyricOffset: Int = 0, val lyricEffect: Int = 0, val lyricFontSize: Int = 100) {
     fun encode(): String = JSONObject().put("version", 1).put("hue", hue).put("overlay", overlay)
         .put("watermark", watermark).put("backgroundAlpha", backgroundAlpha).put("density", density)
         .put("brightness", brightness).put("watermarkPosition", watermarkPosition).put("intensity", intensity)
@@ -19,6 +21,9 @@ internal data class VisualCreative(val hue: Int = 0, val overlay: Int = 0, val w
         .put("outroText", outroText).put("outroMotif", outroMotif).put("outroDuration", outroDuration).put("outroMotifs", outroMotifs)
         .put("randomVisual", randomVisual).put("randomMinSeconds", randomMinSeconds).put("randomMaxSeconds", randomMaxSeconds)
         .put("randomModes", JSONArray(randomModes))
+        .put("lyricVisible", lyricVisible).put("lyricLines", lyricLines)
+        .put("lyricOffset", lyricOffset).put("lyricEffect", lyricEffect)
+        .put("lyricFontSize", lyricFontSize)
         .apply { mode?.let { put("mode", it) } }.toString()
 
     companion object {
@@ -44,15 +49,23 @@ internal data class VisualCreative(val hue: Int = 0, val overlay: Int = 0, val w
             val randomArray = json.optJSONArray("randomModes")
             val randomModes = if (randomArray == null) listOf(0) + exclusiveVisualModes.map { it.second }.filter { it != 39 }
                 else (0 until randomArray.length()).map { randomArray.getInt(it) }
+            val lyricVisible = json.optBoolean("lyricVisible", true)
+            val lyricLines = json.optInt("lyricLines", 1)
+            val lyricOffset = json.optInt("lyricOffset", 0)
+            val lyricEffect = json.optInt("lyricEffect", 0)
+            val lyricFontSize = json.optInt("lyricFontSize", 100)
             require(hue in 0..359 && overlay in listOf(0, 18, 19, 30))
             require(mode == null || mode == 0 || mode == SPATIAL_CURVE_MODE || exclusiveVisualModes.any { it.second == mode })
             require(backgroundAlpha in 0..100 && density in 25..200 && brightness in 25..150 && watermarkPosition in 0..3 && intensity in 25..200 &&
                 backgroundBlur in 0..24 && outroMotif in 1..3 && outroDuration in 1..5 && outroMotifs in 1..31)
             require(randomMinSeconds in 1..60 && randomMaxSeconds in randomMinSeconds..60 && randomModes.isNotEmpty() &&
                 randomModes.distinct().size == randomModes.size && randomModes.all { it == 0 || exclusiveVisualModes.any { mode -> mode.second == it } })
+            require(lyricLines in listOf(1, 3) && lyricOffset in -2000..2000 &&
+                lyricEffect in 0..16 && lyricFontSize in 50..200)
             return VisualCreative(hue, overlay, json.optBoolean("watermark", false), mode, backgroundAlpha, density,
                 brightness, watermarkPosition, intensity, json.optBoolean("backgroundMask", false), watermarkText, backgroundBlur,
-                outroText, outroMotif, outroDuration, outroMotifs, json.optBoolean("randomVisual", false), randomMinSeconds, randomMaxSeconds, randomModes)
+                outroText, outroMotif, outroDuration, outroMotifs, json.optBoolean("randomVisual", false), randomMinSeconds,
+                randomMaxSeconds, randomModes, lyricVisible, lyricLines, lyricOffset, lyricEffect, lyricFontSize)
         }
     }
 }

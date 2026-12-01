@@ -168,7 +168,9 @@ internal fun MainActivity.showDrivingMode() {
                 (visualizerView.parent as? ViewGroup)?.removeView(visualizerView)
                 restoreFullscreenHost(visualizerView)
                 visualizerView.drivingLyrics = false
-                visualizerView.visibility = if (curvePanel != 4) View.VISIBLE else View.GONE
+                val embedded = visualizerInPlayer()
+                visualizerView.compact = !embedded
+                visualizerView.visibility = if (embedded || curvePanel != 4) View.VISIBLE else View.GONE
                 visualizerView.restoreVisualState(previousVisualState)
                 rememberCurrentFullscreenHost(visualizerView)
                 drivingView = null

@@ -42,4 +42,28 @@ class LyricsCandidateTest {
         assertEquals("周杰伦", candidates.single().artistName)
         assertTrue(candidates.single().synced)
     }
+
+    @Test
+    fun parsesKugouSongSearchFallbackAsHashLyricsCandidate() {
+        val candidates = Lyrics.parseKugouSongCandidates(org.json.JSONArray("""
+            [
+              {
+                "SongName": "<em>晴天</em>",
+                "SingerName": "<em>周杰伦</em>",
+                "FileHash": "B3A52A7A958BF0AED0EBFBA2E9A818B7",
+                "Duration": 269,
+                "Audioid": 20505418
+              }
+            ]
+        """))
+
+        assertEquals(1, candidates.size)
+        assertEquals("晴天", candidates.single().trackName)
+        assertEquals("周杰伦", candidates.single().artistName)
+        assertEquals(269.0, candidates.single().durationSeconds)
+        assertEquals(
+            "hash|B3A52A7A958BF0AED0EBFBA2E9A818B7|269000",
+            java.net.URLDecoder.decode(candidates.single().query, "UTF-8")
+        )
+    }
 }
