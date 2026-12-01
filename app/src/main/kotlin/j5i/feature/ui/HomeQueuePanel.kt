@@ -1,6 +1,9 @@
 package j5i.spatial8d.feature.ui
 
 import android.graphics.Color
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
@@ -12,6 +15,7 @@ import j5i.spatial8d.data.MusicItem
 import j5i.spatial8d.feature.playback.load
 import j5i.spatial8d.feature.playback.showPlaylist
 import j5i.spatial8d.feature.source.openOnlineSearch
+import j5i.spatial8d.feature.ui.hasAudioPermission
 import j5i.spatial8d.ui.PlaylistDialog
 import j5i.spatial8d.ui.ThemeUi
 
@@ -177,14 +181,43 @@ internal class HomeQueuePanel(private val activity: MainActivity) {
         listBody.removeAllViews()
         currentRow = null
         if (sourceSongs.isEmpty()) {
-            listBody.addView(ThemeUi.text(activity, activity.t("playlist.empty.library"), 11f,
-                activity.palette, role = ThemeUi.ROLE_SUB).apply {
+            val noPermission = !activity.hasAudioPermission()
+            listBody.addView(LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
                 setPadding(
-                    ThemeUi.dp(activity, 12f), ThemeUi.dp(activity, 28f),
-                    ThemeUi.dp(activity, 12f), ThemeUi.dp(activity, 28f)
+                    ThemeUi.dp(activity, 12f), ThemeUi.dp(activity, 24f),
+                    ThemeUi.dp(activity, 12f), ThemeUi.dp(activity, 24f)
                 )
-            })
+                addView(ThemeUi.text(activity,
+                    activity.t(if (noPermission) "playlist.permission" else "playlist.empty.library"),
+                    11f, activity.palette, bold = noPermission, role = ThemeUi.ROLE_SUB).apply {
+                    gravity = Gravity.CENTER
+                })
+                if (noPermission) {
+                    addView(ThemeUi.text(activity, activity.t("playlist.permission.hint"),
+                        10f, activity.palette, role = ThemeUi.ROLE_SUB).apply {
+                        gravity = Gravity.CENTER
+                        setPadding(0, ThemeUi.dp(activity, 6f), 0, 0)
+                    })
+                    addView(ThemeUi.row(activity, Gravity.CENTER).apply {
+                        addView(ThemeUi.button(activity, activity.palette,
+                            activity.t("playlist.permission.retry"), ThemeUi.ROLE_ACCENT, 36f).apply {
+                            setOnClickListener { activity.scanMusic() }
+                        }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = ThemeUi.dp(activity, 8f) })
+                        addView(ThemeUi.button(activity, activity.palette,
+                            activity.t("playlist.permission.settings"), ThemeUi.ROLE_CONTROL, 36f).apply {
+                            setOnClickListener {
+                                activity.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                    Uri.parse("package:${activity.packageName}")))
+                            }
+                        }, LinearLayout.LayoutParams(-2, -2).apply {
+                            topMargin = ThemeUi.dp(activity, 8f)
+                            leftMargin = ThemeUi.dp(activity, 6f)
+                        })
+                    })
+                }
+            }, LinearLayout.LayoutParams(-1, -2))
             return
         }
         sourceSongs.forEachIndexed { index, item ->
