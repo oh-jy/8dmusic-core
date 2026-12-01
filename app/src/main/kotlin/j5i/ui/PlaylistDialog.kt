@@ -53,7 +53,8 @@ class PlaylistDialog(
     private lateinit var tabs: LinearLayout
     private lateinit var count: TextView
     private lateinit var status: TextView
-    private lateinit var sortButton: Button
+    private lateinit var sortButton: TextView
+    private lateinit var orderButton: TextView
     private lateinit var locate: TextView
     private lateinit var search: EditText
     private lateinit var filterArea: LinearLayout
@@ -190,8 +191,11 @@ class PlaylistDialog(
                 layoutParams = LinearLayout.LayoutParams(-1, -2)
             })
         }
-        sortButton = actionChip("${t("playlist.sort")} ⌄") { showSortOptions() }.apply {
-            setSingleLine()
+        sortButton = textAction("${t("sort.${store.sort}")} ⌄") { showSortOptions() }
+        // 升降序对全部排序方式共用，固定在列表头部，不再作为排序菜单里的选项。
+        orderButton = textAction(if (store.ascending) "↑" else "↓") {
+            store.toggleAscending()
+            refresh()
         }
         filterToggle = ThemeUi.text(c, "", ThemeUi.TEXT_META, p, role = ThemeUi.ROLE_SUB).apply {
             gravity = Gravity.CENTER
@@ -206,8 +210,9 @@ class PlaylistDialog(
         root.addView(ThemeUi.row(c).apply {
             addView(sortButton)
             addView(count, LinearLayout.LayoutParams(0, -2, 1f))
-            addView(filterToggle, LinearLayout.LayoutParams(-2, ThemeUi.controlHeight(c)))
+            addView(filterToggle, LinearLayout.LayoutParams(-2, dp(32)))
             addView(locate)
+            addView(orderButton)
         }, LinearLayout.LayoutParams(-1, -2))
         search = ThemeUi.input(c, p, t("playlist.filter")).apply {
             textSize = ThemeUi.TEXT_BODY
@@ -335,8 +340,11 @@ class PlaylistDialog(
                 })
             }
         }
-        sortButton.contentDescription = "${t("playlist.sort")}: ${t("sort.${store.sort}")}" +
-            if (store.sort == "manual") "" else if (store.ascending) " ↑" else " ↓"
+        sortButton.contentDescription = "${t("playlist.sort")}: ${t("sort.${store.sort}")}"
+        sortButton.text = "${t("sort.${store.sort}")} ⌄"
+        orderButton.visibility = if (store.sort == "manual") View.GONE else View.VISIBLE
+        orderButton.text = if (store.ascending) "↑" else "↓"
+        orderButton.contentDescription = t(if (store.ascending) "sort.ascending" else "sort.descending")
         val localPlaying = (context as? PlaylistHost)?.isLocalMusicPlaying() == true
         locate.alpha = if (localPlaying) 1f else 0.4f
         list.removeAllViews()
@@ -373,13 +381,7 @@ class PlaylistDialog(
                     refresh()
                 })
             }
-            if (store.sort != "manual") {
-                addView(sheetButton(if (store.ascending) "↑" else "↓", ThemeUi.ROLE_CONTROL) {
-                    store.toggleAscending()
-                    sheet.dismiss()
-                    refresh()
-                })
-            } else {
+            if (store.sort == "manual") {
                 addView(sheetButton(t(if (reorderMode) "playlist.order.finish" else "playlist.order.organize"),
                     ThemeUi.ROLE_CONTROL) {
                     reorderMode = !reorderMode
@@ -408,8 +410,8 @@ class PlaylistDialog(
         ThemeUi.text(context, "◎", 16f, p, role = ThemeUi.ROLE_ACCENT).apply {
             contentDescription = t("playlist.locate")
             gravity = Gravity.CENTER
-            minWidth = ThemeUi.controlHeight(context)
-            minHeight = ThemeUi.controlHeight(context)
+            minWidth = dp(32)
+            minHeight = dp(32)
             setOnClickListener {
                 if ((context as? PlaylistHost)?.isLocalMusicPlaying() == true) scrollToCurrentRow()
                 else Toast.makeText(context, t("playlist.locate.local"), Toast.LENGTH_SHORT).show()
@@ -768,6 +770,19 @@ class PlaylistDialog(
                 topMargin = gap(2)
                 bottomMargin = gap(2)
             }
+        }
+
+    /** 无边框文字按钮，用于列表头部，避免按钮外框额外占用高度。 */
+    private fun textAction(label: String, action: () -> Unit): TextView =
+        ThemeUi.text(context, label, ThemeUi.TEXT_META, p, role = ThemeUi.ROLE_ACCENT).apply {
+            gravity = Gravity.CENTER
+            setSingleLine()
+            setPadding(gap(6), 0, gap(6), 0)
+            minHeight = dp(32)
+            minWidth = dp(32)
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { action() }
         }
 
     private fun inlineButton(label: String, action: () -> Unit): Button =

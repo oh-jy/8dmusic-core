@@ -455,7 +455,13 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
         themeMode = if (preferences.contains("themeMode")) preferences.getInt("themeMode", 0)
         else if (preferences.getBoolean("dark", true)) 0 else 1
         dark = resolveDark()
-        ThemeUi.colorTheme = preferences.getInt("colorTheme", 0).coerceIn(0, 6)
+        // 配色列表精简过一次：旧索引统一迁移到 colorThemeV2，避免已选主题错位。
+        ThemeUi.colorTheme = if (preferences.contains("colorThemeV2"))
+            preferences.getInt("colorThemeV2", 0)
+        else ThemeUi.migrateLegacyTheme(preferences.getInt("colorTheme", 0))
+        ThemeUi.colorTheme = ThemeUi.colorTheme.coerceIn(0, ThemeUi.themeCount() - 1)
+        if (!preferences.contains("colorThemeV2"))
+            preferences.edit().putInt("colorThemeV2", ThemeUi.colorTheme).apply()
         playbackStatus = t("ready")
         restorePlaybackState()
         transform = transform.copy(clarity = preferences.getInt("soundClarity", 50).coerceIn(0, 100))

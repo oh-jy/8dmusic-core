@@ -14,20 +14,56 @@ class ThemePaletteTest {
             val dark = ThemeUi.palette(true)
             val light = ThemeUi.palette(false)
             assertNotEquals(dark.background, light.background)
-            val palettes = (0..6).map { theme ->
+            val palettes = (0 until ThemeUi.themeCount()).map { theme ->
                 ThemeUi.colorTheme = theme
                 ThemeUi.palette(true) to ThemeUi.palette(false)
             }
-            assertEquals(7, palettes.map { it.first.background }.distinct().size)
-            assertEquals(7, palettes.map { it.second.background }.distinct().size)
+            assertEquals(ThemeUi.themeCount(), palettes.map { it.first.background }.distinct().size)
+            assertEquals(ThemeUi.themeCount(), palettes.map { it.second.background }.distinct().size)
             palettes.flatMap { listOf(it.first, it.second) }.forEach { p ->
                 assertTrue(contrast(p.text, p.surface) >= 4.5)
                 assertTrue(contrast(p.sub, p.surface) >= 4.5)
+                assertTrue(contrast(p.faint, p.surface) >= 4.5)
+                assertTrue(contrast(p.controlText, p.control) >= 4.5)
                 assertTrue(contrast(p.darkInk, p.accent) >= 4.5)
+                assertTrue(contrast(p.darkInk, p.accentAlt) >= 4.5)
             }
         } finally {
             ThemeUi.colorTheme = previous
         }
+    }
+
+    @Test fun texturedThemesExposeTheirFinish() {
+        val previous = ThemeUi.colorTheme
+        try {
+            ThemeUi.colorTheme = 0
+            assertEquals(ThemeUi.Finish.SOFT, ThemeUi.palette(true).finish)
+            ThemeUi.colorTheme = 5
+            assertEquals(ThemeUi.Finish.VIBRANT, ThemeUi.palette(false).finish)
+            ThemeUi.colorTheme = 6
+            assertEquals(ThemeUi.Finish.GLASS, ThemeUi.palette(false).finish)
+            ThemeUi.colorTheme = 7
+            assertEquals(ThemeUi.Finish.FROSTED, ThemeUi.palette(false).finish)
+            ThemeUi.colorTheme = 8
+            assertEquals(ThemeUi.Finish.AURORA, ThemeUi.palette(false).finish)
+        } finally {
+            ThemeUi.colorTheme = previous
+        }
+    }
+
+    @Test fun legacyThemeIndexesMigrateToCurrentList() {
+        assertEquals(0, ThemeUi.migrateLegacyTheme(0))
+        assertEquals(8, ThemeUi.migrateLegacyTheme(1))
+        assertEquals(1, ThemeUi.migrateLegacyTheme(2))
+        assertEquals(2, ThemeUi.migrateLegacyTheme(3))
+        assertEquals(3, ThemeUi.migrateLegacyTheme(4))
+        assertEquals(4, ThemeUi.migrateLegacyTheme(5))
+        assertEquals(6, ThemeUi.migrateLegacyTheme(6))
+        assertEquals(5, ThemeUi.migrateLegacyTheme(7))
+        assertEquals(6, ThemeUi.migrateLegacyTheme(8))
+        assertEquals(7, ThemeUi.migrateLegacyTheme(9))
+        assertEquals(8, ThemeUi.migrateLegacyTheme(10))
+        assertEquals(0, ThemeUi.migrateLegacyTheme(99))
     }
 
     @Test fun classicBlueControlsStandOutFromBackground() {

@@ -36,7 +36,7 @@ internal class PlayerPage(private val activity: MainActivity) {
     private val mediaTouchSlop = ViewConfiguration.get(activity).scaledTouchSlop
     internal val root: LinearLayout = LinearLayout(activity).apply {
         orientation = LinearLayout.VERTICAL
-        setBackgroundColor(activity.palette.background)
+        ThemeUi.applyBackground(this, activity.palette)
         isClickable = true
     }
 
@@ -181,7 +181,7 @@ internal class PlayerPage(private val activity: MainActivity) {
         equalizerLabel = equalizerButton.getChildAt(1) as TextView
         footer = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(activity.palette.surface)
+            background = ThemeUi.bgDrawable(activity, activity.palette.surface, 0f)
         }
         build()
     }
@@ -193,7 +193,7 @@ internal class PlayerPage(private val activity: MainActivity) {
             ThemeUi.dp(activity, 12f), ThemeUi.dp(activity, 4f),
             ThemeUi.dp(activity, 12f), ThemeUi.dp(activity, 2f)
         )
-        setBackgroundColor(activity.palette.surface)
+        background = ThemeUi.bgDrawable(activity, activity.palette.surface, 0f)
         layoutParams = LinearLayout.LayoutParams(-1, ThemeUi.dp(activity, 46f))
     }
 
@@ -794,9 +794,9 @@ internal class PlayerPage(private val activity: MainActivity) {
     }
 
     fun refreshTheme() {
-        root.setBackgroundColor(activity.palette.background)
-        topBar.setBackgroundColor(activity.palette.surface)
-        footer.setBackgroundColor(activity.palette.surface)
+        ThemeUi.applyBackground(root, activity.palette)
+        topBar.background = ThemeUi.bgDrawable(activity, activity.palette.surface, 0f)
+        footer.background = ThemeUi.bgDrawable(activity, activity.palette.surface, 0f)
         ThemeUi.applyTheme(root, activity.palette)
         activity.tintHomeControlIcons(root)
         applyTabStyles()

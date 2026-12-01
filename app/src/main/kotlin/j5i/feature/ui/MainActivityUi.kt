@@ -48,10 +48,10 @@ import kotlin.math.pow
 
 internal fun MainActivity.buildUi() {
         val frame = FrameLayout(this)
-        frame.setBackgroundColor(palette.background)
+        ThemeUi.applyBackground(frame, palette)
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(palette.background)
+            ThemeUi.applyBackground(this, palette)
         }
         root.addView(navbar())
         val home = LinearLayout(this).apply {
@@ -158,7 +158,7 @@ internal fun MainActivity.buildUi() {
         pager.register(AppPage.HOME, home)
         val fm = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(palette.background)
+            ThemeUi.applyBackground(this, palette)
         }
         val fmBody = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         fm.addView(fmBody, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -166,7 +166,7 @@ internal fun MainActivity.buildUi() {
         pager.register(AppPage.FM, fm)
         val online = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(palette.background)
+            ThemeUi.applyBackground(this, palette)
         }
         val onlineBody = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         online.addView(onlineBody, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -437,9 +437,9 @@ internal fun MainActivity.refreshTheme() {
         if (isViewReady(this@refreshTheme::playerBar)) ThemeUi.applyTheme(playerBar, palette, previous)
         tint(root, palette.text)
         tintHomeControlIcons()
-        root.setBackgroundColor(palette.background)
-        (root.parent?.parent as? FrameLayout)?.setBackgroundColor(palette.background)
-        root.findViewWithTag<View>("navbar")?.setBackgroundColor(palette.background)
+        ThemeUi.applyBackground(root, palette)
+        (root.parent?.parent as? FrameLayout)?.let { ThemeUi.applyBackground(it, palette) }
+        root.findViewWithTag<View>("navbar")?.let { ThemeUi.applyBackground(it, palette) }
         visualization.dark = dark
         curve.dark = dark
         visualizerView.spatialPalette = palette
@@ -467,7 +467,7 @@ internal fun MainActivity.refreshTheme() {
         root.findViewWithTag<View>("navbar")?.let(::tintIcons)
         if (isViewReady(this@refreshTheme::playerBar)) tintIcons(playerBar)
         playerPage?.root?.let { ThemeUi.applyTheme(it, palette, previous) }
-        playerPage?.root?.setBackgroundColor(palette.background)
+        playerPage?.root?.let { ThemeUi.applyBackground(it, palette) }
         playerPage?.refreshTheme()
         tint(root, palette.text)
         for (i in 0 until root.childCount) {
@@ -971,7 +971,7 @@ internal fun MainActivity.navbar(): LinearLayout {
         val bar = ThemeUi.row(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(ThemeUi.dp(this@navbar, 10f), 0, ThemeUi.dp(this@navbar, 10f), 0)
-            setBackgroundColor(palette.background)
+            ThemeUi.applyBackground(this, palette)
             tag = "navbar"
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ThemeUi.dp(this@navbar, 40f))
         }

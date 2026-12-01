@@ -77,11 +77,13 @@ internal fun MainActivity.showSettingsSheet() {
                 tag = "settingsPage"
             section("settings.appearance") {
                 addView(settingRow("theme", themeLabel()) { showThemePicker() })
-                val colors = listOf("theme.blue", "theme.green", "theme.orange", "theme.neutral", "theme.rose", "theme.violet", "theme.slate").map { t(it) }
+                val colors = listOf("theme.blue", "theme.orange", "theme.neutral",
+                    "theme.rose", "theme.violet", "theme.vibrant",
+                    "theme.glass", "theme.frosted", "theme.aurora").map { t(it) }
                 val selectedColor = ThemeUi.colorTheme.coerceIn(colors.indices)
                 addView(settingRow("theme.color", colors[selectedColor]) {
                     pickOption(t("theme.color"), colors, selectedColor) { index ->
-                        preferences.edit().putInt("colorTheme", index).apply()
+                        preferences.edit().putInt("colorThemeV2", index).apply()
                         ThemeUi.colorTheme = index
                         refreshTheme()
                     }

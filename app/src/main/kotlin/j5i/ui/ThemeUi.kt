@@ -4,6 +4,8 @@ import android.app.Activity
 import android.content.Context
 import android.app.Dialog
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
 import android.text.TextUtils
@@ -47,6 +49,8 @@ object ThemeUi {
     const val ROLE_SURFACE_ALT = "role_surface_alt"
     const val ROLE_SURFACE = "role_surface"
 
+    enum class Finish { FLAT, SOFT, VIBRANT, GLASS, FROSTED, AURORA }
+
     data class Palette(
         val background: Int,
         val surface: Int,
@@ -58,81 +62,180 @@ object ThemeUi {
         val control: Int,
         val controlText: Int,
         val accent: Int,
-        val darkInk: Int
+        val darkInk: Int,
+        val accentAlt: Int = accent,
+        val finish: Finish = Finish.FLAT
     )
 
     var colorTheme: Int = 0
 
+    /** 内置配色数量；设置页与新主题接入都以此为准。 */
+    fun themeCount(): Int = 9
+
+    /**
+     * 旧版本配色索引迁移到当前列表。
+     * 旧列表：0 蓝 / 1 绿 / 2 橙 / 3 灰 / 4 玫瑰 / 5 紫 / 6 雾霭蓝 / 7 焕彩 / 8 玻璃 / 9 磨砂 / 10 极光。
+     * 已移除的清新绿与雾霭蓝按相近色相回落到极光与玻璃，其余顺移。
+     */
+    fun migrateLegacyTheme(index: Int): Int = when (index) {
+        0 -> 0
+        1 -> 8
+        2 -> 1
+        3 -> 2
+        4 -> 3
+        5 -> 4
+        6 -> 6
+        7 -> 5
+        8 -> 6
+        9 -> 7
+        10 -> 8
+        else -> 0
+    }
+
     fun palette(dark: Boolean): Palette {
+        val key = (colorTheme shl 1) or (if (dark) 1 else 0)
+        paletteCache[key]?.let { return it }
+        return buildPalette(dark).also { paletteCache[key] = it }
+    }
+
+    private val paletteCache = HashMap<Int, Palette>()
+
+    private fun buildPalette(dark: Boolean): Palette {
         val base = if (dark) Palette(
-        background = 0xff1b1d21.toInt(),
-        surface = 0xff1e2126.toInt(),
-        surfaceAlt = 0xff262a30.toInt(),
-        divider = 0xff2c2f34.toInt(),
-        text = 0xffeef1f5.toInt(),
-        sub = 0xffa9b0ba.toInt(),
-        faint = 0xff9ba3ae.toInt(),
-        control = 0xff2c3037.toInt(),
-        controlText = 0xffdfe3e7.toInt(),
-        accent = 0xff4ea1ff.toInt(),
-        darkInk = 0xff0b0c0e.toInt()
+        background = 0xff101319.toInt(),
+        surface = 0xff171b23.toInt(),
+        surfaceAlt = 0xff202634.toInt(),
+        divider = 0xff303b50.toInt(),
+        text = 0xffeef3fb.toInt(),
+        sub = 0xffa8b6cc.toInt(),
+        faint = 0xff98a7bf.toInt(),
+        control = 0xff273144.toInt(),
+        controlText = 0xffdfe7f4.toInt(),
+        accent = 0xff6aa8ff.toInt(),
+        accentAlt = 0xff7cc4ff.toInt(),
+        darkInk = 0xff04101f.toInt(),
+        finish = Finish.SOFT
     ) else Palette(
-        background = 0xfff2f3f5.toInt(),
+        background = 0xffeef2f9.toInt(),
         surface = 0xffffffff.toInt(),
-        surfaceAlt = 0xfff4f6f9.toInt(),
-        divider = 0xffe8eaee.toInt(),
-        text = 0xff1f2429.toInt(),
-        sub = 0xff596575.toInt(),
-        faint = 0xff626d7b.toInt(),
-        control = 0xffeef0f3.toInt(),
-        controlText = 0xff3a3f45.toInt(),
-        accent = 0xff246ac4.toInt(),
-        darkInk = 0xffffffff.toInt()
+        surfaceAlt = 0xfff1f5fb.toInt(),
+        divider = 0xffdbe4f1.toInt(),
+        text = 0xff111c2a.toInt(),
+        sub = 0xff4c5e76.toInt(),
+        faint = 0xff586a82.toInt(),
+        control = 0xffd6e0ef.toInt(),
+        controlText = 0xff314055.toInt(),
+        accent = 0xff1b5cb0.toInt(),
+        accentAlt = 0xff27479c.toInt(),
+        darkInk = 0xffffffff.toInt(),
+        finish = Finish.SOFT
         )
         return when (colorTheme) {
-            1 -> base.copy(background = if (dark) 0xff142321.toInt() else 0xffeaf5f1.toInt(),
-                surface = if (dark) 0xff192b28.toInt() else 0xfff7fcfa.toInt(),
-                surfaceAlt = if (dark) 0xff213832.toInt() else 0xffe4f2ec.toInt(),
-                control = if (dark) 0xff29443c.toInt() else 0xffdcece5.toInt(),
-                divider = if (dark) 0xff35534a.toInt() else 0xffd0e2db.toInt(),
-                accent = if (dark) 0xff4ed4b0.toInt() else 0xff087c67.toInt(),
-                darkInk = if (dark) 0xff062d25.toInt() else Color.WHITE)
-            2 -> base.copy(background = if (dark) 0xff261e19.toInt() else 0xfffaf0e7.toInt(),
-                surface = if (dark) 0xff30241e.toInt() else 0xfffffaf6.toInt(),
-                surfaceAlt = if (dark) 0xff3e2e25.toInt() else 0xfff7e9dc.toInt(),
-                control = if (dark) 0xff4b382c.toInt() else 0xfff2e0d1.toInt(),
-                divider = if (dark) 0xff5a4436.toInt() else 0xffe9d6c7.toInt(),
-                accent = if (dark) 0xffffb66b.toInt() else 0xffa94806.toInt(),
-                darkInk = if (dark) 0xff3b1b00.toInt() else Color.WHITE)
-            3 -> base.copy(background = if (dark) 0xff22211e.toInt() else 0xfff2f0eb.toInt(),
-                surface = if (dark) 0xff2b2925.toInt() else 0xfffcfbf8.toInt(),
-                surfaceAlt = if (dark) 0xff38352f.toInt() else 0xffefede6.toInt(),
-                control = if (dark) 0xff464139.toInt() else 0xffe8e5dd.toInt(),
-                divider = if (dark) 0xff555047.toInt() else 0xffdedbd2.toInt(),
-                accent = if (dark) 0xffd4c4aa.toInt() else 0xff655844.toInt(),
-                darkInk = if (dark) 0xff30271c.toInt() else Color.WHITE)
-            4 -> base.copy(background = if (dark) 0xff281d21.toInt() else 0xfffaf0f2.toInt(),
-                surface = if (dark) 0xff322329.toInt() else 0xfffff9fa.toInt(),
-                surfaceAlt = if (dark) 0xff402c33.toInt() else 0xfff7e7eb.toInt(),
-                control = if (dark) 0xff4c343d.toInt() else 0xfff1dfe4.toInt(),
-                divider = if (dark) 0xff5c414a.toInt() else 0xffe8d1d8.toInt(),
-                accent = if (dark) 0xffffa9be.toInt() else 0xffa33250.toInt(),
-                darkInk = if (dark) 0xff3d111e.toInt() else Color.WHITE)
-            5 -> base.copy(background = if (dark) 0xff211e2c.toInt() else 0xfff1eff9.toInt(),
-                surface = if (dark) 0xff2a2638.toInt() else 0xfffaf9ff.toInt(),
-                surfaceAlt = if (dark) 0xff373148.toInt() else 0xffebe8f7.toInt(),
-                control = if (dark) 0xff443d59.toInt() else 0xffe1ddf0.toInt(),
-                divider = if (dark) 0xff544c6d.toInt() else 0xffd7d1e9.toInt(),
-                accent = if (dark) 0xffcbb6ff.toInt() else 0xff62469a.toInt(),
-                darkInk = if (dark) 0xff24153f.toInt() else Color.WHITE)
-            6 -> base.copy(background = if (dark) 0xff1b2228.toInt() else 0xffedf2f5.toInt(),
-                surface = if (dark) 0xff222c34.toInt() else 0xfff8fbfd.toInt(),
-                surfaceAlt = if (dark) 0xff2b3943.toInt() else 0xffe4edf1.toInt(),
-                control = if (dark) 0xff354753.toInt() else 0xffdbe7ed.toInt(),
-                divider = if (dark) 0xff455966.toInt() else 0xffcedde5.toInt(),
-                accent = if (dark) 0xff9bc9e4.toInt() else 0xff315f79.toInt(),
-                darkInk = if (dark) 0xff102a38.toInt() else Color.WHITE)
-            else -> base.copy(control = if (dark) 0xff344557.toInt() else 0xffd5e2f0.toInt())
+            1 -> base.copy(background = if (dark) 0xff221812.toInt() else 0xfffdf3e9.toInt(),
+                surface = if (dark) 0xff2c2018.toInt() else 0xfffffbf6.toInt(),
+                surfaceAlt = if (dark) 0xff382a20.toInt() else 0xfff8ebda.toInt(),
+                control = if (dark) 0xff453426.toInt() else 0xfff2e0cc.toInt(),
+                divider = if (dark) 0xff533f2e.toInt() else 0xffe7d3bd.toInt(),
+                accent = if (dark) 0xffffb15c.toInt() else 0xff9c4408.toInt(),
+                accentAlt = if (dark) 0xffffd08a.toInt() else 0xff8a3a05.toInt(),
+                text = if (dark) 0xfff8efe7.toInt() else 0xff2b1c0f.toInt(),
+                sub = if (dark) 0xffd0b7a2.toInt() else 0xff6e4a2f.toInt(),
+                faint = if (dark) 0xffb89f8b.toInt() else 0xff8a6649.toInt(),
+                controlText = if (dark) 0xfff0e2d6.toInt() else 0xff4a3527.toInt(),
+                darkInk = if (dark) 0xff341500.toInt() else Color.WHITE,
+                finish = Finish.SOFT)
+            2 -> base.copy(background = if (dark) 0xff1d1c18.toInt() else 0xfff3f1ec.toInt(),
+                surface = if (dark) 0xff262520.toInt() else 0xfffdfcf9.toInt(),
+                surfaceAlt = if (dark) 0xff31302a.toInt() else 0xffece9e1.toInt(),
+                control = if (dark) 0xff3d3b33.toInt() else 0xffe4e0d6.toInt(),
+                divider = if (dark) 0xff4a473d.toInt() else 0xffd7d2c6.toInt(),
+                accent = if (dark) 0xffd9c9ad.toInt() else 0xff60533c.toInt(),
+                accentAlt = if (dark) 0xffeadcc4.toInt() else 0xff514836.toInt(),
+                text = if (dark) 0xfff1eee7.toInt() else 0xff221f18.toInt(),
+                sub = if (dark) 0xffbcb5a6.toInt() else 0xff5b5446.toInt(),
+                faint = if (dark) 0xffa49c8d.toInt() else 0xff746c5c.toInt(),
+                controlText = if (dark) 0xffece6db.toInt() else 0xff403a30.toInt(),
+                darkInk = if (dark) 0xff2a2114.toInt() else Color.WHITE,
+                finish = Finish.SOFT)
+            3 -> base.copy(background = if (dark) 0xff24181d.toInt() else 0xfffdf0f4.toInt(),
+                surface = if (dark) 0xff2e2027.toInt() else 0xfffffafb.toInt(),
+                surfaceAlt = if (dark) 0xff3b2a33.toInt() else 0xfff8e5ec.toInt(),
+                control = if (dark) 0xff47333e.toInt() else 0xfff2dbe3.toInt(),
+                divider = if (dark) 0xff553d49.toInt() else 0xffe7ced8.toInt(),
+                accent = if (dark) 0xffffabc0.toInt() else 0xff9c2848.toInt(),
+                accentAlt = if (dark) 0xffffc2cf.toInt() else 0xff85264d.toInt(),
+                text = if (dark) 0xfff9eef2.toInt() else 0xff29151c.toInt(),
+                sub = if (dark) 0xffcbaeb9.toInt() else 0xff6b4451.toInt(),
+                faint = if (dark) 0xffb397a3.toInt() else 0xff86606d.toInt(),
+                controlText = if (dark) 0xfff5e4ea.toInt() else 0xff47232e.toInt(),
+                darkInk = if (dark) 0xff350c1a.toInt() else Color.WHITE,
+                finish = Finish.SOFT)
+            4 -> base.copy(background = if (dark) 0xff1b1828.toInt() else 0xfff2effc.toInt(),
+                surface = if (dark) 0xff242031.toInt() else 0xfffcfbff.toInt(),
+                surfaceAlt = if (dark) 0xff2f2942.toInt() else 0xffebe6f9.toInt(),
+                control = if (dark) 0xff3a3352.toInt() else 0xffe1daf3.toInt(),
+                divider = if (dark) 0xff463d62.toInt() else 0xffd3cbe9.toInt(),
+                accent = if (dark) 0xffc9b2ff.toInt() else 0xff5a3f96.toInt(),
+                accentAlt = if (dark) 0xffb49aff.toInt() else 0xff47408f.toInt(),
+                text = if (dark) 0xfff2eefc.toInt() else 0xff1b1530.toInt(),
+                sub = if (dark) 0xffb8aecf.toInt() else 0xff53496f.toInt(),
+                faint = if (dark) 0xffa397bd.toInt() else 0xff6f6588.toInt(),
+                controlText = if (dark) 0xffece6f8.toInt() else 0xff332c49.toInt(),
+                darkInk = if (dark) 0xff1c0d36.toInt() else Color.WHITE,
+                finish = Finish.SOFT)
+            5 -> base.copy(background = if (dark) 0xff17131f.toInt() else 0xfffbf4ff.toInt(),
+                surface = if (dark) 0xff221b2d.toInt() else 0xffffffff.toInt(),
+                surfaceAlt = if (dark) 0xff2c2339.toInt() else 0xfff6ecff.toInt(),
+                control = if (dark) 0xff372c48.toInt() else 0xffefe2ff.toInt(),
+                divider = if (dark) 0xff463a5b.toInt() else 0xffe5d5f7.toInt(),
+                accent = if (dark) 0xffc084fc.toInt() else 0xff8b3fd9.toInt(),
+                accentAlt = if (dark) 0xffff7ab8.toInt() else 0xffc9317f.toInt(),
+                text = if (dark) 0xfff4effb.toInt() else 0xff221631.toInt(),
+                sub = if (dark) 0xffb6a8c9.toInt() else 0xff5f4d75.toInt(),
+                faint = if (dark) 0xffa99bbd.toInt() else 0xff75647f.toInt(),
+                controlText = if (dark) 0xffefe6fb.toInt() else 0xff342347.toInt(),
+                darkInk = if (dark) 0xff1c0a2b.toInt() else Color.WHITE,
+                finish = Finish.VIBRANT)
+            6 -> base.copy(background = if (dark) 0xff0f1720.toInt() else 0xffeef6fd.toInt(),
+                surface = if (dark) 0xec16222d.toInt() else 0xf7ffffff.toInt(),
+                surfaceAlt = if (dark) 0xe61d2d3b.toInt() else 0xf0e7f2fc.toInt(),
+                control = if (dark) 0xe624374a.toInt() else 0xebdcedfb.toInt(),
+                divider = if (dark) 0xff33506a.toInt() else 0xffcfe3f4.toInt(),
+                accent = if (dark) 0xff67d4ff.toInt() else 0xff0a76b0.toInt(),
+                accentAlt = if (dark) 0xffa78bfa.toInt() else 0xff6d5ce0.toInt(),
+                text = if (dark) 0xffeaf4ff.toInt() else 0xff102b3a.toInt(),
+                sub = if (dark) 0xffa9c1d8.toInt() else 0xff4a6a80.toInt(),
+                faint = if (dark) 0xff93aec7.toInt() else 0xff587589.toInt(),
+                controlText = if (dark) 0xffe3f1fb.toInt() else 0xff213c4d.toInt(),
+                darkInk = if (dark) 0xff04283a.toInt() else Color.WHITE,
+                finish = Finish.GLASS)
+            7 -> base.copy(background = if (dark) 0xff1c1e1d.toInt() else 0xfff1f3f1.toInt(),
+                surface = if (dark) 0xff252827.toInt() else 0xfffafbfa.toInt(),
+                surfaceAlt = if (dark) 0xff303432.toInt() else 0xffeaeeeb.toInt(),
+                control = if (dark) 0xff3a3f3c.toInt() else 0xffe2e7e3.toInt(),
+                divider = if (dark) 0xff474c48.toInt() else 0xffd5dcd7.toInt(),
+                accent = if (dark) 0xff9fd3b8.toInt() else 0xff4a7f66.toInt(),
+                accentAlt = if (dark) 0xffc9c1a8.toInt() else 0xff7a6d4a.toInt(),
+                text = if (dark) 0xffedf1ee.toInt() else 0xff1c2420.toInt(),
+                sub = if (dark) 0xffaeb8b2.toInt() else 0xff52625a.toInt(),
+                faint = if (dark) 0xff98a39c.toInt() else 0xff65746b.toInt(),
+                controlText = if (dark) 0xffe9ede9.toInt() else 0xff303a34.toInt(),
+                darkInk = if (dark) 0xff12291f.toInt() else Color.WHITE,
+                finish = Finish.FROSTED)
+            8 -> base.copy(background = if (dark) 0xff08161a.toInt() else 0xffebf8f5.toInt(),
+                surface = if (dark) 0xff0e2026.toInt() else 0xfff9fefd.toInt(),
+                surfaceAlt = if (dark) 0xff132b33.toInt() else 0xffdff3ef.toInt(),
+                control = if (dark) 0xff183740.toInt() else 0xffd2ece7.toInt(),
+                divider = if (dark) 0xff21454f.toInt() else 0xffc3e2dc.toInt(),
+                accent = if (dark) 0xff43e0b0.toInt() else 0xff087f65.toInt(),
+                accentAlt = if (dark) 0xff7aa2ff.toInt() else 0xff2c5dc4.toInt(),
+                text = if (dark) 0xffe8fbf6.toInt() else 0xff0c2924.toInt(),
+                sub = if (dark) 0xffa3c9c2.toInt() else 0xff426b62.toInt(),
+                faint = if (dark) 0xff8db6af.toInt() else 0xff54786f.toInt(),
+                controlText = if (dark) 0xffe2f7f2.toInt() else 0xff173f36.toInt(),
+                darkInk = if (dark) 0xff03241b.toInt() else Color.WHITE,
+                finish = Finish.AURORA)
+            else -> base
         }
     }
 
@@ -145,10 +248,50 @@ object ThemeUi {
         (value * maxOf(metrics.spacingScale, context.resources.configuration.fontScale)).coerceAtLeast(minOf(value, 40f)))
 
     fun bg(view: View, color: Int, radiusDp: Float) {
-        val gd = GradientDrawable()
-        gd.cornerRadius = dp(view.context, radiusDp).toFloat()
-        gd.setColor(color)
-        view.background = gd
+        view.background = bgDrawable(view.context, color, radiusDp)
+    }
+
+    fun applyBackground(view: View, p: Palette) {
+        view.background = backgroundDrawable(view.context, p)
+    }
+
+    fun backgroundDrawable(context: Context, p: Palette): Drawable {
+        if (p.finish == Finish.FLAT) return ColorDrawable(p.background)
+        val colors = when (p.finish) {
+            Finish.SOFT -> intArrayOf(
+                mix(p.background, p.accent, 0.08f),
+                p.background)
+            Finish.VIBRANT -> intArrayOf(
+                mix(p.background, p.accentAlt, 0.20f),
+                p.background,
+                mix(p.background, p.accent, 0.18f))
+            Finish.GLASS -> intArrayOf(
+                mix(p.background, p.accent, 0.24f),
+                mix(p.background, p.surface, 0.12f),
+                mix(p.background, p.accentAlt, 0.18f))
+            Finish.FROSTED -> intArrayOf(
+                lighten(p.background, 0.05f),
+                p.background,
+                darken(p.background, 0.04f))
+            Finish.AURORA -> intArrayOf(
+                mix(p.background, p.accentAlt, 0.18f),
+                p.background,
+                mix(p.background, p.accent, 0.22f))
+            Finish.FLAT -> intArrayOf(p.background, p.background)
+        }
+        return StyleDrawable(0f).apply {
+            tagColor = p.background
+            orientation = GradientDrawable.Orientation.TL_BR
+            this.colors = colors
+        }
+    }
+
+    /**
+     * 带有角色信息的圆角背景。主题切换时按旧调色板角色重新上色，
+     * 避免渐变背景因为读不到纯色而失去主题联动。
+     */
+    private class StyleDrawable(val radiusDp: Float) : GradientDrawable() {
+        var tagColor: Int = 0
     }
 
     fun alternatingRowBackground(view: View, palette: Palette, index: Int, active: Boolean) =
@@ -235,14 +378,34 @@ object ThemeUi {
         if (view.tag == "card") {
             bg(view, p.surface, 14f)
         } else if (view !is Button) {
-            // Only recolor known surfaces; accent fills and other semantic colors stay intact.
-            val background = view.background as? GradientDrawable
-            val color = background?.color?.defaultColor
-            (listOfNotNull(previous) + listOf(palette(true), palette(false))).forEach { old ->
-                when (color) {
-                    old.surface -> background.setColor(p.surface)
-                    old.control -> background.setColor(p.control)
-                    old.surfaceAlt -> background.setColor(p.surfaceAlt)
+            val olds = listOfNotNull(previous) + listOf(palette(true), palette(false))
+            val themed = view.background as? StyleDrawable
+            if (themed != null) {
+                // 主题切换时角色色仍指向旧调色板，按角色映射到新配色。
+                val color = themed.tagColor
+                val role = olds.firstNotNullOfOrNull { old ->
+                    when (color) {
+                        old.surface -> p.surface
+                        old.surfaceAlt -> p.surfaceAlt
+                        old.control -> p.control
+                        else -> null
+                    }
+                }
+                val isBackground = olds.any { color == it.background }
+                when {
+                    isBackground -> view.background = backgroundDrawable(view.context, p)
+                    role != null -> view.background = bgDrawable(view.context, role, themed.radiusDp)
+                }
+            } else {
+                // 兼容直接创建的纯色背景；未识别的语义色保持原样。
+                val background = view.background as? GradientDrawable
+                val color = background?.color?.defaultColor
+                olds.forEach { old ->
+                    when (color) {
+                        old.surface -> background.setColor(p.surface)
+                        old.control -> background.setColor(p.control)
+                        old.surfaceAlt -> background.setColor(p.surfaceAlt)
+                    }
                 }
             }
         }
@@ -497,11 +660,101 @@ object ThemeUi {
     }
 
     fun bgDrawable(context: Context, color: Int, radiusDp: Float): GradientDrawable {
-        val drawable = GradientDrawable()
+        val drawable = StyleDrawable(radiusDp)
+        drawable.tagColor = color
         drawable.cornerRadius = dp(context, radiusDp).toFloat()
-        drawable.setColor(color)
+        styleFill(drawable, context, color)
         return drawable
     }
+
+    private fun styleFill(drawable: StyleDrawable, context: Context, color: Int) {
+        val dark = color in darkRoleColors()
+        val p = palette(dark)
+        val role = when (color) {
+            p.surface -> FinishRole.SURFACE
+            p.surfaceAlt -> FinishRole.SURFACE_ALT
+            p.control -> FinishRole.CONTROL
+            p.accent -> FinishRole.ACCENT
+            else -> FinishRole.PLAIN
+        }
+        if (p.finish == Finish.FLAT || role == FinishRole.PLAIN) {
+            drawable.setColor(color)
+            return
+        }
+        val stroke = dp(context, 1f).coerceAtLeast(1)
+        val highlight = if (dark) 0x33ffffff else 0x1a000000
+        when (p.finish) {
+            Finish.SOFT -> {
+                drawable.setStroke(stroke, p.divider)
+                drawable.colors = when (role) {
+                    FinishRole.ACCENT -> intArrayOf(color, p.accentAlt)
+                    FinishRole.SURFACE -> intArrayOf(lighten(color, 0.025f), color)
+                    FinishRole.SURFACE_ALT -> intArrayOf(color, mix(color, p.accent, 0.05f))
+                    FinishRole.CONTROL -> intArrayOf(lighten(color, 0.02f), color)
+                    FinishRole.PLAIN -> intArrayOf(color, color)
+                }
+            }
+            Finish.VIBRANT -> when (role) {
+                FinishRole.ACCENT -> drawable.colors = intArrayOf(color, p.accentAlt)
+                FinishRole.SURFACE -> drawable.colors = intArrayOf(
+                    color, mix(color, p.accentAlt, 0.10f))
+                FinishRole.SURFACE_ALT -> drawable.colors = intArrayOf(
+                    color, mix(color, p.accent, 0.10f))
+                FinishRole.CONTROL -> drawable.colors = intArrayOf(
+                    color, mix(color, p.accentAlt, 0.08f))
+                FinishRole.PLAIN -> Unit
+            }
+            Finish.GLASS -> {
+                drawable.setStroke(stroke, highlight)
+                drawable.colors = when (role) {
+                    FinishRole.ACCENT -> intArrayOf(color, p.accentAlt)
+                    FinishRole.SURFACE_ALT -> intArrayOf(color, mix(color, p.accent, 0.10f))
+                    FinishRole.CONTROL -> intArrayOf(color, mix(color, p.accent, 0.14f))
+                    else -> intArrayOf(mix(color, 0xffffffff.toInt(), if (dark) 0.08f else 0.30f), color)
+                }
+            }
+            Finish.FROSTED -> {
+                drawable.setStroke(stroke, p.divider)
+                drawable.colors = when (role) {
+                    FinishRole.SURFACE -> intArrayOf(lighten(color, 0.025f), darken(color, 0.02f))
+                    FinishRole.SURFACE_ALT -> intArrayOf(color, darken(color, 0.025f))
+                    FinishRole.CONTROL -> intArrayOf(lighten(color, 0.02f), color)
+                    else -> intArrayOf(color, darken(color, 0.03f))
+                }
+            }
+            Finish.AURORA -> when (role) {
+                FinishRole.ACCENT -> drawable.colors = intArrayOf(color, p.accentAlt)
+                FinishRole.SURFACE -> drawable.colors = intArrayOf(
+                    mix(color, p.accentAlt, 0.08f), color, mix(color, p.accent, 0.10f))
+                FinishRole.SURFACE_ALT -> drawable.colors = intArrayOf(
+                    mix(color, p.accent, 0.10f), color)
+                FinishRole.CONTROL -> drawable.colors = intArrayOf(
+                    mix(color, p.accentAlt, 0.10f), color)
+                FinishRole.PLAIN -> Unit
+            }
+            Finish.FLAT -> drawable.setColor(color)
+        }
+    }
+
+    private enum class FinishRole { SURFACE, SURFACE_ALT, CONTROL, ACCENT, PLAIN }
+
+    private fun darkRoleColors(): Set<Int> {
+        val p = palette(true)
+        return setOf(p.surface, p.surfaceAlt, p.control, p.accent, p.background)
+    }
+
+    private fun mix(a: Int, b: Int, ratio: Float): Int {
+        val r = ratio.coerceIn(0f, 1f)
+        return Color.argb(
+            Color.alpha(a),
+            (Color.red(a) * (1f - r) + Color.red(b) * r).toInt().coerceIn(0, 255),
+            (Color.green(a) * (1f - r) + Color.green(b) * r).toInt().coerceIn(0, 255),
+            (Color.blue(a) * (1f - r) + Color.blue(b) * r).toInt().coerceIn(0, 255))
+    }
+
+    private fun lighten(color: Int, ratio: Float): Int = mix(color, Color.WHITE, ratio)
+
+    private fun darken(color: Int, ratio: Float): Int = mix(color, Color.BLACK, ratio)
 
     private class SheetScrollView(context: Context) : ScrollView(context) {
         var maxHeight = Int.MAX_VALUE

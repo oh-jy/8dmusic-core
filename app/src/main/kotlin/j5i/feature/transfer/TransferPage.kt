@@ -29,7 +29,7 @@ internal class TransferPage(private val activity: MainActivity) : LinearLayout(a
 
     init {
         orientation = VERTICAL
-        setBackgroundColor(activity.palette.background)
+        ThemeUi.applyBackground(this, activity.palette)
         setPadding(
             ThemeUi.space(context, ThemeUi.PAGE_INSET),
             ThemeUi.space(context, 8f),
