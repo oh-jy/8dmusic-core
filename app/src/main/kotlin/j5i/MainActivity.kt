@@ -17,6 +17,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
 import android.app.Dialog
 import android.net.Uri
 import android.os.Build
@@ -191,8 +193,15 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
     internal var lyricsFullscreenDialog: Dialog? = null
     internal var drivingDialog: Dialog? = null
     internal var drivingView: DrivingView? = null
+    internal var drivingEnteredByCarMode = false
     internal var drivingAutoDismissed = false
     internal var lastCarMode = false
+    private var carModeReceiverRegistered = false
+    private val carModeReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            syncCarMode()
+        }
+    }
     internal var popupVisualizer: j5i.spatial8d.ui.VisualizerView? = null
     internal lateinit var transportRow: LinearLayout
     internal lateinit var playerBar: LinearLayout
@@ -228,6 +237,8 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
     internal var curvePanel = 0
     internal var onlinePage = 1
     internal var onlineQuery = ""
+    internal var onlineCategory: String? = null
+    internal var onlineCatalogPlaylist: String? = null
     internal var onlineResourceFilter = OnlineResourceFilter.ALL
     internal var pendingNfcOnlineSearch: String? = null
     internal var onlineAutoSource: String? = null
@@ -277,6 +288,13 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
     internal val offlineAsr get() = offlineAsrLazy.value
     internal var asrTranscript = ""
     internal var offlineAsrEnabled = false
+    private var rhythmFlashCameraId: String? = null
+    private var rhythmFlashEnabled = false
+    private var rhythmFlashNextAt = 0L
+    private var rhythmFlashTorchOn = false
+    private val rhythmFlashOff = Runnable { setDeviceTorch(false) }
+    private val cameraManager by lazy { getSystemService(Context.CAMERA_SERVICE) as CameraManager }
+    internal var rhythmFlashSwitch: SwitchCompat? = null
 
     internal fun toggleOfflineAsr() {
         if (!BuildConfig.WITH_ASR) { toast(t("main.asr.unavailable")); return }
@@ -408,6 +426,19 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
     }
     internal val requestMic = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) startMicRecording() else toast(t("main.mic.permission"))
+    }
+    internal val requestCamera = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) {
+            rhythmFlashEnabled = true
+            if (isViewReady(this@MainActivity::visualizerView)) {
+                visualizerView.setCreative(visualizerView.creative.copy(rhythmFlash = true))
+            }
+            rhythmFlashSwitch?.isChecked = true
+        } else if (isViewReady(this@MainActivity::visualizerView)) {
+            visualizerView.setCreative(visualizerView.creative.copy(rhythmFlash = false))
+            rhythmFlashSwitch?.isChecked = false
+            toast(t("visual.rhythm_flash.permission"))
+        }
     }
     internal val providerStore by lazy { j5i.spatial8d.provider.ProviderStore(this) }
     internal val pluginStore by lazy { j5i.spatial8d.provider.ProviderPluginStore(this) }
@@ -544,6 +575,9 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
     }
 
     override fun onDestroy() {
+        rhythmFlashEnabled = false
+        main.removeCallbacks(rhythmFlashOff)
+        setDeviceTorch(false)
         if (isChangingConfigurations) sleepTimerTask?.let(main::removeCallbacks)
         externalVideoDialog?.dismiss()
         liveVideoPlayer?.release()
@@ -573,6 +607,85 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
         super.onDestroy()
     }
 
+    /** 将可视化节拍转换为设备相机闪光灯的短脉冲；设备不支持时静默降级。 */
+    internal fun setRhythmFlashEnabled(enabled: Boolean): Boolean {
+        if (!enabled) {
+            rhythmFlashEnabled = false
+            main.removeCallbacks(rhythmFlashOff)
+            setDeviceTorch(false)
+            return true
+        }
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            requestCamera.launch(Manifest.permission.CAMERA)
+            return false
+        }
+        rhythmFlashEnabled = true
+        return true
+    }
+
+    internal fun onRhythmFlashPulse(level: Float) {
+        if (!rhythmFlashEnabled || !pageActive) return
+        val now = SystemClock.uptimeMillis()
+        if (now < rhythmFlashNextAt) return
+        val duration = (45L + level.coerceIn(0f, 1f) * 180L).toLong()
+        rhythmFlashNextAt = now + duration + 70L
+        android.util.Log.i("8DRhythmFlash", "beat level=$level duration=$duration")
+        if (!setDeviceTorch(true, level)) {
+            android.util.Log.w("8DRhythmFlash", "torch unavailable")
+            return
+        }
+        main.removeCallbacks(rhythmFlashOff)
+        main.postDelayed(rhythmFlashOff, duration)
+    }
+
+    internal fun rhythmFlashEnabled(): Boolean = rhythmFlashEnabled
+
+    internal fun toggleRhythmFlash() {
+        val visualizerEnabled = isViewReady(this@MainActivity::visualizerView) &&
+            visualizerView.creative.rhythmFlash
+        val enabled = !(rhythmFlashEnabled || visualizerEnabled)
+        if (!enabled) {
+            setRhythmFlashEnabled(false)
+            if (isViewReady(this@MainActivity::visualizerView)) {
+                visualizerView.setCreative(visualizerView.creative.copy(rhythmFlash = false))
+            }
+            rhythmFlashSwitch?.isChecked = false
+            refreshPlayback()
+            return
+        }
+        if (setRhythmFlashEnabled(true) && isViewReady(this@MainActivity::visualizerView)) {
+            visualizerView.setCreative(visualizerView.creative.copy(rhythmFlash = true))
+            rhythmFlashSwitch?.isChecked = true
+        }
+        refreshPlayback()
+    }
+
+    private fun setDeviceTorch(on: Boolean, level: Float = 1f): Boolean {
+        val id = runCatching {
+            rhythmFlashCameraId ?: cameraManager.cameraIdList.firstOrNull { cameraId ->
+                cameraManager.getCameraCharacteristics(cameraId).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+            }?.also { rhythmFlashCameraId = it }
+        }.getOrNull() ?: return false
+        runCatching {
+            if (on) {
+                if (Build.VERSION.SDK_INT >= 33) {
+                    val max = cameraManager.getCameraCharacteristics(id)
+                        .get(CameraCharacteristics.FLASH_INFO_STRENGTH_MAXIMUM_LEVEL) ?: 1
+                    cameraManager.turnOnTorchWithStrengthLevel(id, (1 + level.coerceIn(0f, 1f) * (max - 1)).toInt().coerceIn(1, max))
+                } else {
+                    cameraManager.setTorchMode(id, true)
+                }
+            } else {
+                cameraManager.setTorchMode(id, false)
+            }
+            rhythmFlashTorchOn = on
+        }.onFailure {
+            rhythmFlashTorchOn = false
+            if (on) rhythmFlashEnabled = false
+        }
+        return rhythmFlashTorchOn == on
+    }
+
     @Suppress("DEPRECATION")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
@@ -600,10 +713,7 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
             recreate()
             return
         }
-        val carMode = newConfig.uiMode and android.content.res.Configuration.UI_MODE_TYPE_MASK ==
-            android.content.res.Configuration.UI_MODE_TYPE_CAR
-        if (carMode && !lastCarMode && !drivingAutoDismissed) showDrivingMode()
-        lastCarMode = carMode
+        syncCarMode()
         if (themeMode == 2) {
             val newDark = resolveDark()
             if (newDark != dark) { dark = newDark; refreshTheme() }
@@ -667,6 +777,7 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
                 songs = result.toMutableList()
                 queue = musicStore.view(songs)
                 playbackStatus = t("main.library.count").format(songs.size)
+                refreshDrivingLibrary()
                 scheduleLyricsPrefetch()
                 refreshPlayback()
                 if (rescanAfterLoad) {
@@ -693,6 +804,8 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
         // 视频允许在后台继续播放：仅切页或退到后台不主动暂停，只有用户改播音频时才停止视频。
         // 取消而不是只 return，避免后台保留无意义的 UI 任务。
         pageActive = false
+        main.removeCallbacks(rhythmFlashOff)
+        setDeviceTorch(false)
         playerPage?.stopImageMotion()
         playerPage?.stopArtistCarousel()
         disableNfcForegroundDispatch()
@@ -714,6 +827,9 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
     override fun onResume() {
         super.onResume()
         pageActive = true
+        if (isViewReady(this@MainActivity::visualizerView) && visualizerView.creative.rhythmFlash) {
+            setRhythmFlashEnabled(true)
+        }
         startUpdateNetworkMonitor()
         installPcmRenderer()
         service?.appInForeground = true
@@ -731,11 +847,48 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
         scheduleLyricsPrefetch()
         main.postDelayed({ if (!isFinishing && !isDestroyed && pageActive) checkAppUpdateAutomatically() }, 4000)
         enableNfcForegroundDispatch()
+        syncCarMode()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (!carModeReceiverRegistered) {
+            val filter = android.content.IntentFilter().apply {
+                addAction(android.app.UiModeManager.ACTION_ENTER_CAR_MODE)
+                addAction(android.app.UiModeManager.ACTION_EXIT_CAR_MODE)
+            }
+            ContextCompat.registerReceiver(this, carModeReceiver, filter, ContextCompat.RECEIVER_EXPORTED)
+            carModeReceiverRegistered = true
+        }
     }
 
     override fun onStop() {
+        if (carModeReceiverRegistered) {
+            unregisterReceiver(carModeReceiver)
+            carModeReceiverRegistered = false
+        }
         savePlaybackState()
         super.onStop()
+    }
+
+    /** 系统车机模式与 Activity 配置可能不同步，启动、恢复和广播都统一走这里。 */
+    internal fun syncCarMode() {
+        val configCar = resources.configuration.uiMode and
+            android.content.res.Configuration.UI_MODE_TYPE_MASK ==
+            android.content.res.Configuration.UI_MODE_TYPE_CAR
+        val manager = getSystemService(Context.UI_MODE_SERVICE) as? android.app.UiModeManager
+        val carMode = configCar || manager?.currentModeType == android.content.res.Configuration.UI_MODE_TYPE_CAR
+        val wasCarMode = lastCarMode
+        lastCarMode = carMode
+        if (!carMode) {
+            if (drivingEnteredByCarMode && drivingDialog?.isShowing == true) drivingDialog?.dismiss()
+            drivingAutoDismissed = false
+            return
+        }
+        if (!wasCarMode) {
+            drivingAutoDismissed = false
+            if (!isFinishing && !isDestroyed) showDrivingMode(autoEntered = true)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {

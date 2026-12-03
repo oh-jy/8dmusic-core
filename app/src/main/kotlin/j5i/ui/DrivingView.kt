@@ -1,158 +1,362 @@
 package j5i.spatial8d.ui
 
-import android.annotation.SuppressLint
 import android.content.Context
-import android.graphics.Color
+import android.content.res.ColorStateList
+import android.graphics.drawable.Drawable
+import android.text.TextUtils
 import android.view.Gravity
-import android.view.MotionEvent
 import android.view.View
-import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.TextView
-import j5i.spatial8d.audio.LyricsResult
+import j5i.spatial8d.R
+import j5i.spatial8d.core.RadioStation
 import j5i.spatial8d.data.MusicItem
-import android.util.Log
-import android.os.SystemClock
-import kotlin.math.abs
+import j5i.spatial8d.data.PlayMode
 
-/** 驾驶模式复用当前可视化，播放器仍由原服务控制。 */
-class DrivingView(context: Context, visualizer: VisualizerView) : FrameLayout(context) {
+data class DrivingLibrary(
+    val localSongs: List<MusicItem>,
+    val favoriteSongs: List<MusicItem>,
+    val favoriteStations: List<RadioStation>
+)
+
+private enum class DrivingTab { LOCAL, FAVORITES, STATIONS }
+
+/** 驾驶模式全屏页：当前播放、三个内容 Tab、固定图标播控区。 */
+class DrivingView(context: Context, private var library: DrivingLibrary) : FrameLayout(context) {
     var onClose: (() -> Unit)? = null
     var onPlayPause: (() -> Unit)? = null
     var onPrevious: (() -> Unit)? = null
     var onNext: (() -> Unit)? = null
-    private val title = ThemeUi.text(context, "", 20f, ThemeUi.palette(true), bold = true)
-    private val play = ThemeUi.button(context, ThemeUi.palette(true), "▶", ThemeUi.ROLE_SURFACE_ALT, minHeightDp = 68f)
-    private val lines = Array(3) { index ->
-        ThemeUi.text(context, "", 18f, ThemeUi.palette(true), bold = index == 1,
-            role = if (index == 1) ThemeUi.ROLE_ACCENT else ThemeUi.ROLE_SUB).apply {
-            gravity = Gravity.CENTER
-            maxLines = 1
-            setShadowLayer(dp(3).toFloat(), 0f, 0f, Color.BLACK)
-        }
+    var onCycleMode: (() -> Unit)? = null
+    var onShowList: (() -> Unit)? = null
+    var onShowMore: (() -> Unit)? = null
+    var onSeek: ((Double) -> Unit)? = null
+    var onSongSelected: ((MusicItem, List<MusicItem>) -> Unit)? = null
+    var onStationSelected: ((RadioStation) -> Unit)? = null
+
+    private val palette = ThemeUi.palette(true)
+    private val currentTime = ThemeUi.text(context, "0:00", 11f, palette, role = ThemeUi.ROLE_SUB)
+    private val durationTime = ThemeUi.text(context, "0:00", 11f, palette, role = ThemeUi.ROLE_SUB)
+    private val seek = SeekBar(context).apply {
+        max = 1000
+        contentDescription = AppLanguage.text(context, "seek.position")
     }
-    private var lyrics: LyricsResult? = null
-    private var positionMs = 0L
-    private var lastLoggedIndex = -2
-    private var lastPlaying = false
-    private var clockBaseMs = 0L
-    private var clockAtMs = 0L
-    private val ticker = object : Runnable {
-        override fun run() {
-            if (!isAttachedToWindow) return
-            val currentPosition = if (lastPlaying) clockBaseMs + (SystemClock.elapsedRealtime() - clockAtMs) else clockBaseMs
-            renderLyrics(currentPosition)
-            postDelayed(this, 200)
-        }
+    private val progressHost = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        visibility = View.GONE
     }
-    private var downX = 0f
+    private val play = iconButton(R.drawable.ic_play, AppLanguage.text(context, "play"), 76, 18, null,
+        palette.darkInk).apply {
+        setBackgroundResource(R.drawable.mini_player_play_background)
+        backgroundTintList = ColorStateList.valueOf(palette.accent)
+    }
+    private val loopButton = iconButton(R.drawable.ic_mini_loop,
+        AppLanguage.text(context, "player.loop"), 44, 10, null, palette.controlText)
+    private val tabButtons = linkedMapOf<DrivingTab, TextView>()
+    private val listHost = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+    private val scrollView = ScrollView(context).apply {
+        isFillViewport = true
+        addView(listHost)
+    }
+    private var currentSongId: Long? = null
+    private var currentStationId: String? = null
+    private var live = false
+    private var lastSelectionKey = ""
+    private var selectedTab = DrivingTab.LOCAL
+    private var currentRow: View? = null
+    private var durationSeconds = 0.0
+    private var draggingSeek = false
 
     init {
-        setBackgroundColor(ThemeUi.palette(true).background)
-        addView(visualizer, LayoutParams(-1, -1))
-        val shade = LinearLayout(context).apply {
+        setBackgroundColor(palette.background)
+        val content = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.BOTTOM
-            setPadding(dp(24), dp(14), dp(24), dp(20))
+            setPadding(dp(16), dp(12), dp(16), dp(12))
         }
-        shade.addView(title.apply { gravity = Gravity.CENTER; maxLines = 1; setShadowLayer(dp(3).toFloat(), 0f, 0f, Color.BLACK) })
-        lines.forEach { shade.addView(it, LinearLayout.LayoutParams(-1, dp(34))) }
-        shade.addView(ThemeUi.text(context, AppLanguage.text(context, "driving.hint"), 11f,
-            ThemeUi.palette(true), role = ThemeUi.ROLE_SUB).apply { gravity = Gravity.CENTER })
-        shade.addView(ThemeUi.button(context, ThemeUi.palette(true), AppLanguage.text(context, "driving.next.view"),
-            ThemeUi.ROLE_SURFACE_ALT, minHeightDp = 48f).apply {
-            setOnClickListener {
-                visualizerChild?.let { it.restoreVisualState(true to nextVisualMode(it.visualState.second, true)) }
+        addView(content, LayoutParams(-1, -1))
+
+        content.addView(ThemeUi.row(context).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            listOf(
+                DrivingTab.LOCAL to "playlist.local",
+                DrivingTab.FAVORITES to "driving.favorites",
+                DrivingTab.STATIONS to "driving.favorite_fm"
+            ).forEachIndexed { index, (tab, labelKey) ->
+                val button = ThemeUi.button(context, palette, AppLanguage.text(context, labelKey),
+                    ThemeUi.ROLE_SURFACE_ALT, minHeightDp = 48f).apply {
+                    textSize = 16f
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    setPadding(dp(4), 0, dp(4), 0)
+                    setOnClickListener {
+                        selectedTab = tab
+                        renderTabs()
+                        renderList()
+                    }
+                }
+                tabButtons[tab] = button
+                addView(button, LinearLayout.LayoutParams(0, dp(48), 1f).apply {
+                    if (index > 0) leftMargin = dp(8)
+                })
             }
-        }, LinearLayout.LayoutParams(-1, dp(48)))
-        shade.addView(ThemeUi.row(context).apply {
-            gravity = Gravity.CENTER
-            setPadding(0, dp(14), 0, 0)
-            addView(bigButton("⏮") { onPrevious?.invoke() }.apply {
-                contentDescription = AppLanguage.text(context, "previous")
-            }, LinearLayout.LayoutParams(0, dp(68), 1f))
-            addView(play.apply { textSize = 28f; setOnClickListener { onPlayPause?.invoke() } }, LinearLayout.LayoutParams(0, dp(68), 1f).apply {
-                leftMargin = dp(18); rightMargin = dp(18)
-            })
-            addView(bigButton("⏭") { onNext?.invoke() }.apply {
-                contentDescription = AppLanguage.text(context, "next")
-            }, LinearLayout.LayoutParams(0, dp(68), 1f))
+        }, LinearLayout.LayoutParams(-1, -2).apply {
+            topMargin = dp(10)
+            bottomMargin = dp(4)
         })
-        addView(shade, LayoutParams(-1, -2, Gravity.BOTTOM))
-        addView(ThemeUi.button(context, ThemeUi.palette(true), AppLanguage.text(context, "driving.close"),
-            ThemeUi.ROLE_ACCENT_FILL, minHeightDp = 48f).apply {
-            // 退出按钮固定淡绿色，不随深浅主题变化；尺寸保持 48dp 高、wrap 宽。
-            ThemeUi.bg(this, 0xFFB9F6CA.toInt(), 12f)
-            setTextColor(0xFF1B5E20.toInt())
-            setOnClickListener { onClose?.invoke() }
-        }, LayoutParams(-2, dp(48), Gravity.TOP or Gravity.END).apply {
-            topMargin = dp(58); rightMargin = dp(14)
+
+        content.addView(scrollView, LinearLayout.LayoutParams(-1, 0, 1f))
+
+        content.addView(LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            background = ThemeUi.bgDrawable(context, palette.surface, 18f)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            addView(ThemeUi.row(context).apply {
+                gravity = Gravity.CENTER
+                addView(iconButton(R.drawable.ic_prev, AppLanguage.text(context, "previous"), 72, 20) {
+                    onPrevious?.invoke()
+                }, LinearLayout.LayoutParams(dp(72), dp(72)))
+                addView(play.apply {
+                    contentDescription = AppLanguage.text(context, "play")
+                    setOnClickListener { onPlayPause?.invoke() }
+                }, LinearLayout.LayoutParams(dp(76), dp(76)).apply {
+                    leftMargin = dp(24)
+                    rightMargin = dp(24)
+                })
+                addView(iconButton(R.drawable.ic_next, AppLanguage.text(context, "next"), 72, 20) {
+                    onNext?.invoke()
+                }, LinearLayout.LayoutParams(dp(72), dp(72)))
+            }, LinearLayout.LayoutParams(-1, -2))
+            addView(progressHost, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
+            addView(ThemeUi.row(context).apply {
+                gravity = Gravity.CENTER
+                loopButton.background = ThemeUi.bgDrawable(context, palette.surfaceAlt, 14f)
+                loopButton.setOnClickListener { onCycleMode?.invoke() }
+                addView(loopButton, LinearLayout.LayoutParams(0, dp(44), 1f).apply { rightMargin = dp(6) })
+                addView(iconButton(R.drawable.ic_list, AppLanguage.text(context, "player.song_list"),
+                    44, 10, ThemeUi.bgDrawable(context, palette.surfaceAlt, 14f)) {
+                    onShowList?.invoke()
+                }, LinearLayout.LayoutParams(0, dp(44), 1f).apply {
+                    leftMargin = dp(6)
+                    rightMargin = dp(6)
+                })
+                addView(iconButton(R.drawable.ic_mini_more, AppLanguage.text(context, "player.more"),
+                    44, 10, ThemeUi.bgDrawable(context, palette.surfaceAlt, 14f)) {
+                    onShowMore?.invoke()
+                }, LinearLayout.LayoutParams(0, dp(44), 1f).apply { leftMargin = dp(6) })
+            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+            addView(ThemeUi.button(context, palette, AppLanguage.text(context, "driving.close"),
+                ThemeUi.ROLE_SURFACE_ALT, minHeightDp = 44f).apply {
+                textSize = 15f
+                setOnClickListener { onClose?.invoke() }
+            }, LinearLayout.LayoutParams(-1, dp(44)).apply { topMargin = dp(6) })
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+
+        seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(bar: SeekBar, progress: Int, fromUser: Boolean) {
+                if (fromUser) currentTime.text = time(durationSeconds * progress / 1000.0)
+            }
+
+            override fun onStartTrackingTouch(bar: SeekBar) {
+                draggingSeek = true
+            }
+
+            override fun onStopTrackingTouch(bar: SeekBar) {
+                draggingSeek = false
+                val target = durationSeconds * bar.progress / 1000.0
+                currentTime.text = time(target)
+                onSeek?.invoke(target)
+            }
         })
+        ThemeUi.configureSeekBar(seek, palette, playback = true)
+        progressHost.addView(currentTime, LinearLayout.LayoutParams(-2, dp(28)).apply {
+            gravity = Gravity.CENTER_VERTICAL
+        })
+        progressHost.addView(seek, LinearLayout.LayoutParams(0, dp(28), 1f).apply {
+            leftMargin = dp(8)
+            rightMargin = dp(8)
+        })
+        progressHost.addView(durationTime, LinearLayout.LayoutParams(-2, dp(28)).apply {
+            gravity = Gravity.CENTER_VERTICAL
+        })
+
+        renderTabs()
+        renderList()
     }
 
-    private fun bigButton(label: String, action: () -> Unit) =
-        ThemeUi.button(context, ThemeUi.palette(true), label, ThemeUi.ROLE_SURFACE_ALT, minHeightDp = 68f).apply {
-            textSize = 28f
+    fun update(item: MusicItem?, stationId: String?, isLive: Boolean,
+               playing: Boolean, mode: PlayMode, liveLabel: String,
+               positionSeconds: Double, durationSeconds: Double) {
+        live = isLive
+        currentSongId = if (isLive) null else item?.id
+        currentStationId = if (isLive) stationId else null
+        this.durationSeconds = durationSeconds.coerceAtLeast(0.0)
+        progressHost.visibility = if (isLive) View.GONE else View.VISIBLE
+        seek.isEnabled = !isLive && this.durationSeconds > 0.0
+        if (!draggingSeek) {
+            seek.progress = if (this.durationSeconds > 0.0)
+                (positionSeconds / this.durationSeconds * 1000.0).toInt().coerceIn(0, 1000) else 0
+            currentTime.text = time(positionSeconds)
+            durationTime.text = time(this.durationSeconds)
+        }
+        play.setImageResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
+        play.contentDescription = AppLanguage.text(context, if (playing) "pause" else "play")
+        loopButton.setImageResource(if (isLive) R.drawable.ic_mini_loop else when (mode) {
+            PlayMode.LOOP_LIST -> R.drawable.ic_mini_loop
+            PlayMode.LOOP_ONE -> R.drawable.ic_mini_loop1
+            PlayMode.SHUFFLE -> R.drawable.ic_mini_shuffle
+        })
+        loopButton.contentDescription = if (isLive) liveLabel else when (mode) {
+            PlayMode.LOOP_LIST -> AppLanguage.text(context, "mode.list")
+            PlayMode.LOOP_ONE -> AppLanguage.text(context, "mode.one")
+            PlayMode.SHUFFLE -> AppLanguage.text(context, "mode.shuffle")
+        }
+        val key = "$isLive:${currentSongId ?: -1}:${currentStationId.orEmpty()}"
+        if (key != lastSelectionKey) {
+            lastSelectionKey = key
+            selectedTab = when {
+                isLive -> DrivingTab.STATIONS
+                item != null && library.favoriteSongs.any { it.id == item.id && it.uri == item.uri } -> DrivingTab.FAVORITES
+                else -> DrivingTab.LOCAL
+            }
+            renderTabs()
+            renderList()
+        }
+    }
+
+    fun updateLibrary(next: DrivingLibrary) {
+        if (next == library) return
+        library = next
+        lastSelectionKey = ""
+        renderTabs()
+        renderList()
+    }
+
+    private fun renderTabs() {
+        tabButtons.forEach { (tab, button) ->
+            val isSelected = tab == selectedTab
+            button.background = ThemeUi.bgDrawable(context,
+                if (isSelected) palette.accent else palette.surfaceAlt, 12f)
+            button.setTextColor(if (isSelected) palette.darkInk else palette.sub)
+            button.typeface = if (isSelected) android.graphics.Typeface.DEFAULT_BOLD
+            else android.graphics.Typeface.DEFAULT
+            button.isSelected = isSelected
+        }
+    }
+
+    private fun renderList() {
+        listHost.removeAllViews()
+        currentRow = null
+        when (selectedTab) {
+            DrivingTab.LOCAL -> renderSongs(library.localSongs)
+            DrivingTab.FAVORITES -> renderSongs(library.favoriteSongs)
+            DrivingTab.STATIONS -> renderStations(library.favoriteStations)
+        }
+        if (listHost.childCount == 0) {
+            listHost.addView(ThemeUi.text(context, AppLanguage.text(context, "driving.empty"),
+                18f, palette, role = ThemeUi.ROLE_SUB).apply {
+                gravity = Gravity.CENTER
+                setPadding(0, dp(36), 0, dp(36))
+            }, LinearLayout.LayoutParams(-1, -2))
+        } else {
+            scrollView.post {
+                val row = currentRow ?: return@post
+                scrollView.smoothScrollTo(0, (row.top - scrollView.height / 3).coerceAtLeast(0))
+            }
+        }
+    }
+
+    private fun renderSongs(songs: List<MusicItem>) {
+        songs.forEachIndexed { index, item ->
+            val selected = !live && currentSongId == item.id
+            val row = addRow(
+                title = item.name.substringBeforeLast('.'),
+                meta = "${item.artist} · ${duration(item.duration)}",
+                selected = selected,
+                alternate = index % 2 == 1,
+                trailing = if (selected) "▸" else ""
+            ) { onSongSelected?.invoke(item, songs) }
+            if (selected) currentRow = row
+        }
+    }
+
+    private fun renderStations(stations: List<RadioStation>) {
+        stations.forEachIndexed { index, station ->
+            val selected = live && currentStationId == station.id
+            val row = addRow(
+                title = station.name,
+                meta = listOf(station.region, station.city, station.type).filter { it.isNotBlank() }.joinToString(" · "),
+                selected = selected,
+                alternate = index % 2 == 1,
+                trailing = if (selected) "LIVE" else ""
+            ) { onStationSelected?.invoke(station) }
+            if (selected) currentRow = row
+        }
+    }
+
+    private fun addRow(title: String, meta: String, selected: Boolean, alternate: Boolean,
+                       trailing: String, action: () -> Unit): View {
+        val row = ThemeUi.row(context).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(68)
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+            background = if (selected) ThemeUi.bgDrawable(context, palette.control, 12f)
+            else ThemeUi.bgDrawable(context, if (alternate) palette.surfaceAlt else palette.surface, 12f)
+            isFocusable = true
+            isClickable = true
             setOnClickListener { action() }
         }
-
-    fun update(item: MusicItem?, result: LyricsResult?, position: Long, playing: Boolean) {
-        title.text = item?.name?.substringBeforeLast('.') ?: AppLanguage.text(context, "no.song")
-        play.text = if (playing) "⏸" else "▶"
-        play.contentDescription = AppLanguage.text(context, if (playing) "pause" else "play")
-        lyrics = result
-        positionMs = position
-        if (lastPlaying != playing || kotlin.math.abs(positionMs - position) > 800) {
-            clockBaseMs = positionMs
-            clockAtMs = SystemClock.elapsedRealtime()
+        val textHost = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(ThemeUi.text(context, title, 18f, palette, bold = selected,
+                role = if (selected) ThemeUi.ROLE_ACCENT else ThemeUi.ROLE_TEXT).apply {
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            })
+            if (meta.isNotBlank()) addView(ThemeUi.text(context, meta, 14f, palette,
+                role = ThemeUi.ROLE_SUB).apply {
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            })
         }
-        lastPlaying = playing
-        renderLyrics(positionMs)
-    }
-
-    private fun renderLyrics(position: Long) {
-        val result = lyrics
-        val plainLines = result?.plainLyrics?.lineSequence()?.map { it.trim() }?.filter { it.isNotEmpty() }?.toList().orEmpty()
-        val current = if (result?.lines?.isNotEmpty() == true) result.lines.indexOfLast { it.timeMs <= position }
-        else if (plainLines.isNotEmpty()) ((position / 4000L).toInt() % plainLines.size) else -1
-        if (current != lastLoggedIndex) {
-            lastLoggedIndex = current
-            Log.i("8DDriveLyrics", "index=$current positionMs=$position lines=${result?.lines?.size ?: plainLines.size}")
+        row.addView(textHost, LinearLayout.LayoutParams(0, -2, 1f))
+        if (trailing.isNotBlank()) {
+            row.addView(ThemeUi.text(context, trailing, 14f, palette, bold = true,
+                role = ThemeUi.ROLE_ACCENT).apply {
+                gravity = Gravity.CENTER
+                setPadding(dp(10), 0, 0, 0)
+            }, LinearLayout.LayoutParams(-2, -2))
         }
-        lines.forEachIndexed { index, view ->
-            view.text = if (result?.lines?.isNotEmpty() == true)
-                result.lines.getOrNull(current - 1 + index)?.text.orEmpty()
-            else plainLines.getOrNull(current - 1 + index).orEmpty()
+        listHost.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
+        return row
+    }
+
+    private fun iconButton(iconRes: Int, description: String, sizeDp: Int, paddingDp: Int,
+                           background: Drawable? = null,
+                           tint: Int = palette.controlText,
+                           action: (() -> Unit)? = null): ImageButton =
+        ImageButton(context).apply {
+            setImageResource(iconRes)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            imageTintList = ColorStateList.valueOf(tint)
+            this.background = background
+            contentDescription = description
+            setPadding(dp(paddingDp), dp(paddingDp), dp(paddingDp), dp(paddingDp))
+            action?.let { setOnClickListener { it() } }
         }
+
+    private fun duration(ms: Long): String {
+        return time(ms / 1000.0)
     }
 
-    override fun onAttachedToWindow() {
-        super.onAttachedToWindow()
-        removeCallbacks(ticker)
-        post(ticker)
-    }
-
-    override fun onDetachedFromWindow() {
-        removeCallbacks(ticker)
-        super.onDetachedFromWindow()
-    }
-
-    @SuppressLint("ClickableViewAccessibility")
-    override fun onTouchEvent(event: MotionEvent): Boolean {
-        when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> downX = event.x
-            MotionEvent.ACTION_UP -> if (abs(event.x - downX) > dp(80)) {
-                visualizerChild?.let { it.restoreVisualState(true to nextVisualMode(it.visualState.second, event.x < downX)) }
-            }
-        }
-        return true
-    }
-
-    private val visualizerChild: VisualizerView? get() = (getChildAt(0) as? VisualizerView)
-    override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
-        if (event.actionMasked == MotionEvent.ACTION_DOWN) downX = event.x
-        return event.actionMasked == MotionEvent.ACTION_MOVE && abs(event.x - downX) > dp(24)
+    private fun time(seconds: Double): String {
+        val value = seconds.toInt().coerceAtLeast(0)
+        return "%d:%02d".format(value / 60, value % 60)
     }
 
     private fun dp(value: Int) = ThemeUi.dp(context, value.toFloat())

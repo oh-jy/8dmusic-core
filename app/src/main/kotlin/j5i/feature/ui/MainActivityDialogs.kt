@@ -23,9 +23,11 @@ import android.content.Intent
 import android.net.Uri
 import android.content.res.ColorStateList
 import j5i.spatial8d.core.PARAM_INFO
+import j5i.spatial8d.data.isOnlineAudio
 import j5i.spatial8d.ui.ThemeUi
 import j5i.spatial8d.ui.AppLanguage
 import j5i.spatial8d.ui.DrivingView
+import j5i.spatial8d.ui.DrivingLibrary
 import j5i.spatial8d.nfc.showNfcWriteSheet
 
 internal fun MainActivity.showSettingsSheet() {
@@ -97,6 +99,9 @@ internal fun MainActivity.showSettingsSheet() {
             section("settings.sources") {
                 addView(settingRow("source.manager", t("settings.sources.hint")) { showProviderManager() })
             }
+            section("settings.modules") {
+                addView(settingRow("settings.modules", t("settings.modules.hint")) { showModuleManager() })
+            }
             section("settings.utilities") {
                 addView(settingRow("settings.transfer", t("settings.transfer.demo")) { showTransferSheet() })
                 addView(settingRow("tools", "${t("tools.lookup")} · ${t("tools.replace")}") { showToolsSheet() })
@@ -116,6 +121,49 @@ internal fun MainActivity.showSettingsSheet() {
         }
         dialog.show()
     }
+
+internal fun MainActivity.showModuleManager() {
+    lateinit var dialog: Dialog
+    val pages = listOf(AppPage.FM, AppPage.ONLINE, AppPage.VIDEO)
+    val labels = pages.map { t("module.${it.name.lowercase()}") }
+    var enabled = appPages?.enabledPages()?.toMutableSet() ?: mutableSetOf(AppPage.HOME)
+    fun persistAndReopen() {
+        appPages?.setEnabledPages(enabled)
+        dialog.dismiss()
+    }
+    dialog = ThemeUi.showSheet(this, palette, t("settings.modules"), t("settings.modules.hint"), compactPicker = true) {
+        fun refreshSummary() {
+            val current = tag as? TextView ?: ThemeUi.text(this@showModuleManager, "", ThemeUi.TEXT_META, palette, role = ThemeUi.ROLE_SUB).apply {
+                tag = this
+                addView(this, LinearLayout.LayoutParams(-1, -2).apply {
+                    bottomMargin = ThemeUi.space(this@showModuleManager, ThemeUi.ITEM_GAP)
+                })
+            }
+            current.text = (listOf(AppPage.HOME) + pages).joinToString(" · ") { page ->
+                "${t("module.${page.name.lowercase()}")} ${if (page in enabled) "✓" else "×"}"
+            }
+        }
+        pages.forEachIndexed { index, page ->
+            addView(ThemeUi.text(this@showModuleManager, labels[index],
+                if (page in enabled) ThemeUi.TEXT_SECTION else ThemeUi.TEXT_BODY, palette,
+                bold = page in enabled, role = if (page in enabled) ThemeUi.ROLE_ACCENT else ThemeUi.ROLE_SUB).apply {
+                minimumHeight = ThemeUi.controlHeight(this@showModuleManager, 48f)
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(ThemeUi.space(this@showModuleManager, ThemeUi.PAGE_INSET), 0,
+                    ThemeUi.space(this@showModuleManager, ThemeUi.PAGE_INSET), 0)
+                background = ThemeUi.bgDrawable(this@showModuleManager, palette.surfaceAlt, 10f)
+                setOnClickListener {
+                    if (page in enabled) enabled.remove(page) else enabled.add(page)
+                    persistAndReopen()
+                }
+            }, LinearLayout.LayoutParams(-1, ThemeUi.dp(this@showModuleManager, 48f)).apply {
+                bottomMargin = ThemeUi.space(this@showModuleManager, ThemeUi.ITEM_GAP)
+            })
+        }
+        refreshSummary()
+    }
+    dialog.show()
+}
 
 internal fun MainActivity.languageLabel(): String = when (AppLanguage.current(this)) {
         AppLanguage.SIMPLIFIED -> t("language.simplified")
@@ -143,21 +191,43 @@ internal fun MainActivity.showLanguagePicker() {
         }
     }
 
-internal fun MainActivity.showDrivingMode() {
+internal fun MainActivity.showDrivingMode(autoEntered: Boolean = false) {
         if (drivingDialog?.isShowing == true) return
-        val previousVisualState = visualizerView.visualState
-        // 驾驶模式会把可视化临时移入全屏 Dialog；每次进入前重新记录当前宿主，
-        // 避免之前的全屏操作已消费旧记录后退不出来。
-        rememberCurrentFullscreenHost(visualizerView)
-        (visualizerView.parent as? ViewGroup)?.removeView(visualizerView)
-        visualizerView.drivingLyrics = true
-        visualizerView.visibility = View.VISIBLE
-        visualizerView.restoreVisualState(true to 3)
-        val view = DrivingView(this, visualizerView).apply {
+        val library = drivingLibrary()
+        if (!isLive && currentItem?.let { item ->
+                library.favoriteSongs.any { it.id == item.id && it.uri == item.uri }
+            } == true) {
+            currentQueue = library.favoriteSongs
+            service?.syncQueue(currentQueue, currentUri)
+        }
+        drivingEnteredByCarMode = autoEntered
+        val view = DrivingView(this, library).apply {
             onClose = { drivingDialog?.dismiss() }
             onPlayPause = { togglePlayback() }
-            onPrevious = { service?.previous() }
-            onNext = { service?.next() }
+            onPrevious = { previous() }
+            onNext = { next() }
+            onSongSelected = { item, queueForSection ->
+                pendingQueue = queueForSection
+                queue = queueForSection
+                load(item, true)
+            }
+            onStationSelected = { playRadio(it) }
+            onCycleMode = {
+                if (isLive) {
+                    showRadioStreamPicker()
+                } else {
+                    val modes = j5i.spatial8d.data.PlayMode.entries
+                    val nextMode = modes[(modes.indexOf(currentMode()) + 1) % modes.size]
+                    preferences.edit().putString("mode", nextMode.name).apply()
+                    refreshPlayback()
+                }
+            }
+            onShowList = { if (isLive) openCurrentRadioSchedule() else showPlaylist() }
+            onShowMore = { showMiniPlayerMoreSheet() }
+            onSeek = { target ->
+                if (!isLive) service?.player?.seek(target, userInitiated = true)
+                updateDriving()
+            }
         }
         drivingView = view
         drivingDialog = Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen).apply {
@@ -165,14 +235,7 @@ internal fun MainActivity.showDrivingMode() {
             window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             setOnDismissListener {
                 drivingAutoDismissed = true
-                (visualizerView.parent as? ViewGroup)?.removeView(visualizerView)
-                restoreFullscreenHost(visualizerView)
-                visualizerView.drivingLyrics = false
-                val embedded = visualizerInPlayer()
-                visualizerView.compact = !embedded
-                visualizerView.visibility = if (embedded || curvePanel != 4) View.VISIBLE else View.GONE
-                visualizerView.restoreVisualState(previousVisualState)
-                rememberCurrentFullscreenHost(visualizerView)
+                drivingEnteredByCarMode = false
                 drivingView = null
             }
             show()
@@ -181,10 +244,35 @@ internal fun MainActivity.showDrivingMode() {
         updateDriving()
     }
 
+internal fun MainActivity.drivingLibrary(): DrivingLibrary {
+        val localSongs = songs.filterNot { it.isOnlineAudio() }
+        val favoriteSongs = localSongs.filter { musicStore.isFavorite(it.id) }
+        val pinned = runCatching {
+            org.json.JSONArray(preferences.getString("pinnedRadioStations", "[]"))
+        }.getOrDefault(org.json.JSONArray())
+        val stationById = importedStations().associateBy { it.id }
+        val favoriteStations = (0 until pinned.length()).mapNotNull { stationById[pinned.optString(it)] }
+        return DrivingLibrary(localSongs, favoriteSongs, favoriteStations)
+}
+
+internal fun MainActivity.refreshDrivingLibrary() {
+        if (drivingDialog?.isShowing == true) drivingView?.updateLibrary(drivingLibrary())
+}
+
 internal fun MainActivity.updateDriving() {
+        val view = drivingView ?: return
         val playing = if (isLive) service?.radio?.isPlaying == true else service?.player?.isPlaying == true
-        drivingView?.update(currentItem, currentLyrics,
-            ((service?.player?.position ?: 0.0) * 1000).toLong(), playing)
+        val station = if (isLive) importedStations().firstOrNull { it.id == currentStationId } else null
+        view.update(
+            if (isLive) null else currentItem,
+            station?.id,
+            isLive,
+            playing,
+            currentMode(),
+            t("live.lines"),
+            if (isLive) 0.0 else (service?.player?.position ?: 0.0),
+            if (isLive) 0.0 else (service?.player?.duration ?: 0.0)
+        )
     }
 
 internal fun MainActivity.showMetadataEditor() {

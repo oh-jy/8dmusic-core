@@ -53,6 +53,7 @@ class VisualizerView(context: Context) : LinearLayout(context) {
     var onExpand: (() -> Unit)? = null
     var onChooseEffect: (() -> Unit)? = null
     var onChooseSandImages: (() -> Unit)? = null
+    var onRhythmFlashPulse: ((Float) -> Unit)? = null
     var onVisualStateChanged: ((Pair<Boolean, Int>) -> Unit)? = null
     internal val spatialCurve = CurveView(context)
     private val spatialLegend = ThemeUi.row(context).apply {
@@ -198,7 +199,9 @@ class VisualizerView(context: Context) : LinearLayout(context) {
     }
     var dark = true
         set(value) { field = value; canvas.dark = value; updateMode() }
-    private val canvas = AudioCanvas(context, pcmClock)
+    private val canvas = AudioCanvas(context, pcmClock).apply {
+        onRhythmFlashPulse = { level -> this@VisualizerView.onRhythmFlashPulse?.invoke(level) }
+    }
     private val stage = object : FrameLayout(context) {
     }
     val spatialAvatar = SpatialVisualization(context).apply { drawStarfield = true }
@@ -739,6 +742,8 @@ class VisualizerView(context: Context) : LinearLayout(context) {
     private fun dp(value: Float) = ThemeUi.dp(context, value)
 
     private class AudioCanvas(context: Context, private val pcmClock: PcmVisualClock) : View(context) {
+        var onRhythmFlashPulse: ((Float) -> Unit)? = null
+        private var lastRhythmFlashBeat = 0L
         var dark = true
         var mode = 0
         var compact = false
@@ -1206,6 +1211,13 @@ class VisualizerView(context: Context) : LinearLayout(context) {
                 if (!blendBackground) {
                     if (creative.brightness < 100) c.drawColor(Color.argb((100 - creative.brightness) * 255 / 100, 0, 0, 0))
                     if (creative.brightness > 100) c.drawColor(Color.argb((creative.brightness - 100) * 128 / 100, 255, 255, 255))
+                }
+                if (creative.rhythmFlash) {
+                    val beat = pcmClock.beatAtNs
+                    if (beat != 0L && beat != lastRhythmFlashBeat) {
+                        lastRhythmFlashBeat = beat
+                        onRhythmFlashPulse?.invoke((delayedRms * 8f + delayedPeak * 1.5f).coerceIn(0f, 1f))
+                    }
                 }
                 paint.shader = null
                 paint.style = Paint.Style.STROKE

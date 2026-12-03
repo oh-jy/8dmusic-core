@@ -687,6 +687,7 @@ internal fun MainActivity.refreshPlayback() {
         if (isViewReady(this@refreshPlayback::homeEqualizerQuick)) {
             homeEqualizerQuick.text = "${equalizer.presetName} ▾"
         }
+        updateDriving()
         equalizer.sync(service?.player, service?.radio)
     }
 

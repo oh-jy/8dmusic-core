@@ -27,6 +27,23 @@ import kotlin.test.assertContentEquals
 
 /** 不启动 Android 设备的纯逻辑回归。 */
 class MainActivityLogicCheck {
+    @Test fun appModuleVisibilityDefaultsToHomeAndKeepsOnlyKnownPages() {
+        val home = AppPage.HOME
+        check(AppPageHost.decodeEnabledPages(null) == setOf(home))
+        check(AppPageHost.decodeEnabledPages("") == emptySet<AppPage>())
+        check(AppPageHost.decodeEnabledPages("FM,UNKNOWN,VIDEO") == setOf(AppPage.FM, AppPage.VIDEO))
+        check(AppPageHost.encodeEnabledPages(setOf(home, AppPage.ONLINE)) == "HOME,ONLINE")
+        check(AppPageHost.carouselPages(setOf(home)) == listOf(home))
+        check(AppPageHost.carouselPages(setOf(home, AppPage.FM, AppPage.VIDEO)) ==
+            listOf(home, AppPage.FM, AppPage.VIDEO))
+        val visible = AppPageHost.carouselPages(setOf(home, AppPage.ONLINE))
+        check(visible == listOf(home, AppPage.ONLINE))
+        check(AppPageHost.nextIndex(0, 1, visible.size) == 1)
+        check(AppPageHost.nextIndex(1, 1, visible.size) == 0)
+        check(AppPageHost.nextIndex(0, -1, visible.size) == 1)
+        check(AppPageHost.nextIndex(0, 1, 1) == 0)
+    }
+
     @Test fun aacConfigPreservesLcAndSbrFromAdts() {
         val lc = byteArrayOf(0xff.toByte(), 0xf1.toByte(), 0x4c, 0x80.toByte(), 0, 0x1f, 0xfc.toByte())
         val he = byteArrayOf(0xff.toByte(), 0xf1.toByte(), 0x50, 0x80.toByte(), 0, 0x1f, 0xfc.toByte())

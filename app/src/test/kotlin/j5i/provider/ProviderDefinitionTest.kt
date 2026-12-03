@@ -69,10 +69,12 @@ class ProviderDefinitionTest {
     }
 
     @Test fun searchReadsOptionalAlbumAndSizePaths() {
-        val p = parse("""{"version":1,"id":"demo","name":"Demo","type":"music","search":{"url":"https://api.example/search?q={query}","results":"items","id":"id","title":"name","artist":"artist","audio":"audio","album":"album.name","size":"fileSize"}}""")
-        val tracks = ProviderSearch.parse(p, org.json.JSONObject("""{"items":[{"id":"1","name":"Song","album":{"name":"Album"},"fileSize":3145728},{"id":"2","name":"Unknown","fileSize":-1}]}"""))
+        val p = parse("""{"version":1,"id":"demo","name":"Demo","type":"music","search":{"url":"https://api.example/search?q={query}","results":"items","id":"id","title":"name","artist":"artist","audio":"audio","album":"album.name","size":"fileSize","audioBitrate":"audioBr","videoBitrate":"videoBr"}}""")
+        val tracks = ProviderSearch.parse(p, org.json.JSONObject("""{"items":[{"id":"1","name":"Song","album":{"name":"Album"},"fileSize":3145728,"audioBr":320000,"videoBr":4000000},{"id":"2","name":"Unknown","fileSize":-1}]}"""))
         assertEquals("Album", tracks[0].album)
         assertEquals(3145728L, tracks[0].size)
+        assertEquals(320000L, tracks[0].audioBitrate)
+        assertEquals(4000000L, tracks[0].videoBitrate)
         assertEquals("", tracks[1].album)
         assertEquals(0L, tracks[1].size)
     }

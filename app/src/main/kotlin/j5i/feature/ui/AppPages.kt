@@ -1,12 +1,13 @@
 package j5i.spatial8d.feature.ui
 
 import android.content.Context
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.widget.FrameLayout
-import androidx.recyclerview.widget.RecyclerView
-import androidx.viewpager2.widget.ViewPager2
 import j5i.spatial8d.ui.ThemeUi
+import kotlin.math.abs
 
 internal enum class AppPage(val label: String) {
     HOME("首页"),
@@ -16,42 +17,104 @@ internal enum class AppPage(val label: String) {
 }
 
 internal class AppPageHost(context: Context) : FrameLayout(context) {
+    companion object {
+        private const val ENABLED_PAGES_KEY = "enabledAppPages"
+        private val DEFAULT_ENABLED_PAGES = setOf(AppPage.HOME)
+
+        fun encodeEnabledPages(pages: Set<AppPage>): String =
+            AppPage.entries.filter { it in pages }.joinToString(",") { it.name }
+
+        fun decodeEnabledPages(raw: String?): Set<AppPage> = when (raw) {
+            null -> DEFAULT_ENABLED_PAGES
+            "" -> emptySet()
+            else -> raw.split(',').mapNotNull { name -> AppPage.entries.firstOrNull { it.name == name } }.toSet()
+        }
+
+        fun carouselPages(enabledPages: Set<AppPage>): List<AppPage> =
+            AppPage.entries.filter { it in enabledPages }
+
+        fun nextIndex(currentIndex: Int, delta: Int, pageCount: Int): Int =
+            if (pageCount <= 1) 0 else ((currentIndex + delta) % pageCount + pageCount) % pageCount
+    }
+
     internal var currentPage = AppPage.HOME
     internal var pageChangeListener: ((AppPage) -> Unit)? = null
 
-    private val pageCount = AppPage.entries.size
-    private val startPosition = Int.MAX_VALUE / 2 / pageCount * pageCount
     private val pageViews = mutableMapOf<AppPage, View>()
-    private val pager = ViewPager2(context)
-    private val pagerAdapter = object : RecyclerView.Adapter<PageHolder>() {
-        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): PageHolder =
-            PageHolder(FrameLayout(parent.context).apply {
-                layoutParams = FrameLayout.LayoutParams(-1, -1)
-            })
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+    private val overlay = FrameLayout(context).apply {
+        visibility = View.GONE
+        isClickable = true
+        setBackgroundColor(android.graphics.Color.TRANSPARENT)
+    }
+    private val pageHost = object : FrameLayout(context) {
+        private var downX = 0f
+        private var downY = 0f
+        private var intercepted = false
 
-        override fun onBindViewHolder(holder: PageHolder, position: Int) {
-            val page = pageAt(position)
-            val view = pageViews[page] ?: return
-            val container = holder.itemView as ViewGroup
-            container.removeAllViews()
-            (view.parent as? ViewGroup)?.removeView(view)
-            container.addView(view, FrameLayout.LayoutParams(-1, -1))
+        override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = event.x
+                    downY = event.y
+                    intercepted = false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = event.x - downX
+                    val dy = event.y - downY
+                    if (canSwipe() && !intercepted && abs(dx) > touchSlop && abs(dx) > abs(dy)) {
+                        intercepted = true
+                        return true
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    intercepted = false
+                }
+            }
+            return super.onInterceptTouchEvent(event)
         }
 
-        override fun getItemCount(): Int = Int.MAX_VALUE
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            if (!canSwipe()) return super.onTouchEvent(event)
+            when (event.actionMasked) {
+                MotionEvent.ACTION_UP -> {
+                    val dx = event.x - downX
+                    if (abs(dx) > touchSlop) step(if (dx > 0) -1 else 1)
+                    intercepted = false
+                    return true
+                }
+                MotionEvent.ACTION_CANCEL -> intercepted = false
+            }
+            return super.onTouchEvent(event)
+        }
     }
+    private val preferences = context.getSharedPreferences("spatial8d", Context.MODE_PRIVATE)
+    private var swipeEnabled = true
+    private var enabledPages = decodeEnabledPages(preferences.getString(ENABLED_PAGES_KEY, null)) + AppPage.HOME
+    private var visiblePages = carouselPages(enabledPages)
+    private var currentIndex = visiblePages.indexOf(AppPage.HOME).coerceAtLeast(0)
+    private var lastEnabledPage = AppPage.HOME
+    private var overlayPage: AppPage? = null
 
     init {
         setBackgroundColor(android.graphics.Color.TRANSPARENT)
-        pager.adapter = pagerAdapter
-        pager.registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
-            override fun onPageSelected(position: Int) {
-                currentPage = pageAt(position)
-                pageChangeListener?.invoke(currentPage)
-            }
-        })
-        pager.setCurrentItem(startPosition, false)
-        addView(pager, FrameLayout.LayoutParams(-1, -1))
+        addView(pageHost, FrameLayout.LayoutParams(-1, -1))
+        addView(overlay, FrameLayout.LayoutParams(-1, -1))
+        syncSwipeEnabled()
+    }
+
+    fun enabledPages(): Set<AppPage> = enabledPages
+
+    fun setEnabledPages(pages: Set<AppPage>) {
+        enabledPages = pages + AppPage.HOME
+        preferences.edit().putString(ENABLED_PAGES_KEY, encodeEnabledPages(enabledPages)).apply()
+        visiblePages = carouselPages(enabledPages)
+        if (lastEnabledPage !in visiblePages) lastEnabledPage = AppPage.HOME
+        hideOverlay()
+        currentPage = lastEnabledPage
+        currentIndex = visiblePages.indexOf(currentPage).coerceAtLeast(0)
+        showPage(currentIndex)
+        syncSwipeEnabled()
     }
 
     fun register(page: AppPage, view: View) {
@@ -60,27 +123,80 @@ internal class AppPageHost(context: Context) : FrameLayout(context) {
             view.setPadding(ThemeUi.dp(context, 10f), ThemeUi.dp(context, 6f), ThemeUi.dp(context, 10f), 0)
         }
         pageViews[page] = view
-        pagerAdapter.notifyDataSetChanged()
+        if (page == currentPage && pageHost.childCount == 0) showPage(currentIndex)
     }
 
     fun view(page: AppPage): View? = pageViews[page]
 
     fun switchTo(page: AppPage, animate: Boolean = true) {
-        if (page == currentPage) return
-        currentPage = page
-        val currentIndex = pageAt(pager.currentItem).ordinal
-        var offset = (page.ordinal - currentIndex + pageCount) % pageCount
-        if (offset > pageCount / 2) offset -= pageCount
-        pager.setCurrentItem(pager.currentItem + offset, animate)
-        pageChangeListener?.invoke(page)
+        if (page !in enabledPages) {
+            showOverlay(page)
+            currentPage = page
+            pageChangeListener?.invoke(page)
+            return
+        }
+        hideOverlay()
+        val index = visiblePages.indexOf(page).coerceAtLeast(0)
+        lastEnabledPage = page
+        showPage(index)
     }
 
     fun setSwipeEnabled(enabled: Boolean) {
-        pager.isUserInputEnabled = enabled
+        if (swipeEnabled == enabled) return
+        swipeEnabled = enabled
+        syncSwipeEnabled()
     }
 
-    private fun pageAt(position: Int): AppPage =
-        AppPage.entries[((position % pageCount) + pageCount) % pageCount]
+    private fun canSwipe(): Boolean =
+        swipeEnabled && overlayPage == null && visiblePages.size > 1
 
-    internal class PageHolder(view: View) : RecyclerView.ViewHolder(view)
+    private fun step(delta: Int) {
+        if (!canSwipe()) return
+        showPage(nextIndex(currentIndex, delta, visiblePages.size))
+    }
+
+    private fun showPage(index: Int) {
+        val page = visiblePages.getOrNull(index) ?: return
+        val view = pageViews[page] ?: return
+        currentIndex = index
+        currentPage = page
+        if (pageHost.childCount == 1 && pageHost.getChildAt(0) === view) {
+            pageChangeListener?.invoke(page)
+            return
+        }
+        (view.parent as? ViewGroup)?.removeView(view)
+        pageHost.removeAllViews()
+        pageHost.addView(view, FrameLayout.LayoutParams(-1, -1))
+        pageChangeListener?.invoke(page)
+    }
+
+    private fun syncSwipeEnabled() {
+        pageHost.isClickable = canSwipe()
+    }
+
+    private fun showOverlay(page: AppPage) {
+        val view = pageViews[page] ?: return
+        overlayPage?.let { previous ->
+            pageViews[previous]?.let { previousView ->
+                (previousView.parent as? ViewGroup)?.removeView(previousView)
+            }
+        }
+        (view.parent as? ViewGroup)?.removeView(view)
+        overlay.removeAllViews()
+        overlay.addView(view, FrameLayout.LayoutParams(-1, -1))
+        overlay.visibility = View.VISIBLE
+        overlayPage = page
+        syncSwipeEnabled()
+    }
+
+    private fun hideOverlay() {
+        val page = overlayPage ?: return
+        pageViews[page]?.let { view ->
+            (view.parent as? ViewGroup)?.removeView(view)
+        }
+        overlay.removeAllViews()
+        overlay.visibility = View.GONE
+        overlayPage = null
+        syncSwipeEnabled()
+    }
 }

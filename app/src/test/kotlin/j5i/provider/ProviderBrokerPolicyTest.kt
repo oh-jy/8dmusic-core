@@ -42,6 +42,20 @@ class ProviderBrokerPolicyTest {
         assertFails { ProviderBrokerPolicy.parse("""{"method":"GET","url":"https://example.com/","responseCharset":"UTF-16"}""", domains) }
     }
 
+    @Test fun allowsKnownBodianClientHeadersOnly() {
+        val request = ProviderBrokerPolicy.parse(
+            """{"method":"GET","url":"https://bd-api.kuwo.cn/api/search","headers":{"plat":"win","api-ver":"application/json","channel":"W1","brand":"Windows 11","net":"wifi","ver":"1.1.5","svrver":"13","devid":"0123456789abcdef","qimei36":"0123456789abcdef"}}""",
+            listOf("bd-api.kuwo.cn")
+        )
+        assertEquals("win", request.headers["plat"])
+        assertFails {
+            ProviderBrokerPolicy.parse(
+                """{"method":"GET","url":"https://bd-api.kuwo.cn/api/search","headers":{"authorization":"secret"}}""",
+                listOf("bd-api.kuwo.cn")
+            )
+        }
+    }
+
     @Test fun credentialsStayOnInitialHost() {
         kotlin.test.assertTrue(ProviderNetwork.forwardHeader("Cookie", "example.com", "EXAMPLE.com"))
         kotlin.test.assertFalse(ProviderNetwork.forwardHeader("Cookie", "example.com", "other.example.com"))

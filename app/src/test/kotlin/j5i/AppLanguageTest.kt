@@ -24,6 +24,11 @@ class AppLanguageTest {
     }
 
     @Test fun videoAndCreativeTextUsesSelectedLanguage() {
+        for (language in listOf(AppLanguage.SIMPLIFIED, AppLanguage.TRADITIONAL, AppLanguage.ENGLISH)) {
+            for (key in listOf("settings.modules", "settings.modules.hint", "module.home", "module.fm", "module.online", "module.video")) {
+                kotlin.test.assertNotEquals(key, AppLanguage.textForLanguage(language, key))
+            }
+        }
         assertEquals("清晰度", AppLanguage.textForLanguage(AppLanguage.SIMPLIFIED, "video.quality"))
         assertEquals("影片連結", AppLanguage.textForLanguage(AppLanguage.TRADITIONAL, "video.links"))
         assertEquals("Quality", AppLanguage.textForLanguage(AppLanguage.ENGLISH, "video.quality"))

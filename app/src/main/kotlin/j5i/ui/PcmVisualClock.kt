@@ -39,6 +39,7 @@ class PcmVisualClock {
     private data class Chunk(val atNs: Long, val rms: Double, val peak: Double, val beat: Boolean)
     private val chunks = ArrayDeque<Chunk>()
     private val detector = BeatDetector()
+    var onBeat: ((Double) -> Unit)? = null
     @Volatile var generation = 0L; private set
     @Volatile var rms = 0.0; private set
     @Volatile var peak = 0.0; private set
@@ -80,7 +81,9 @@ class PcmVisualClock {
         if (lastInputNs != 0L && now - lastInputNs > 500_000_000L) reset()
         lastInputNs = now
         val rms = sqrt(sum / count)
-        chunks.addLast(Chunk(now + DELAY_NS, rms, peak, detector.accept(rms, now)))
+        val beat = detector.accept(rms, now)
+        if (beat) onBeat?.invoke(rms)
+        chunks.addLast(Chunk(now + DELAY_NS, rms, peak, beat))
         while (chunks.size > 32) chunks.removeFirst()
         PerfTrace.sample("clock.acceptNs", System.nanoTime() - startedAt)
     }

@@ -136,7 +136,6 @@ internal fun MainActivity.showLyricsSearch() {
     if (!isLive) {
         actions += t("cover.search") to { showCoverActions() }
         actions += t("artist.image.title") to { showArtistImageSheet() }
-        actions += t("metadata.edit") to { showMetadataEditor() }
     }
     fun online(label: String, query: String, mvOnly: Boolean = false) {
         if (query.isBlank()) return
@@ -170,7 +169,7 @@ internal fun MainActivity.showLyricsSearch() {
         }
         dialog.show()
     }
-    pickOption(t("player.song_search"), actions.map { it.first }, -1) { actions[it].second() }
+    pickOption(t("player.related_search"), actions.map { it.first }, -1) { actions[it].second() }
 }
 
 internal fun MainActivity.showEqualizerPresetPicker() {
@@ -349,27 +348,19 @@ internal fun MainActivity.showMiniPlayerMoreSheet() {
         return
     }
     val labels = listOf(
-        "${t("home.play_mode")} · ${modeText()}",
         t("settings.transfer"),
-        t("player.sleep_timer"),
-        t("player.song_search"),
+        t("player.related_search"),
+        t("metadata.edit"),
         t("player.song_list"),
         t("settings")
     )
     pickOption(t("player.more"), labels, -1) { index ->
         when (index) {
-            0 -> {
-                val modes = j5i.spatial8d.data.PlayMode.entries
-                val next = modes[(modes.indexOf(currentMode()) + 1) % modes.size]
-                preferences.edit().putString("mode", next.name).apply()
-                refreshPlayback()
-                toast(modeText())
-            }
-            1 -> showTransferSheet()
-            2 -> showSleepTimerSheet()
-            3 -> showLyricsSearch()
-            4 -> showPlaylist()
-            5 -> showSettingsSheet()
+            0 -> showTransferSheet()
+            1 -> showLyricsSearch()
+            2 -> if (!isLive) showMetadataEditor()
+            3 -> showPlaylist()
+            4 -> showSettingsSheet()
         }
     }
 }

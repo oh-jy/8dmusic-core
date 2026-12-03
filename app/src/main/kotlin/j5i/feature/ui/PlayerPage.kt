@@ -81,6 +81,7 @@ internal class PlayerPage(private val activity: MainActivity) {
     private val currentTime = TextView(activity)
     private val durationTime = TextView(activity)
     private val playButton = ImageButton(activity)
+    private lateinit var rhythmFlashButton: ImageButton
     private val loopButton: LinearLayout
     private val timerButton: LinearLayout
     private val searchButton: LinearLayout
@@ -143,7 +144,7 @@ internal class PlayerPage(private val activity: MainActivity) {
         timerButton = bottomAction(R.drawable.ic_timer, activity.t("player.sleep_timer")) {
             activity.showSleepTimerSheet()
         }
-        searchButton = bottomAction(R.drawable.ic_search, activity.t("player.song_search")) {
+        searchButton = bottomAction(R.drawable.ic_search, activity.t("player.related_search")) {
             activity.showLyricsSearch()
         }
         listButton = bottomAction(R.drawable.ic_list_music, activity.t("player.song_list")) {
@@ -542,12 +543,20 @@ internal class PlayerPage(private val activity: MainActivity) {
                 ThemeUi.dp(activity, 10f), ThemeUi.dp(activity, 10f))
         })
 
+        val rhythmFlashControl = iconButton(R.drawable.ic_rhythm_flash,
+            activity.t("visual.rhythm_flash.description"),
+            { activity.toggleRhythmFlash() }, 38f, null).also { rhythmFlashButton = it }
+
         // 更多按钮并入播放控制行，中心与底部歌曲列表按钮对齐。
         val moreButton = iconButton(R.drawable.ic_more_vertical, activity.t("player.more"),
             action = { activity.showMiniPlayerMoreSheet() }, background = null).apply { rotation = 90f }
         val transportHost = FrameLayout(activity).apply {
             // 播放控制始终整组居中；更多按钮独立叠加在右侧，不参与居中排版。
             addView(transport, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+            addView(rhythmFlashControl, FrameLayout.LayoutParams(
+                ThemeUi.dp(activity, 38f), ThemeUi.dp(activity, 38f),
+                Gravity.START or Gravity.CENTER_VERTICAL
+            ))
             addView(moreButton, FrameLayout.LayoutParams(
                 ThemeUi.dp(activity, 38f), ThemeUi.dp(activity, 38f),
                 Gravity.END or Gravity.CENTER_VERTICAL
@@ -562,6 +571,11 @@ internal class PlayerPage(private val activity: MainActivity) {
                 if (lp.rightMargin != margin) {
                     lp.rightMargin = margin
                     moreButton.requestLayout()
+                }
+                val flashLp = rhythmFlashButton.layoutParams as FrameLayout.LayoutParams
+                if (flashLp.leftMargin != margin) {
+                    flashLp.leftMargin = margin
+                    rhythmFlashControl.requestLayout()
                 }
             }
         }
@@ -705,6 +719,12 @@ internal class PlayerPage(private val activity: MainActivity) {
         playButton.contentDescription = activity.t(if (playing) "pause" else "play")
         playButton.background = ThemeUi.bgDrawable(activity, activity.palette.accent, 26f)
         playButton.imageTintList = ColorStateList.valueOf(activity.palette.darkInk)
+        val rhythmFlashActive = activity.rhythmFlashEnabled()
+        rhythmFlashButton.contentDescription = activity.t("visual.rhythm_flash.description")
+        rhythmFlashButton.imageTintList = ColorStateList.valueOf(
+            if (rhythmFlashActive) activity.palette.accent else activity.palette.sub)
+        rhythmFlashButton.background = ThemeUi.bgDrawable(activity,
+            if (rhythmFlashActive) activity.palette.control else android.graphics.Color.TRANSPARENT, 19f)
         currentTime.text = if (live) "● LIVE · ${activity.t("ui.radio.live")}" else activity.time(player?.position ?: 0.0)
         durationTime.text = if (live) activity.t("status.playing").takeIf { playing } ?: activity.playbackStatus
             else activity.time(player?.duration ?: 0.0)
@@ -725,7 +745,7 @@ internal class PlayerPage(private val activity: MainActivity) {
         val listLabel = activity.t(if (live) "fm" else "player.song_list")
         (listButton.getChildAt(1) as TextView).text = listLabel
         listButton.contentDescription = listLabel
-        val searchLabel = activity.t(if (live) "source.radio.schedule" else "player.song_search")
+        val searchLabel = activity.t(if (live) "source.radio.schedule" else "player.related_search")
         (searchButton.getChildAt(1) as TextView).text = searchLabel
         searchButton.contentDescription = searchLabel
         if (live) searchButton.setOnClickListener { activity.openCurrentRadioSchedule() }

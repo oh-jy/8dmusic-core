@@ -8,7 +8,8 @@ import java.net.URLEncoder
 internal object ProviderSearch {
     data class Track(val id: String, val title: String, val artist: String, val audioUrl: String?,
                      val duration: Long = 0, val vip: Boolean = false, val mvUrl: String = "",
-                     val album: String = "", val size: Long = 0)
+                     val album: String = "", val size: Long = 0, val audioBitrate: Long = 0,
+                     val videoBitrate: Long = 0)
 
     fun search(provider: ProviderDefinition, query: String, page: Int): List<Track> {
         require(provider.type == ProviderDefinition.Type.MUSIC)
@@ -53,7 +54,9 @@ internal object ProviderSearch {
                 search.durationPath?.let { text(it).toLongOrNull()?.coerceAtLeast(0) } ?: 0,
                 vip, search.mvUrlPath?.let { text(it) }.orEmpty(),
                 search.albumPath?.let { text(it) }.orEmpty(),
-                search.sizePath?.let { text(it).toLongOrNull()?.coerceAtLeast(0) } ?: 0)
+                search.sizePath?.let { text(it).toLongOrNull()?.coerceAtLeast(0) } ?: 0,
+                search.audioBitratePath?.let { text(it).toLongOrNull()?.coerceAtLeast(0) } ?: 0,
+                search.videoBitratePath?.let { text(it).toLongOrNull()?.coerceAtLeast(0) } ?: 0)
         }
     }
 }

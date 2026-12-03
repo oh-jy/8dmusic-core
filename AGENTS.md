@@ -6,6 +6,11 @@
 - 每一轮并行修复完成后将 `versionName` 的 patch 加 1；patch 满 10 时进位到 minor，并将 patch 归零，例如 `1.0.9 -> 1.1.0`。
 - 每次发布 GitHub Release 必须同时附带主 APK（默认不含 ASR）、全量 FM 配置 `all-fm-base64.txt` 和聚合 Provider `all-platforms-provider.jar`；即使 FM 或 Provider 没有变更也必须附带。发布后核对三个附件均已上传且校验值与本地一致。
 
+## 设备安装与更新
+
+- 通过 USB、Wi-Fi、文件管理器或其他方式传到设备的 APK 和 JAR，文件名必须包含生成/传输时的本机日期时间，格式为 `yyyyMMdd-HHmmss`，例如 `app-release-20261203-103015.apk`、`all-platforms-provider-20261203-103015.jar`。
+- 只给设备传输副本增加日期时间，不重命名或覆盖构建产物；设备安装、导入和校验时使用带时间戳的实际文件名，并记录对应的本地来源与校验值。
+
 ## 排查证据
 
 - 排查优先查看日志和代码，辅以参数断言及可重复的逻辑检查；非必要不截图，截图不能作为唯一验收证据。

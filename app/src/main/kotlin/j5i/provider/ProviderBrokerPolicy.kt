@@ -5,7 +5,10 @@ import java.net.URI
 
 /** Validate plugin request and redirect addresses against declared domains. */
 internal object ProviderBrokerPolicy {
-    private val allowedHeaders = setOf("accept", "content-type", "referer", "origin", "user-agent", "cookie")
+    private val allowedHeaders = setOf(
+        "accept", "content-type", "referer", "origin", "user-agent", "cookie",
+        "plat", "api-ver", "channel", "brand", "net", "ver", "svrver", "devid", "qimei36"
+    )
     data class Request(val method: String, val url: String, val headers: Map<String, String>, val body: String, val responseCharset: String)
 
     fun validateUrl(raw: String, domains: Collection<String>, allowHttp: Boolean = true): URI {

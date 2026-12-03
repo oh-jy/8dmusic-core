@@ -65,11 +65,28 @@ internal fun onlineDeclarativeTrackMatchesFilter(track: ProviderSearch.Track, fi
 internal fun onlinePluginTrackDetail(track: org.json.JSONObject): String = buildList {
     track.optString("album").takeIf { it.isNotBlank() }?.let { add(it) }
     track.optLong("size").takeIf { it > 0 }?.let { add("%.1f MB".format(java.util.Locale.ROOT, it / 1048576.0)) }
+    fun bitrate(vararg keys: String): String? = keys.asSequence().mapNotNull { key ->
+        track.optDouble(key, Double.NaN).takeUnless { it.isNaN() || it <= 0 }
+    }.firstOrNull()?.let { value -> if (value < 1000) "${value.toInt()} kbps" else "${(value / 1000).toInt()} kbps" }
+    bitrate("audioBitrate", "audio_bitrate", "bitrate")?.let { add("音频 $it") }
+    bitrate("videoBitrate", "video_bitrate")?.let { add("视频 $it") }
+    val duration = track.optDouble("duration")
+    val size = track.optDouble("size")
+    if (duration > 0 && size > 0 && bitrate("audioBitrate", "audio_bitrate", "bitrate") == null)
+        add("音频 ${(size * 8.0 / duration / 1000.0).toInt()} kbps")
+    val videoDuration = track.optDouble("mvDuration")
+    val videoSize = track.optDouble("mvSize")
+    if (videoDuration > 0 && videoSize > 0 && bitrate("videoBitrate", "video_bitrate") == null)
+        add("视频 ${(videoSize * 8.0 / videoDuration / 1000.0).toInt()} kbps")
 }.joinToString(" · ")
 
 internal fun onlineDeclarativeTrackDetail(track: ProviderSearch.Track): String = buildList {
     track.album.takeIf { it.isNotBlank() }?.let { add(it) }
     track.size.takeIf { it > 0 }?.let { add("%.1f MB".format(java.util.Locale.ROOT, it / 1048576.0)) }
+    if (track.audioBitrate > 0) add("音频 ${track.audioBitrate / if (track.audioBitrate >= 1000) 1000 else 1} kbps")
+    else if (track.duration > 0 && track.size > 0)
+        add("音频 ${(track.size * 8.0 / track.duration).toInt()} kbps")
+    if (track.videoBitrate > 0) add("视频 ${track.videoBitrate / if (track.videoBitrate >= 1000) 1000 else 1} kbps")
 }.joinToString(" · ")
 
 internal fun MainActivity.showImportPreview(
@@ -393,6 +410,9 @@ internal fun MainActivity.populateSourceSheet(body: LinearLayout, online: Boolea
     catch (e: Exception) { toast("${t("source.read_failed")}: ${errorDetail(e)}"); return }
     val plugins = try { pluginStore.list().filter { it.enabled && it.descriptor.id != "platform.guangbomi" && (if (online) "search" else "live") in it.descriptor.capabilities } }
         catch (e: Exception) { toast("${t("plugin.read_failed")}: ${errorDetail(e)}"); return }
+    val playableProviders = setOf("platform.bilibili", "platform.netease", "platform.qq", "platform.kugou", "platform.fivesing")
+    if (online) plugins.filterNot { it.descriptor.id in playableProviders }.forEach { pluginStore.setEnabled(it.descriptor.id, false) }
+    val visiblePlugins = if (online) plugins.filter { it.descriptor.id in playableProviders } else plugins
     fun compactButton(label: String, selected: Boolean = false, action: () -> Unit) =
         ThemeUi.button(this, palette, label, if (selected) ThemeUi.ROLE_ACCENT else ThemeUi.ROLE_TEXT, 30f).apply {
             textSize = 10f
@@ -406,16 +426,15 @@ internal fun MainActivity.populateSourceSheet(body: LinearLayout, online: Boolea
         }
     val sourceHeader = ThemeUi.row(this).apply {
         gravity = android.view.Gravity.END or android.view.Gravity.CENTER_VERTICAL
-        if (!online) plugins.forEach { entry ->
+        if (!online) visiblePlugins.forEach { entry ->
             addView(compactButton(entry.descriptor.name) { showLiveCatalog(entry, "fm") })
         }
     }
-    if (online) body.addView(sourceHeader)
-    else if (plugins.isNotEmpty()) body.addView(HorizontalScrollView(this).apply {
+    if (!online && visiblePlugins.isNotEmpty()) body.addView(HorizontalScrollView(this).apply {
         isHorizontalScrollBarEnabled = false
         addView(sourceHeader)
     })
-    if (entries.isEmpty() && plugins.isEmpty()) {
+    if (entries.isEmpty() && visiblePlugins.isEmpty()) {
         body.addView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = android.view.Gravity.CENTER
@@ -568,18 +587,16 @@ internal fun MainActivity.populateSourceSheet(body: LinearLayout, online: Boolea
         scrollToPlaying()
         return
     }
-    val sources = listOf("@aggregate" to t("source.aggregate")) + entries.map { it.definition.id to it.definition.name } + plugins.map { it.descriptor.id to it.descriptor.name }
+    val sources = listOf("@aggregate" to t("source.aggregate")) + entries.map { it.definition.id to it.definition.name } + visiblePlugins.map { it.descriptor.id to it.descriptor.name }
     val selected = sources.firstOrNull { it.first == providerSelection } ?: sources.first()
     providerSelection = selected.first
-    sourceHeader.addView(compactButton(t("source.cache")) { showPlaybackCacheManager() })
-    sourceHeader.layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
-        bottomMargin = ThemeUi.dp(this@populateSourceSheet, 4f)
-    }
     val sourceButtons = ThemeUi.row(this)
     sources.forEach { source ->
         sourceButtons.addView(compactButton(source.second, source.first == selected.first) {
             if (providerSelection != source.first) onlineAutoSource = null
             providerSelection = source.first
+            onlineCategory = null
+            onlineCatalogPlaylist = null
             providerRequest++
             providerResults = emptyList()
             pluginResults = emptyList()
@@ -594,7 +611,9 @@ internal fun MainActivity.populateSourceSheet(body: LinearLayout, online: Boolea
             bottomMargin = ThemeUi.dp(this@populateSourceSheet, 4f)
         }
     })
-    val resourceFilters = ThemeUi.row(this)
+    val resourceFilters = ThemeUi.row(this).apply {
+        gravity = android.view.Gravity.CENTER_VERTICAL
+    }
     listOf(
         OnlineResourceFilter.ALL to t("source.filter.all"),
         OnlineResourceFilter.NON_V to t("source.filter.non_v"),
@@ -605,20 +624,52 @@ internal fun MainActivity.populateSourceSheet(body: LinearLayout, online: Boolea
             populateSourceSheet(body, true)
         })
     }
-    body.addView(HorizontalScrollView(this).apply {
-        isHorizontalScrollBarEnabled = false
-        addView(resourceFilters)
-        layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
-            bottomMargin = ThemeUi.dp(this@populateSourceSheet, 4f)
-        }
+    resourceFilters.addView(android.view.View(this).apply {
+        layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
     })
-    val selectedPlugin = plugins.firstOrNull { it.descriptor.id == selected.first }
+    resourceFilters.addView(compactButton(t("source.cache")) { showPlaybackCacheManager() })
+    body.addView(resourceFilters, LinearLayout.LayoutParams(-1, -2).apply {
+        bottomMargin = ThemeUi.dp(this@populateSourceSheet, 4f)
+    })
+    val selectedPlugin = visiblePlugins.firstOrNull { it.descriptor.id == selected.first }
     val selectedData = entries.firstOrNull { it.definition.id == selected.first }
+    if (selectedPlugin != null && "catalog" in selectedPlugin.descriptor.capabilities) {
+        val loggedIn = ProviderCredentials(this).get(selected.first).isNotEmpty()
+        val categories = listOf(
+            "new_songs" to t("source.category.new_songs"), "new_albums" to t("source.category.new_albums"),
+            "popular_playlists" to t("source.category.popular_playlists"), "hottest_playlists" to t("source.category.hottest_playlists"),
+            "daily_recommendations" to t("source.category.daily_recommendations")
+        ) + if (loggedIn) listOf("favorite_playlists" to t("source.category.favorite_playlists")) else emptyList()
+        fun chooseCategory(category: String?) {
+            onlineCategory = if (category != null && onlineCategory == category) null else category
+            onlineCatalogPlaylist = null
+            onlineQuery = ""
+            onlinePage = 1
+            onlineAutoSource = null
+            providerRequest++
+            providerResults = emptyList(); pluginResults = emptyList()
+            populateSourceSheet(body, true)
+        }
+        body.addView(HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(ThemeUi.row(this@populateSourceSheet).apply {
+                categories.forEach { (category, label) ->
+                    addView(compactButton(label, onlineCategory == category) {
+                        chooseCategory(category)
+                    })
+                }
+                if (onlineCategory != null) addView(compactButton(t("cancel")) { chooseCategory(null) })
+            })
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
+                bottomMargin = ThemeUi.dp(this@populateSourceSheet, 4f)
+            }
+        })
+    }
     if (selectedPlugin != null && "login" in selectedPlugin.descriptor.capabilities) {
         val loggedIn = j5i.spatial8d.provider.ProviderCredentials(this).get(selected.first).isNotEmpty()
-        sourceHeader.addView(ThemeUi.text(this, t(if (loggedIn) "source.signed_in" else "source.signed_out"), 10f, palette,
-            role = ThemeUi.ROLE_SUB), sourceHeader.childCount - 1)
-        sourceHeader.addView(compactButton(t("source.account")) { showPluginLogin(selected.first) }, sourceHeader.childCount - 1)
+        resourceFilters.addView(ThemeUi.text(this, t(if (loggedIn) "source.signed_in" else "source.signed_out"), 10f, palette,
+            role = ThemeUi.ROLE_SUB), resourceFilters.childCount - 1)
+        resourceFilters.addView(compactButton(t("source.account")) { showPluginLogin(selected.first) }, resourceFilters.childCount - 1)
     }
     val query = ThemeUi.input(this, palette, t("plugin.search.hint")).apply {
         textSize = 11f
@@ -643,8 +694,9 @@ internal fun MainActivity.populateSourceSheet(body: LinearLayout, online: Boolea
     })
     val runSearch = {
         onlineQuery = query.text.toString().trim()
+        if (onlineQuery.isNotBlank()) { onlineCategory = null; onlineCatalogPlaylist = null }
         onlinePage = 1
-        if (selected.first == "@aggregate") searchAggregateProviders(body, entries.map { it.definition }, plugins, false)
+        if (selected.first == "@aggregate") searchAggregateProviders(body, entries.map { it.definition }, visiblePlugins, false)
         else if (selectedPlugin != null) searchPluginProvider(body, selectedPlugin, false)
         else searchImportedProvider(body, selectedData!!.definition, false)
     }
@@ -691,7 +743,7 @@ internal fun MainActivity.populateSourceSheet(body: LinearLayout, online: Boolea
     })
     val rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
     fun addTrack(title: String, artist: String, sourceId: String, item: MusicItem, available: Boolean = true,
-        badges: List<String> = emptyList(), details: String = "", play: () -> Unit) {
+        badges: List<String> = emptyList(), details: String = "", showMore: Boolean = true, play: () -> Unit) {
         val index = rows.childCount
         rows.addView(ThemeUi.row(this).apply {
             tag = "track:${item.id}"
@@ -728,24 +780,27 @@ internal fun MainActivity.populateSourceSheet(body: LinearLayout, online: Boolea
                     ThemeUi.hideOverflow(this)
                 })
             }, LinearLayout.LayoutParams(0, -2, 1f))
-            addView(ThemeUi.text(this@populateSourceSheet, "⋯", 18f, palette, role = ThemeUi.ROLE_ACCENT).apply {
-                contentDescription = "$title, ${t("playlist.more")}"
-                setPadding(ThemeUi.dp(this@populateSourceSheet, 10f), 0, ThemeUi.dp(this@populateSourceSheet, 10f), 0)
-                setOnClickListener { showOnlineTrackActions(item) }
-            })
+            if (showMore) addView(ThemeUi.text(this@populateSourceSheet, "⋯", 18f, palette, role = ThemeUi.ROLE_ACCENT).apply {
+                    contentDescription = "$title, ${t("playlist.more")}"
+                    setPadding(ThemeUi.dp(this@populateSourceSheet, 10f), 0, ThemeUi.dp(this@populateSourceSheet, 10f), 0)
+                    setOnClickListener { showOnlineTrackActions(item) }
+                })
             addView(ThemeUi.text(this@populateSourceSheet, if (available) "${t("play")} ▸" else t("source.no_audio"), 10f, palette, role = ThemeUi.ROLE_ACCENT))
             setOnClickListener { play() }
         })
     }
     visiblePluginResults.forEach { (id, track) ->
         val item = j5i.spatial8d.provider.ProviderTrackRef.plugin(id, track)
+        val isCatalog = track.optBoolean("playlist")
         val parts = track.optInt("partCount", 1)
         val badges = buildList {
             if (track.optBoolean("vip")) add("【V】")
             if (track.optString("mvUrl").isNotBlank()) add("【MV】")
             if (track.optBoolean("compilation")) add(t("source.collection.count").format(parts)) else if (id == "platform.bilibili") add(t("video.title"))
         }
-            addTrack(item.name, item.artist, id, item, badges = badges, details = onlinePluginTrackDetail(track)) {
+            addTrack(item.name, item.artist, id, item, available = !isCatalog, badges = badges,
+                details = onlinePluginTrackDetail(track), showMore = !isCatalog) {
+                if (isCatalog) { expandPluginCatalog(id, track); return@addTrack }
                 val visibleResults = visiblePluginResults
                 val visibleItems = visibleResults.map { (providerId, result) ->
                     j5i.spatial8d.provider.ProviderTrackRef.plugin(providerId, result)
@@ -785,7 +840,7 @@ internal fun MainActivity.populateSourceSheet(body: LinearLayout, online: Boolea
     }
     if (providerResults.any { selected.first == "@aggregate" || it.first == selected.first } || pluginResults.any { selected.first == "@aggregate" || it.first == selected.first }) rows.addView(ThemeUi.button(this, palette, t("source.more")) {
         onlinePage++
-        if (selected.first == "@aggregate") searchAggregateProviders(body, entries.map { it.definition }, plugins, true)
+        if (selected.first == "@aggregate") searchAggregateProviders(body, entries.map { it.definition }, visiblePlugins, true)
         else if (selectedPlugin != null) searchPluginProvider(body, selectedPlugin, true)
         else searchImportedProvider(body, selectedData!!.definition, true)
     })
@@ -937,6 +992,24 @@ private fun MainActivity.pluginSearch(entry: j5i.spatial8d.provider.ProviderPlug
     return (0 until rows.length()).map { rows.getJSONObject(it) }.filter { it.optString("id").isNotEmpty() && it.optString("title").isNotEmpty() }
 }
 
+private fun MainActivity.pluginCatalogPlaylist(entry: j5i.spatial8d.provider.ProviderPluginStore.Entry, id: String, page: Int): List<org.json.JSONObject> {
+    val request = org.json.JSONObject().put("version", 1).put("operation", "catalogPlaylist").put("id", id).put("page", page)
+        .put("cookie", ProviderCredentials(this).get(entry.descriptor.id))
+    val response = org.json.JSONObject(j5i.spatial8d.provider.ProviderPluginRunner.invoke(this, entry, request.toString()))
+    val rows = response.getJSONArray("tracks")
+    require(rows.length() <= 1000)
+    return (0 until rows.length()).map { rows.getJSONObject(it) }
+}
+
+private fun MainActivity.pluginCatalog(entry: j5i.spatial8d.provider.ProviderPluginStore.Entry, category: String, page: Int): List<org.json.JSONObject> {
+    val request = org.json.JSONObject().put("version", 1).put("operation", "catalog").put("category", category).put("page", page)
+        .put("cookie", ProviderCredentials(this).get(entry.descriptor.id))
+    val response = org.json.JSONObject(j5i.spatial8d.provider.ProviderPluginRunner.invoke(this, entry, request.toString()))
+    val rows = response.getJSONArray("tracks")
+    require(rows.length() <= 100)
+    return (0 until rows.length()).map { rows.getJSONObject(it) }.filter { it.optString("id").isNotEmpty() && it.optString("title").isNotEmpty() }
+}
+
 private fun MainActivity.refreshOnlineResults(body: LinearLayout, scrollY: Int) {
     if (body.tag != "online" || sourceSheetBody !== body || !body.isAttachedToWindow) return
     val oldScroll = (0 until body.childCount).mapNotNull { body.getChildAt(it) as? ScrollView }.lastOrNull()
@@ -1044,6 +1117,8 @@ internal fun MainActivity.openOnlineSearch(query: String, mvOnly: Boolean = fals
     providerRequest++
     providerSelection = "@aggregate"
     onlineQuery = query
+    onlineCategory = null
+    onlineCatalogPlaylist = null
     onlineResourceFilter = if (mvOnly) OnlineResourceFilter.MV else OnlineResourceFilter.ALL
     providerResults = emptyList()
     pluginResults = emptyList()
@@ -1065,7 +1140,11 @@ private fun MainActivity.searchPluginProvider(body: LinearLayout, entry: j5i.spa
         .lastOrNull()?.scrollY ?: 0
     Thread {
         val result = runCatching {
-            pluginSearch(entry, query, page)
+            when {
+                !onlineCatalogPlaylist.isNullOrBlank() -> pluginCatalogPlaylist(entry, onlineCatalogPlaylist!!, page)
+                !onlineCategory.isNullOrBlank() -> pluginCatalog(entry, onlineCategory!!, page)
+                else -> pluginSearch(entry, query, page)
+            }
         }
         runOnUiThread {
             if (requestId != providerRequest || providerSelection != entry.descriptor.id || isDestroyed) return@runOnUiThread
@@ -1078,6 +1157,30 @@ private fun MainActivity.searchPluginProvider(body: LinearLayout, entry: j5i.spa
                 if (append) onlinePage = (onlinePage - 1).coerceAtLeast(1)
                 toast("${t("plugin.search.failed")}: ${errorDetail(it)}")
             }
+        }
+    }.start()
+}
+
+private fun MainActivity.expandPluginCatalog(id: String, catalog: org.json.JSONObject) {
+    val body = sourceSheetBody ?: return
+    val requestId = ++providerRequest
+    Thread {
+        val result = runCatching {
+            val entry = pluginStore.list().first { it.enabled && it.descriptor.id == id }
+            val request = org.json.JSONObject().put("version", 1).put("operation", "catalogPlaylist")
+                .put("id", catalog.optString("id")).put("page", 1)
+                .put("cookie", ProviderCredentials(this).get(id))
+            val response = org.json.JSONObject(j5i.spatial8d.provider.ProviderPluginRunner.invoke(this, entry, request.toString()))
+            val rows = response.getJSONArray("tracks")
+            (0 until rows.length()).map { rows.getJSONObject(it) }
+        }
+        runOnUiThread {
+            if (requestId != providerRequest || isDestroyed) return@runOnUiThread
+            result.onSuccess { tracks ->
+                onlineCatalogPlaylist = catalog.optString("id")
+                pluginResults = tracks.map { id to it }
+                refreshOnlineResults(body, 0)
+            }.onFailure { toast("${t("plugin.search.failed")}: ${errorDetail(it)}") }
         }
     }.start()
 }

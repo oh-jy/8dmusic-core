@@ -485,6 +485,7 @@ internal fun MainActivity.curveCard(): LinearLayout {
             visualizerView = VisualizerView(this@curveCard).apply {
                 dark = this@curveCard.dark
                 spatialPalette = palette
+                onRhythmFlashPulse = { level -> this@curveCard.onRhythmFlashPulse(level) }
                 visibility = if (curvePanel != 4) View.VISIBLE else View.GONE
                 restoreVisualState(when (curvePanel) {
                     1 -> true to SPATIAL_CURVE_MODE
@@ -518,14 +519,17 @@ internal fun MainActivity.showVisualEffectPicker() {
         })
         addView(ThemeUi.text(this@showVisualEffectPicker, t("visual.group.spatial"), 12f, palette,
             bold = true, role = ThemeUi.ROLE_SUB).apply {
-            setPadding(0, ThemeUi.dp(context, 8f), 0, ThemeUi.dp(context, 4f))
+            setPadding(0, ThemeUi.dp(context, 4f), 0, ThemeUi.dp(context, 2f))
         })
         addView(ThemeUi.row(this@showVisualEffectPicker).apply {
+            gravity = Gravity.CENTER_VERTICAL
             val selected = state.first && state.second == SPATIAL_AVATAR_MODE
             addView(ThemeUi.text(this@showVisualEffectPicker, t("visual.spatial_avatar"), 12f, palette,
                 bold = selected, role = if (selected) ThemeUi.ROLE_ACCENT else ThemeUi.ROLE_TEXT).apply {
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(ThemeUi.dp(context, 10f), 0, ThemeUi.dp(context, 10f), 0)
+                setSingleLine()
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                setPadding(ThemeUi.dp(context, 8f), 0, ThemeUi.dp(context, 6f), 0)
                 background = ThemeUi.bgDrawable(context,
                     if (selected) palette.surfaceAlt else palette.surface, 8f)
                 setOnClickListener {
@@ -534,39 +538,67 @@ internal fun MainActivity.showVisualEffectPicker() {
                     visualizerView.restoreVisualState(true to SPATIAL_AVATAR_MODE)
                     refreshPlayback()
                 }
-            }, LinearLayout.LayoutParams(0, ThemeUi.dp(this@showVisualEffectPicker, 38f), 1f))
-            addView(View(this@showVisualEffectPicker), LinearLayout.LayoutParams(0, 1, 1f))
-        })
-        addView(ThemeUi.row(this@showVisualEffectPicker).apply {
-            addView(ThemeUi.text(this@showVisualEffectPicker, t("visual.spatial_overlay"), 12f, palette,
+            }, LinearLayout.LayoutParams(0, ThemeUi.dp(this@showVisualEffectPicker, 36f), 1f))
+            addView(ThemeUi.text(this@showVisualEffectPicker, t("visual.spatial_overlay"), 11f, palette,
                 role = ThemeUi.ROLE_TEXT).apply {
-                layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+                setSingleLine()
+                setPadding(ThemeUi.dp(context, 5f), 0, 0, 0)
             })
             addView(SwitchCompat(this@showVisualEffectPicker).apply {
                 buttonTintList = android.content.res.ColorStateList.valueOf(palette.accent)
+                minHeight = ThemeUi.dp(context, 30f)
+                setPadding(0, 0, 0, 0)
                 isChecked = visualizerView.overlaySpatialAvatar
                 setOnCheckedChangeListener { _, checked ->
                     visualizerView.overlaySpatialAvatar = checked
                     refreshPlayback()
                 }
-            })
-        })
-        addView(ThemeUi.text(this@showVisualEffectPicker, t("visual.lyrics"), 12f, palette,
-            bold = true, role = ThemeUi.ROLE_SUB).apply {
-            setPadding(0, ThemeUi.dp(context, 8f), 0, ThemeUi.dp(context, 4f))
+            }, LinearLayout.LayoutParams(-2, ThemeUi.dp(this@showVisualEffectPicker, 36f)))
         })
         addView(ThemeUi.row(this@showVisualEffectPicker).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = ThemeUi.dp(this@showVisualEffectPicker, 36f)
+            addView(ThemeUi.text(this@showVisualEffectPicker, t("visual.rhythm_flash"), 12f, palette).apply {
+                setSingleLine()
+                layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+            })
+            val rhythmFlashSwitch = SwitchCompat(this@showVisualEffectPicker).apply {
+                buttonTintList = android.content.res.ColorStateList.valueOf(palette.accent)
+                minHeight = ThemeUi.dp(context, 30f)
+                setPadding(0, 0, 0, 0)
+                isChecked = visualizerView.creative.rhythmFlash
+                setOnCheckedChangeListener { _, checked ->
+                    if (checked) {
+                        if (setRhythmFlashEnabled(true)) {
+                            visualizerView.setCreative(visualizerView.creative.copy(rhythmFlash = true))
+                        }
+                    } else {
+                        setRhythmFlashEnabled(false)
+                        visualizerView.setCreative(visualizerView.creative.copy(rhythmFlash = false))
+                    }
+                }
+                contentDescription = t("visual.rhythm_flash.description")
+            }
+            this@showVisualEffectPicker.rhythmFlashSwitch = rhythmFlashSwitch
+            addView(rhythmFlashSwitch, LinearLayout.LayoutParams(-2, ThemeUi.dp(this@showVisualEffectPicker, 36f)))
+        })
+        addView(ThemeUi.row(this@showVisualEffectPicker).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = ThemeUi.dp(this@showVisualEffectPicker, 36f)
             addView(ThemeUi.text(this@showVisualEffectPicker, t("visual.lyrics.show"), 12f, palette).apply {
+                setSingleLine()
                 layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
             })
             addView(SwitchCompat(this@showVisualEffectPicker).apply {
                 buttonTintList = android.content.res.ColorStateList.valueOf(palette.accent)
+                minHeight = ThemeUi.dp(context, 30f)
+                setPadding(0, 0, 0, 0)
                 isChecked = visualizerView.creative.lyricVisible
                 setOnCheckedChangeListener { _, checked ->
                     visualizerView.setCreative(visualizerView.creative.copy(lyricVisible = checked))
                     refreshPlayback()
                 }
-            })
+            }, LinearLayout.LayoutParams(-2, ThemeUi.dp(this@showVisualEffectPicker, 36f)))
         })
         lyricChoiceRow(this, "visual.lyrics.lines", listOf(
             t("visual.lyrics.single") to 1, t("visual.lyrics.three") to 3
@@ -1076,6 +1108,9 @@ internal fun MainActivity.openLyricsTab() {
 
 internal fun MainActivity.installPcmRenderer() {
         var lastHistoryAt = 0L
+        visualizerView.pcmClock.onBeat = { energy ->
+            if (visualizerView.creative.rhythmFlash) onRhythmFlashPulse(energy.coerceIn(0.0, 1.0).toFloat())
+        }
         val render: (ByteArray, Int) -> Unit = { data, bytes ->
             val startedAt = System.nanoTime()
             visualizerView.pcmClock.accept(data, bytes)

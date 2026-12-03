@@ -13,7 +13,8 @@ internal data class VisualCreative(val hue: Int = 0, val overlay: Int = 0, val w
     val randomVisual: Boolean = false, val randomMinSeconds: Int = 5, val randomMaxSeconds: Int = 10,
     val randomModes: List<Int> = listOf(0) + exclusiveVisualModes.map { it.second }.filter { it != 39 },
     val lyricVisible: Boolean = true, val lyricLines: Int = 1,
-    val lyricOffset: Int = 0, val lyricEffect: Int = 0, val lyricFontSize: Int = 100) {
+    val lyricOffset: Int = 0, val lyricEffect: Int = 0, val lyricFontSize: Int = 100,
+    val rhythmFlash: Boolean = false) {
     fun encode(): String = JSONObject().put("version", 1).put("hue", hue).put("overlay", overlay)
         .put("watermark", watermark).put("backgroundAlpha", backgroundAlpha).put("density", density)
         .put("brightness", brightness).put("watermarkPosition", watermarkPosition).put("intensity", intensity)
@@ -24,6 +25,7 @@ internal data class VisualCreative(val hue: Int = 0, val overlay: Int = 0, val w
         .put("lyricVisible", lyricVisible).put("lyricLines", lyricLines)
         .put("lyricOffset", lyricOffset).put("lyricEffect", lyricEffect)
         .put("lyricFontSize", lyricFontSize)
+        .put("rhythmFlash", rhythmFlash)
         .apply { mode?.let { put("mode", it) } }.toString()
 
     companion object {
@@ -65,7 +67,8 @@ internal data class VisualCreative(val hue: Int = 0, val overlay: Int = 0, val w
             return VisualCreative(hue, overlay, json.optBoolean("watermark", false), mode, backgroundAlpha, density,
                 brightness, watermarkPosition, intensity, json.optBoolean("backgroundMask", false), watermarkText, backgroundBlur,
                 outroText, outroMotif, outroDuration, outroMotifs, json.optBoolean("randomVisual", false), randomMinSeconds,
-                randomMaxSeconds, randomModes, lyricVisible, lyricLines, lyricOffset, lyricEffect, lyricFontSize)
+                randomMaxSeconds, randomModes, lyricVisible, lyricLines, lyricOffset, lyricEffect, lyricFontSize,
+                json.optBoolean("rhythmFlash", false))
         }
     }
 }

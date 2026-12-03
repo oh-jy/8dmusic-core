@@ -36,7 +36,8 @@ class VisualEffectsTest {
         assertEquals(second, timeline.modeAt(3_999_999))
         assertEquals(first, RandomVisualTimeline(listOf(1, 2, 3), 2, 2, 42L).modeAt(0))
         assertEquals(7, RandomVisualTimeline(listOf(7), 1, 3, 1L).modeAt(20_000_000))
-        val settings = VisualCreative(randomVisual = true, randomMinSeconds = 3, randomMaxSeconds = 7, randomModes = listOf(0, 2, 39))
+        val settings = VisualCreative(randomVisual = true, randomMinSeconds = 3, randomMaxSeconds = 7,
+            randomModes = listOf(0, 2, 39), rhythmFlash = true)
         assertEquals(settings, VisualCreative.decode(settings.encode()))
         assertFailsWith<IllegalArgumentException> { VisualCreative.decode(settings.copy(randomModes = emptyList()).encode()) }
     }
