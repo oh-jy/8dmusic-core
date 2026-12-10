@@ -42,6 +42,7 @@ import j5i.spatial8d.data.PlayMode
 import j5i.spatial8d.ui.SpatialVisualization
 import j5i.spatial8d.ui.ThemeUi
 import j5i.spatial8d.ui.AppLanguage
+import j5i.spatial8d.ui.updatePlaybackIcon
 import java.util.Locale
 import kotlin.math.roundToInt
 import kotlin.math.pow
@@ -521,14 +522,15 @@ internal fun MainActivity.refreshPlayback() {
             if (!isLive && currentUri != active.uri) adoptServiceTrack(active)
         }
         val playing = if (isLive) radio?.isPlaying == true else player?.isPlaying == true
+        (player?.duration ?: 0.0).takeIf { it > 0.0 }?.let { lastPlaybackDurationSec = it }
+        val playbackLoading = isPlaybackLoading
         if (playButton is ImageButton) {
-            (playButton as ImageButton).setImageResource(
-                if (playing) j5i.spatial8d.R.drawable.ic_pause else j5i.spatial8d.R.drawable.ic_play
-            )
-            playButton.contentDescription = if (playing) t("pause") else t("play")
+            (playButton as ImageButton).updatePlaybackIcon(playbackLoading, playButtonLoading, playing)
         } else {
             (playButton as Button).text = if (playing) t("pause") else t("play")
         }
+        playButton.isEnabled = !playbackLoading
+        playButtonLoading = playbackLoading
         visualization.playing = playing
         curve.playing = playing
         val lyricPositionMs = ((if (isLive) 0.0 else player?.position ?: 0.0) * 1000).toLong()
@@ -536,6 +538,11 @@ internal fun MainActivity.refreshPlayback() {
             lyricsView.setLiveCaption(asrTranscript)
         }
         if (isViewReady(this@refreshPlayback::lyricsView)) {
+            if (isViewReady(this@refreshPlayback::visualizerView)) {
+                lyricsView.visualClock = visualizerView.pcmClock
+                lyricsView.applyVisualStyle(visualizerView.creative.lyricLines,
+                    visualizerView.creative.lyricEffect, visualizerView.creative.lyricFontSize)
+            }
             lyricsView.seekEnabled = !isLive && player?.isPrepared == true
             lyricsView.setPosition(lyricPositionMs)
         }
@@ -550,24 +557,28 @@ internal fun MainActivity.refreshPlayback() {
         if (!android.text.TextUtils.equals(songTitle.text, titleText)) songTitle.text = titleText
         refreshTrackTechnicalInfo()
         position.visibility = View.GONE
-        val currentTimeText = time(player?.position ?: 0.0)
+        val currentTimeText = when {
+            isRadioReplay && pendingSeekTarget != null -> time(pendingSeekTarget!!)
+            seeking -> currentTime.text?.toString() ?: time(player?.position ?: 0.0)
+            else -> time(player?.position ?: 0.0)
+        }
         if (currentTime.text != currentTimeText) currentTime.text = currentTimeText
         val durationTimeText = time(player?.duration ?: 0.0)
         if (durationTime.text != durationTimeText) durationTime.text = durationTimeText
-        val station = if (isLive) importedStations().firstOrNull { it.id == currentStationId } else null
+        val station = if (isLive || isRadioReplay) importedStations().firstOrNull { it.id == currentStationId } else null
         val radioLabel = station?.let {
             Regex("(?:FM|AM)\\s?\\d+(?:\\.\\d+)?", RegexOption.IGNORE_CASE).find("${it.name} ${it.note}")?.value
                 ?: t(if (it.type == "网络台") "ui.radio.network" else "ui.radio.live")
         }.orEmpty()
         playerBar.findViewWithTag<TextView>("radioMode")?.let {
             if (it.text != radioLabel) it.text = radioLabel
-            it.visibility = if (isLive) View.VISIBLE else View.GONE
+            it.visibility = if (isLive || isRadioReplay) View.VISIBLE else View.GONE
         }
         val dualLabel = dualText(if (dual == null) "title" else "active")
         if (modeTextView.text != dualLabel) modeTextView.text = dualLabel
         modeTextView.visibility = if (isLive) View.GONE else View.VISIBLE
         playerBar.findViewWithTag<View>("dualAction")?.visibility = if (isLive) View.GONE else View.VISIBLE
-        playerBar.findViewWithTag<View>("radioSchedule")?.visibility = if (isLive) View.VISIBLE else View.GONE
+        playerBar.findViewWithTag<View>("radioSchedule")?.visibility = if (isLive || isRadioReplay) View.VISIBLE else View.GONE
         val effectiveStatus = when {
             playing -> t("status.playing")
             playbackStatus == t("status.preparing") && service?.player?.isPrepared == true -> t("status.ready")
@@ -590,6 +601,7 @@ internal fun MainActivity.refreshPlayback() {
             artist.visibility = View.GONE
         }
         val statusLine = if (isLive) "● LIVE · ${asrTranscript.takeIf { it.isNotBlank() } ?: "${t("ui.radio.processing")} · $effectiveStatus"}"
+            else if (isRadioReplay) effectiveStatus
             else if (dual != null) {
                 val leftDuration = player?.dualLeftDuration?.takeIf { it > 0 } ?: dual.first.duration / 1000.0
                 val rightDuration = player?.dualOtherDuration?.takeIf { it > 0 } ?: dual.second.duration / 1000.0
@@ -607,7 +619,7 @@ internal fun MainActivity.refreshPlayback() {
         (playerBar.findViewWithTag<TextView>("playerStatus"))?.let { subtitle ->
             val newText = if (isLive) SpannableString(statusLine).apply {
                 setSpan(ForegroundColorSpan(if (dark) 0xff66d990.toInt() else 0xff168345.toInt()), 0, "● LIVE".length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            } else if (playing && currentLine == null)
+            } else if (playing && currentLine == null && !isRadioReplay)
                 playbackStatusWithInfo(statusLine, trackTechnicalInfo, album) else statusLine
             val oldColor = (subtitle.text as? Spanned)?.getSpans(0, subtitle.text.length, ForegroundColorSpan::class.java)?.firstOrNull()?.foregroundColor
             val newColor = (newText as? Spanned)?.getSpans(0, newText.length, ForegroundColorSpan::class.java)?.firstOrNull()?.foregroundColor
@@ -636,12 +648,12 @@ internal fun MainActivity.refreshPlayback() {
         if (isViewReady(this@refreshPlayback::favoriteButton)) {
             favoriteButton.background = null
             val item = currentItem
-            val canFavorite = if (isLive) currentStationId.isNotBlank() else item != null && item.uri.isNotBlank()
+            val canFavorite = if (isLive || isRadioReplay) currentStationId.isNotBlank() else item != null && item.uri.isNotBlank()
             favoriteButton.visibility = View.VISIBLE
             favoriteButton.isEnabled = canFavorite
             favoriteButton.alpha = if (canFavorite) 1f else 0.4f
             if (canFavorite && item != null) {
-                val favorite = if (isLive) {
+                val favorite = if (isLive || isRadioReplay) {
                     val pinned = runCatching { org.json.JSONArray(preferences.getString("pinnedRadioStations", "[]")) }
                         .getOrDefault(org.json.JSONArray())
                     (0 until pinned.length()).any { pinned.optString(it) == currentStationId }
@@ -654,17 +666,26 @@ internal fun MainActivity.refreshPlayback() {
                     favoriteButton.imageTintList = ColorStateList.valueOf(color)
                     favoriteButton.tag = appearance
                 }
-                favoriteButton.contentDescription = t(if (isLive) {
+                favoriteButton.contentDescription = t(if (isLive || isRadioReplay) {
                     if (favorite) "source.radio.unpin" else "source.radio.pin"
                 } else if (favorite) "ui.favorite.remove" else "ui.favorite.add")
             }
         }
-        if (!seeking) seek.progress = if (player?.duration ?: 0.0 > 0)
-            (player!!.position / player.duration * 1000).toInt() else 0
+        val pending = pendingSeekTarget
+        if (!seeking && isRadioReplay && pending != null &&
+            kotlin.math.abs((player?.position ?: 0.0) - pending) <= 8.0) pendingSeekTarget = null
+        val displayedPosition = pendingSeekTarget?.takeIf { isRadioReplay } ?: player?.position ?: 0.0
+        val effectiveDuration = (player?.duration ?: 0.0).takeIf { it > 0.0 } ?: lastPlaybackDurationSec
+        // 回听重载期间播放器已 stop（duration 归零），保留拖动位置，避免进度条先回到 0。
+        if (!seeking && !(isRadioReplayLoading && (player?.duration ?: 0.0) <= 0.0)) {
+            seek.progress = if (effectiveDuration > 0.0)
+                (displayedPosition / effectiveDuration * 1000).toInt() else 0
+        }
         durationHint.text = if (player?.duration ?: 0.0 > 0) time(player!!.duration / transform.speed) else "--:--"
         service?.updateMedia(currentItem?.name ?: t("app.name"),
             if (isLive) t("ui.radio.media") else currentItem?.artist?.let { AppLanguage.artist(this, it) } ?: playbackStatus,
-            playing, if (isLive) 0.0 else player?.position ?: 0.0, if (isLive) 0.0 else player?.duration ?: 0.0)
+            playing, if (isLive) 0.0 else if (isRadioReplay) displayedPosition else player?.position ?: 0.0,
+            if (isLive) 0.0 else effectiveDuration)
         // 应用图标旋转（约 30 秒一圈），跟随播放状态。
         if (playing) disc.rotation = (SystemClock.uptimeMillis() / 83f) % 360f
         refreshCover()
@@ -680,7 +701,7 @@ internal fun MainActivity.refreshPlayback() {
             icon.alpha = if (icon.isEnabled) 1f else 0.4f
         }
         playerBar.findViewWithTag<ImageButton>("miniQueue")?.contentDescription =
-            t(if (isLive) "source.radio.schedule" else "player.song_list")
+            t(if (isLive || isRadioReplay) "source.radio.schedule" else "player.song_list")
         playerPage?.refresh()
         homeQueuePanel?.refresh()
         refreshHomeVisualLabel()
@@ -808,8 +829,22 @@ internal fun MainActivity.showLyricsFullScreen() {
     setPageSwipeEnabled(false)
     (lyricsView.parent as? ViewGroup)?.removeView(lyricsView)
     lyricsView.dark = dark
+    lyricsView.transparentBackground = false
+    lyricsView.applyVisualStyle(visualizerView.creative.lyricLines,
+        visualizerView.creative.lyricEffect, visualizerView.creative.lyricFontSize)
     lyricsView.fullScreen = true
     lyricsView.visibility = View.VISIBLE
+    val appearance = ThemeUi.button(this, palette, t("lyrics.appearance"), ThemeUi.ROLE_CONTROL, 36f).apply {
+        setOnClickListener { showLyricsAppearance() }
+    }
+    val hideAppearance = Runnable { appearance.fadePlayerControls() }
+    fun revealAppearance() {
+        appearance.removeCallbacks(hideAppearance)
+        appearance.animate().cancel()
+        appearance.alpha = 1f
+        appearance.visibility = View.VISIBLE
+        appearance.postDelayed(hideAppearance, OVERLAY_AUTO_HIDE_MS)
+    }
     val dialog = Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen).apply {
         val body = LinearLayout(this@showLyricsFullScreen).apply {
             orientation = LinearLayout.VERTICAL
@@ -826,7 +861,19 @@ internal fun MainActivity.showLyricsFullScreen() {
             addView(ThemeUi.text(context, t("lyrics.gestures"), 12f, palette, role = ThemeUi.ROLE_SUB).apply {
                 setPadding(ThemeUi.dp(context, 16f), ThemeUi.dp(context, 4f), ThemeUi.dp(context, 16f), ThemeUi.dp(context, 8f))
             })
-            addView(lyricsView, LinearLayout.LayoutParams(-1, 0, 1f))
+            addView(object : FrameLayout(context) {
+                override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+                    val handled = super.dispatchTouchEvent(event)
+                    if (event.actionMasked == MotionEvent.ACTION_DOWN) revealAppearance()
+                    return handled
+                }
+            }.apply {
+                addView(lyricsView, FrameLayout.LayoutParams(-1, -1))
+                addView(appearance, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply {
+                    topMargin = ThemeUi.dp(context, 6f)
+                    marginEnd = ThemeUi.dp(context, 6f)
+                })
+            }, LinearLayout.LayoutParams(-1, 0, 1f))
         }
         setContentView(body, ViewGroup.LayoutParams(-1, -1))
         window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -838,8 +885,11 @@ internal fun MainActivity.showLyricsFullScreen() {
         }
     }
     dialog.setOnDismissListener {
+        appearance.removeCallbacks(hideAppearance)
+        appearance.animate().cancel()
         (lyricsView.parent as? ViewGroup)?.removeView(lyricsView)
         restoreFullscreenHost(lyricsView)
+        lyricsView.transparentBackground = playerPage?.containsLyrics(lyricsView) == true
         lyricsView.fullScreen = false
         lyricsView.visibility = if (curvePanel == 4 || playerPage?.containsLyrics(lyricsView) == true) View.VISIBLE else View.GONE
         lyricsFullscreenDialog = null
@@ -848,6 +898,7 @@ internal fun MainActivity.showLyricsFullScreen() {
     }
     lyricsFullscreenDialog = dialog
     dialog.show()
+    revealAppearance()
 }
 
 internal fun MainActivity.saveCustomPreset() {
@@ -1149,7 +1200,9 @@ internal fun MainActivity.nowPlayingBar(): LinearLayout {
                 override fun onProgressChanged(seekBar: SeekBar, progress: Int, fromUser: Boolean) {
                     if (fromUser) {
                         val target = (service?.player?.duration ?: 0.0) * progress / 1000.0
+                        if (isRadioReplay) pendingSeekTarget = target
                         currentTime.text = time(target)
+                        if (isRadioReplay) return
                         // Accessibility and keyboard changes do not start a touch drag.
                         if (!seeking && SystemClock.elapsedRealtime() >= seekGuardUntil &&
                             kotlin.math.abs(target - (service?.player?.position ?: 0.0)) >= 0.8)
@@ -1159,6 +1212,13 @@ internal fun MainActivity.nowPlayingBar(): LinearLayout {
                 override fun onStartTrackingTouch(seekBar: SeekBar) { seeking = true }
                 override fun onStopTrackingTouch(seekBar: SeekBar) {
                     val target = (service?.player?.duration ?: 0.0) * seekBar.progress / 1000.0
+                    if (isRadioReplay) pendingSeekTarget = target
+                    if (isRadioReplay) {
+                        service?.seekRadioReplay(target)
+                        seeking = false
+                        refreshPlayback()
+                        return
+                    }
                     // 加载回灌产生的伪拖动不能跳曲；真正手势低于 0.8 秒也直接忽略。
                     if (SystemClock.elapsedRealtime() >= seekGuardUntil &&
                         kotlin.math.abs(target - (service?.player?.position ?: 0.0)) >= 0.8)

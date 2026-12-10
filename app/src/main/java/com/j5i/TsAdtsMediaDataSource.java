@@ -37,6 +37,10 @@ public final class TsAdtsMediaDataSource extends MediaDataSource {
         hls = new HlsMediaDataSource(url, providerSafe, allowHttp);
     }
 
+    public TsAdtsMediaDataSource(String url, boolean providerSafe, boolean allowHttp, double startSeconds) {
+        hls = new HlsMediaDataSource(url, providerSafe, allowHttp, startSeconds);
+    }
+
     @Override
     public synchronized int readAt(long position, byte[] buffer, int offset, int size)
             throws IOException {
@@ -84,6 +88,7 @@ public final class TsAdtsMediaDataSource extends MediaDataSource {
 
     public synchronized int getSampleRate() { return sampleRate; }
     public synchronized int getChannels() { return channels; }
+    public double getStartOffsetSeconds() { return hls.getStartOffsetSeconds(); }
 
     private byte[] takeAdtsFrame() {
         byte[] data = adts.toByteArray();

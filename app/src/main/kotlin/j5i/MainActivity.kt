@@ -220,11 +220,25 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
     internal lateinit var currentTime: TextView
     internal lateinit var durationTime: TextView
     internal var seeking = false
+    internal var pendingSeekTarget: Double? = null
+    internal var lastPlaybackDurationSec = 0.0
+    internal var playButtonLoading = false
+    /** 在线解析、MV 缓存等服务加载前阶段的加载提示；随 loadGeneration 推进自动失效。 */
+    internal var playbackLoadingHintGeneration = -1
+    internal val isRadioReplayLoading: Boolean
+        get() = isRadioReplay && !seeking && pendingSeekTarget != null
+    /** 播放按钮共用的加载态：在线解析、解码缓冲、电台连接与 FM 回听重载。 */
+    internal val isPlaybackLoading: Boolean
+        get() = playbackLoadingHintGeneration == loadGeneration ||
+            if (isLive) service?.radio?.isLoading == true
+            else isRadioReplayLoading || service?.isLoading == true
     internal var isLive = false
+    internal val isRadioReplay: Boolean get() = currentItem?.album == "FM 回听"
     internal var stationIndex = -1
     internal var currentStationId = ""
     internal var radioSources = listOf<j5i.spatial8d.core.RadioSource>()
     internal var radioSourceIndex = -1
+    internal var radioReplayTarget: String? = null
     internal var radioAllowHttp = false
     internal var radioGeneration = 0
     internal var radioProbes = listOf<j5i.spatial8d.audio.RadioPlayer>()
@@ -333,7 +347,10 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
                 override fun previous() { main.post { service?.previous() } }
                 override fun next() { main.post { service?.next() } }
             }
-            service?.onPlaybackError = { main.post { toast(it) } }
+            service?.onPlaybackError = { main.post {
+                pendingSeekTarget = null
+                toast(it)
+            } }
             service?.onPlaybackChanged = { main.post { refreshPlayback() } }
             service?.onTrackChanged = { item -> main.post { adoptServiceTrack(item) } }
             service?.onReverseUnavailable = { main.post {
@@ -909,6 +926,7 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
     }
 
     internal fun togglePlayback() {
+        if (isPlaybackLoading) return
         if (isLive) {
             val radio = service?.radio ?: return
             if (radio.isPlaying) { radio.pause(); playbackStatus = t("main.radio.paused") }

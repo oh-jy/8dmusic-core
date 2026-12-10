@@ -9,6 +9,11 @@ class TransferLabelsTest {
             "settings.transfer", "transfer.channel.wifi", "transfer.bluetooth", "transfer.qr_code",
             "transfer.send", "transfer.receive.confirm", "transfer.received", "transfer.sent",
             "transfer.qr.scan", "transfer.qr.show", "visual.wave", "visual.spectrum",
+            "transfer.sync.action", "transfer.sync.hint", "transfer.sync.progress",
+            "transfer.sync.running", "transfer.sync.lookup", "transfer.sync.done",
+            "transfer.sync.equal", "transfer.sync.failed", "transfer.sync.need_target",
+            "transfer.sync.wifi_only",
+            "transfer.mode.sync", "transfer.sync.select", "transfer.sync.address", "transfer.sync.scan",
             "visual.loudness.short", "visual.phase.short"
         )
         for (language in listOf(AppLanguage.SIMPLIFIED, AppLanguage.TRADITIONAL, AppLanguage.ENGLISH)) {

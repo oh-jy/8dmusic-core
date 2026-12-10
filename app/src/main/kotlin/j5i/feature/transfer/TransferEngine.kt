@@ -25,6 +25,7 @@ import com.google.zxing.EncodeHintType
 import com.google.zxing.MultiFormatWriter
 import com.journeyapps.barcodescanner.ScanOptions
 import j5i.spatial8d.ui.AppLanguage
+import j5i.spatial8d.provider.ProviderPluginStore
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
@@ -85,6 +86,76 @@ internal data class TransferRecord(
     val at: Long = System.currentTimeMillis()
 )
 
+internal data class SyncSong(val uri: Uri)
+
+internal data class SyncMeta(val name: String, val size: Long, val mime: String, val sha256: String) {
+    val key: String get() = sha256
+}
+
+private data class SyncFile(val meta: SyncMeta, val uri: Uri)
+private data class SyncSnapshot(val id: String, val files: Map<String, SyncFile>)
+
+internal data class SyncDiff(val push: List<SyncMeta>, val pull: List<SyncMeta>)
+
+internal data class SyncResult(
+    val success: Boolean,
+    val pushed: Int,
+    val pulled: Int,
+    val error: String? = null
+)
+
+internal fun diffSyncSongs(local: List<SyncMeta>, remote: List<SyncMeta>): SyncDiff {
+    val localKeys = local.mapTo(HashSet()) { it.key }
+    val remoteKeys = remote.mapTo(HashSet()) { it.key }
+    return SyncDiff(
+        push = local.distinctBy { it.key }.filter { it.key !in remoteKeys },
+        pull = remote.distinctBy { it.key }.filter { it.key !in localKeys }
+    )
+}
+
+internal fun fingerprintSync(
+    input: InputStream,
+    output: OutputStream? = null,
+    onProgress: (Long, Int) -> Unit = { _, _ -> }
+): Pair<String, Long> {
+    val digest = java.security.MessageDigest.getInstance("SHA-256")
+    val buffer = ByteArray(COPY_BUFFER)
+    var copied = 0L
+    while (true) {
+        val read = input.read(buffer)
+        if (read < 0) break
+        digest.update(buffer, 0, read)
+        output?.write(buffer, 0, read)
+        copied += read
+        onProgress(copied, read)
+    }
+    return digest.digest().joinToString("") { "%02x".format(it) } to copied
+}
+
+internal fun copyVerifiedSync(
+    input: InputStream,
+    output: OutputStream,
+    sha256: String,
+    size: Long,
+    onProgress: (Long, Int) -> Unit = { _, _ -> }
+) {
+    val actual = fingerprintSync(input, output, onProgress)
+    if (actual.first != sha256 || actual.second != size) throw IOException("Sync file verification failed")
+}
+
+internal fun normalizeSyncUrl(address: String): String? {
+    var value = address.trim()
+    if (value.isBlank()) return null
+    if (!value.startsWith("http://", ignoreCase = true) && !value.startsWith("https://", ignoreCase = true)) {
+        value = "http://$value"
+    }
+    val uri = runCatching { java.net.URI(value) }.getOrNull() ?: return null
+    val host = uri.host?.takeIf { it.isNotBlank() } ?: return null
+    val scheme = uri.scheme?.takeIf { it == "https" || it == "http" } ?: "http"
+    val port = if (uri.port == -1) PORT else uri.port
+    return "$scheme://$host:$port"
+}
+
 internal class TransferEngine(private val context: Context) {
     private val main = android.os.Handler(context.mainLooper)
     private val nsdManager = context.getSystemService(Context.NSD_SERVICE) as NsdManager
@@ -110,10 +181,18 @@ internal class TransferEngine(private val context: Context) {
     var onRecord: ((TransferRecord) -> Unit)? = null
     var onLibraryChanged: (() -> Unit)? = null
     var onPullFinished: ((Boolean) -> Unit)? = null
+    var onSyncFinished: ((SyncResult) -> Unit)? = null
+    @Volatile var localSongProvider: (() -> List<SyncSong>)? = null
+    @Volatile private var syncRunning = false
+    @Volatile private var syncGeneration = 0
+    @Volatile private var syncClient: OkHttpClient? = null
+    @Volatile private var syncSnapshot: SyncSnapshot? = null
+    private val syncLock = Any()
 
     fun localAddress(): String = Network.localIp()?.hostAddress ?: "127.0.0.1"
     fun receiveUrl(): String = "http://${localAddress()}:$PORT/upload"
     fun shareUrl(): String = "http://${localAddress()}:$PORT/share"
+    fun installUrl(): String = "http://${localAddress()}:$PORT/install"
 
     fun hasWifiConnection(): Boolean {
         val manager = context.getSystemService(ConnectivityManager::class.java) ?: return false
@@ -170,6 +249,8 @@ internal class TransferEngine(private val context: Context) {
     }
 
     fun stopReceiver() {
+        stopSync()
+        syncSnapshot = null
         httpRunning = false
         bluetoothRunning = false
         receiverGeneration++
@@ -184,14 +265,14 @@ internal class TransferEngine(private val context: Context) {
         emitProgress(null, force = true)
     }
 
-    fun startShare(uris: List<Uri>) {
+    fun startShare(uris: List<Uri>, includeSetup: Boolean = false) {
         stopShare()
         shareRunning = true
         val generation = ++shareGeneration
         shareSent.set(0)
         thread(name = "8d-transfer-share") {
             val parts = try {
-                prepareOutgoing(uris)
+                prepareOutgoing(uris) + if (includeSetup) setupParts() else emptyList()
             } catch (error: Exception) {
                 transferError(error)
                 emptyList()
@@ -356,6 +437,146 @@ internal class TransferEngine(private val context: Context) {
         return target
     }
 
+    fun stopSync() {
+        syncGeneration++
+        syncRunning = false
+        syncClient?.dispatcher?.cancelAll()
+        syncClient = null
+    }
+
+    fun syncSongs(address: String) {
+        if (syncRunning) return
+        val base = normalizeSyncUrl(address)
+        if (base == null) {
+            main.post {
+                onSyncFinished?.invoke(SyncResult(false, 0, 0, AppLanguage.text(context, "transfer.share.invalid")))
+            }
+            return
+        }
+        syncRunning = true
+        val generation = ++syncGeneration
+        thread(name = "8d-transfer-sync") {
+            var pushed = 0
+            var pulled = 0
+            try {
+                val client = OkHttpClient.Builder()
+                    .connectTimeout(10, TimeUnit.SECONDS)
+                    .readTimeout(10, TimeUnit.MINUTES)
+                    .writeTimeout(10, TimeUnit.MINUTES)
+                    .callTimeout(30, TimeUnit.MINUTES)
+                    .build()
+                syncClient = client
+                fun checkActive() {
+                    if (generation != syncGeneration) throw IOException("Sync cancelled")
+                }
+                status(AppLanguage.text(context, "transfer.sync.lookup"))
+                val manifest = client.newCall(
+                    Request.Builder().url("$base/songs").get().build()
+                ).execute().use { response ->
+                    if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
+                    JSONObject(response.body?.string().orEmpty())
+                }
+                require(manifest.getInt("protocol") == 1) { "Unsupported sync protocol" }
+                val session = UUID.fromString(manifest.getString("session")).toString()
+                val remoteSongs = parseSyncManifest(manifest)
+                val localFiles = localSyncSnapshot { checkActive() }.files
+                val diff = diffSyncSongs(localFiles.values.map { it.meta }, remoteSongs)
+                checkActive()
+                Log.i(TRANSFER_TAG, "Sync diff push=${diff.push.size} pull=${diff.pull.size}")
+                val totalBytes = (diff.push + diff.pull).sumOf { it.size }
+                var overall = 0L
+                val localKeys = localFiles.keys.toMutableSet()
+                diff.push.forEachIndexed { index, meta ->
+                    checkActive()
+                    val file = localFiles.getValue(meta.key)
+                    val startedAt = System.nanoTime()
+                    val body = object : RequestBody() {
+                        override fun contentType() = meta.mime.toMediaTypeOrNull()
+                        override fun contentLength() = meta.size
+                        override fun writeTo(sink: BufferedSink) {
+                            context.contentResolver.openInputStream(file.uri)?.use { input ->
+                                copyVerifiedSync(input, sink.outputStream(), meta.sha256, meta.size) { copied, chunk ->
+                                    checkActive()
+                                    overall += chunk
+                                    emitProgress(TransferProgress(
+                                        TransferDirection.SEND, meta.name, index + 1, diff.push.size,
+                                        copied, meta.size, overall, totalBytes
+                                    ))
+                                }
+                            } ?: throw IOException(meta.name)
+                        }
+                    }
+                    client.newCall(Request.Builder().url("$base/songs/$session/file/${meta.key}")
+                        .header("X-File-Name", java.net.URLEncoder.encode(meta.name, "UTF-8"))
+                        .put(body).build()).execute().use { response ->
+                        if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
+                    }
+                    pushed++
+                    record(TransferDirection.SEND, meta.name, meta.size, startedAt)
+                }
+                diff.pull.forEach { meta ->
+                    checkActive()
+                    val incoming = createIncoming(meta.name, meta.mime)
+                    val startedAt = System.nanoTime()
+                    try {
+                        client.newCall(Request.Builder().url("$base/songs/$session/file/${meta.key}").get().build())
+                            .execute().use { response ->
+                                if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
+                                val body = response.body ?: throw IOException("missing file body")
+                                incoming.open().use { output ->
+                                    body.byteStream().use { input ->
+                                        copyVerifiedSync(input, output, meta.sha256, meta.size) { copied, chunk ->
+                                            checkActive()
+                                            overall += chunk
+                                            emitProgress(TransferProgress(
+                                                TransferDirection.RECEIVE, incoming.name,
+                                                pulled + 1, diff.pull.size, copied, meta.size,
+                                                overall, totalBytes
+                                            ))
+                                        }
+                                    }
+                                }
+                            }
+                        checkActive()
+                        incoming.commit()
+                    } catch (error: Exception) {
+                        incoming.abort()
+                        throw error
+                    }
+                    pulled++
+                    localKeys += meta.key
+                    received(incoming, meta.size, startedAt)
+                }
+                checkActive()
+                val finalRemote = client.newCall(Request.Builder().url("$base/songs/$session").get().build())
+                    .execute().use { response ->
+                        if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
+                        parseSyncManifest(JSONObject(response.body?.string().orEmpty())).mapTo(HashSet()) { it.key }
+                    }
+                require(localKeys == finalRemote) { "Song sets differ after sync" }
+                Log.i(TRANSFER_TAG, "Sync complete sent=$pushed received=$pulled union=${localKeys.size}")
+                main.post {
+                    if (generation == syncGeneration) onSyncFinished?.invoke(SyncResult(true, pushed, pulled))
+                }
+            } catch (error: Exception) {
+                if (generation == syncGeneration) {
+                    transferError(error)
+                    main.post {
+                        if (generation == syncGeneration) onSyncFinished?.invoke(
+                            SyncResult(false, pushed, pulled, error.message ?: error.toString())
+                        )
+                    }
+                }
+            } finally {
+                if (generation == syncGeneration) {
+                    syncRunning = false
+                    syncClient = null
+                    emitProgress(null, force = true)
+                }
+            }
+        }
+    }
+
     fun discoverWifi() {
         stopDiscovery()
         discovered.values.filterNot { it.bluetooth }.forEach { main.post { onDiscovered?.invoke(listOf(it)) } }
@@ -400,50 +621,63 @@ internal class TransferEngine(private val context: Context) {
         val total = parts.sumOf { it.length }
         val sent = AtomicLong(0)
         try {
-            val body = MultipartBody.Builder().setType(MultipartBody.FORM).apply {
-                parts.forEachIndexed { index, part ->
-                    val requestBody = object : RequestBody() {
-                        override fun contentType() = part.mime.toMediaTypeOrNull()
-                        override fun contentLength(): Long = part.length
-                        override fun writeTo(sink: BufferedSink) {
-                            val startedAt = System.nanoTime()
-                            part.open().use { input ->
-                                val buffer = ByteArray(COPY_BUFFER)
-                                while (true) {
-                                    val read = input.read(buffer)
-                                    if (read < 0) break
-                                    sink.write(buffer, 0, read)
-                                    emitProgress(TransferProgress(
-                                        TransferDirection.SEND, part.name, index + 1, parts.size,
-                                        sent.addAndGet(read.toLong()), total
-                                    ))
-                                }
-                            }
-                            record(TransferDirection.SEND, part.name, part.length, startedAt)
-                        }
-                    }
-                    addFormDataPart("files", part.name, requestBody)
-                }
-            }.build()
-            val client = OkHttpClient.Builder()
-                .connectTimeout(10, TimeUnit.SECONDS)
-                .readTimeout(60, TimeUnit.SECONDS)
-                .writeTimeout(10, TimeUnit.MINUTES)
-                .callTimeout(30, TimeUnit.MINUTES)
-                .build()
             emitProgress(
                 TransferProgress(TransferDirection.SEND, parts.first().name, 1, parts.size, 0, total),
                 force = true
             )
-            val response = client.newCall(
-                Request.Builder().url(uploadUrl(target)).post(body).build()
-            ).execute()
-            response.use { if (!it.isSuccessful) throw IOException("HTTP ${it.code}") }
+            postMultipart(transferHttpClient(), uploadUrl(target), parts) { index, part, _, chunk ->
+                emitProgress(TransferProgress(
+                    TransferDirection.SEND, part.name, index + 1, parts.size,
+                    sent.addAndGet(chunk.toLong()), total
+                ))
+            }
         } finally {
             parts.forEach { it.cleanup() }
             emitProgress(null, force = true)
         }
     }
+
+    private fun postMultipart(
+        client: OkHttpClient,
+        url: String,
+        parts: List<OutgoingPart>,
+        onWrite: (index: Int, part: OutgoingPart, partSent: Long, chunk: Int) -> Unit
+    ) {
+        val body = MultipartBody.Builder().setType(MultipartBody.FORM).apply {
+            parts.forEachIndexed { index, part ->
+                val requestBody = object : RequestBody() {
+                    override fun contentType() = part.mime.toMediaTypeOrNull()
+                    override fun contentLength(): Long = part.length
+                    override fun writeTo(sink: BufferedSink) {
+                        val startedAt = System.nanoTime()
+                        var partSent = 0L
+                        part.open().use { input ->
+                            val buffer = ByteArray(COPY_BUFFER)
+                            while (true) {
+                                val read = input.read(buffer)
+                                if (read < 0) break
+                                sink.write(buffer, 0, read)
+                                partSent += read
+                                onWrite(index, part, partSent, read)
+                            }
+                        }
+                        record(TransferDirection.SEND, part.name, part.length, startedAt)
+                    }
+                }
+                addFormDataPart("files", part.name, requestBody)
+            }
+        }.build()
+        client.newCall(Request.Builder().url(url).post(body).build()).execute().use { response ->
+            if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
+        }
+    }
+
+    private fun transferHttpClient(): OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .writeTimeout(10, TimeUnit.MINUTES)
+        .callTimeout(30, TimeUnit.MINUTES)
+        .build()
 
     fun sendBluetooth(target: TransferTarget, uris: List<Uri>) {
         if (!hasBluetoothPermission()) throw SecurityException(AppLanguage.text(context, "transfer.permission.needed"))
@@ -541,6 +775,10 @@ internal class TransferEngine(private val context: Context) {
             client.soTimeout = 120_000
             val input = PushbackInputStream(BufferedInputStream(client.getInputStream()), 256 * 1024)
             val request = readRequestHead(input)
+            if (request.path.substringBefore('?').startsWith("/songs")) {
+                handleSyncRequest(client, request, input)
+                return
+            }
             if (!request.method.equals("POST", ignoreCase = true)) throw IOException("POST required")
             val headers = request.headers
             val boundary = boundaryOf(headers["content-type"])
@@ -594,6 +832,128 @@ internal class TransferEngine(private val context: Context) {
         }
     }
 
+    private fun handleSyncRequest(client: Socket, request: RequestHead, input: InputStream) = synchronized(syncLock) {
+        if (localSongProvider == null) {
+            respond(client, 403, "Open song sync on the other device first")
+            return@synchronized
+        }
+        val path = request.path.substringBefore('?').trimEnd('/').split('/')
+        if (request.method == "GET" && path == listOf("", "songs")) {
+            if (syncRunning) {
+                respond(client, 409, "Sync is already running")
+                return@synchronized
+            }
+            val snapshot = localSyncSnapshot { if (!httpRunning) throw IOException("Sync cancelled") }
+            syncSnapshot = snapshot
+            respond(client, 200, syncManifest(snapshot).toString(), "application/json; charset=utf-8")
+            return@synchronized
+        }
+        val snapshot = syncSnapshot
+        if (snapshot == null || path.getOrNull(2) != snapshot.id) {
+            respond(client, 409, "Sync session expired; retry sync")
+            return@synchronized
+        }
+        if (request.method == "GET" && path.size == 3) {
+            respond(client, 200, syncManifest(snapshot).toString(), "application/json; charset=utf-8")
+            return@synchronized
+        }
+        val hash = path.getOrNull(4).orEmpty()
+        if (path.size != 5 || path[3] != "file" || !Regex("[a-f0-9]{64}").matches(hash)) {
+            respond(client, 404, "Not Found")
+            return@synchronized
+        }
+        when (request.method) {
+            "GET" -> {
+                val file = snapshot.files[hash]
+                if (file == null) {
+                    respond(client, 404, "File Not Found")
+                    return@synchronized
+                }
+                val meta = file.meta
+                val startedAt = System.nanoTime()
+                context.contentResolver.openInputStream(file.uri)?.use { source ->
+                    BufferedOutputStream(client.getOutputStream()).use { output ->
+                        output.write(("HTTP/1.1 200 OK\r\nContent-Type: ${meta.mime}\r\n" +
+                            "Content-Length: ${meta.size}\r\nConnection: close\r\n\r\n")
+                            .toByteArray(Charsets.ISO_8859_1))
+                        copyVerifiedSync(source, output, hash, meta.size) { copied, _ ->
+                            emitProgress(TransferProgress(TransferDirection.SEND, meta.name, 1, 1, copied, meta.size))
+                        }
+                        output.flush()
+                    }
+                } ?: throw IOException(meta.name)
+                record(TransferDirection.SEND, meta.name, meta.size, startedAt)
+            }
+            "PUT" -> {
+                if (hash in snapshot.files) {
+                    respond(client, 200, "Already present")
+                    return@synchronized
+                }
+                val length = request.headers["content-length"]?.toLongOrNull()
+                    ?.takeIf { it >= 0L } ?: throw IOException("Invalid content length")
+                require(request.headers["transfer-encoding"] == null) { "Chunked sync is not supported" }
+                val name = sanitizeTransferName(java.net.URLDecoder.decode(
+                    request.headers["x-file-name"] ?: throw IOException("Missing file name"), "UTF-8"))
+                val mime = request.headers["content-type"].orEmpty().ifBlank { mimeForName(name) }
+                require(mime.startsWith("audio/") || isAudioExtension(name)) { "Audio files only" }
+                val incoming = createIncoming(name, mime)
+                val startedAt = System.nanoTime()
+                try {
+                    val limited = object : InputStream() {
+                        var remaining = length
+                        override fun read(): Int {
+                            if (remaining == 0L) return -1
+                            return input.read().also { if (it >= 0) remaining-- }
+                        }
+                        override fun read(buffer: ByteArray, offset: Int, count: Int): Int {
+                            if (remaining == 0L) return -1
+                            return input.read(buffer, offset, minOf(count.toLong(), remaining).toInt())
+                                .also { if (it > 0) remaining -= it }
+                        }
+                    }
+                    incoming.open().use { output ->
+                        copyVerifiedSync(limited, output, hash, length) { copied, _ ->
+                            emitProgress(TransferProgress(TransferDirection.RECEIVE, name, 1, 1, copied, length))
+                        }
+                    }
+                    incoming.commit()
+                } catch (error: Exception) {
+                    incoming.abort()
+                    throw error
+                }
+                val uri = incoming.mediaUri ?: Uri.fromFile(incoming.file!!)
+                syncSnapshot = snapshot.copy(files = snapshot.files + (hash to SyncFile(SyncMeta(name, length, mime, hash), uri)))
+                received(incoming, length, startedAt)
+                emitProgress(null, force = true)
+                respond(client, 200, "Verified $hash")
+            }
+            else -> respond(client, 405, "Method Not Allowed")
+        }
+    }
+
+    private fun syncManifest(snapshot: SyncSnapshot): JSONObject = JSONObject()
+        .put("protocol", 1).put("session", snapshot.id).put("name", localDeviceName())
+        .put("songs", JSONArray().apply {
+            snapshot.files.values.forEach { file ->
+                put(JSONObject().put("name", file.meta.name).put("size", file.meta.size)
+                    .put("mime", file.meta.mime).put("sha256", file.meta.sha256))
+            }
+        })
+
+    private fun parseSyncManifest(manifest: JSONObject): List<SyncMeta> {
+        val songs = manifest.getJSONArray("songs")
+        return (0 until songs.length()).map { index ->
+            val item = songs.getJSONObject(index)
+            val name = sanitizeTransferName(item.getString("name"))
+            val hash = item.getString("sha256")
+            val size = item.getLong("size")
+            val mime = item.optString("mime").ifBlank { mimeForName(name) }
+            require(Regex("[a-f0-9]{64}").matches(hash) && size >= 0) { "Invalid sync manifest" }
+            require(mime.startsWith("audio/") || isAudioExtension(name)) { "Audio files only" }
+            SyncMeta(name, size, mime, hash)
+        }
+    }
+
     private fun handleShare(client: Socket, parts: List<OutgoingPart>, total: Long) {
         try {
             client.soTimeout = 120_000
@@ -605,6 +965,13 @@ internal class TransferEngine(private val context: Context) {
             }
             val path = request.path.substringBefore('?').trimEnd('/').ifBlank { "/" }
             when {
+                path == "/install" -> {
+                    val links = parts.mapIndexed { index, part ->
+                        val safe = android.text.TextUtils.htmlEncode(part.name)
+                        "<li><a download=\"$safe\" href=\"/share/file/$index\">$safe</a></li>"
+                    }.joinToString("")
+                    respond(client, 200, """<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>8D Music</title><body><h1>8D Music</h1><p>连接同一热点后，先下载并安装 APK，再下载 Provider JAR 并在应用的来源管理中导入。歌曲可在应用的传输页面扫码接收，或直接下载。</p><ul>$links</ul></body></html>""", "text/html; charset=utf-8")
+                }
                 path == "/share" -> {
                     val body = JSONObject().apply {
                         put("name", localDeviceName())
@@ -630,6 +997,7 @@ internal class TransferEngine(private val context: Context) {
                     val head = buildString {
                         append("HTTP/1.1 200 OK\r\n")
                         append("Content-Type: ${part.mime}\r\n")
+                        append("Content-Disposition: attachment; filename=\"${part.name}\"\r\n")
                         append("Content-Length: ${part.length}\r\n")
                         append("Connection: close\r\n\r\n")
                     }
@@ -736,6 +1104,31 @@ internal class TransferEngine(private val context: Context) {
     private fun unregisterNsd() = registration?.let { runCatching { nsdManager.unregisterService(it) } }
         .also { registration = null }
 
+    private fun localSyncSnapshot(checkActive: () -> Unit = {}): SyncSnapshot {
+        val files = linkedMapOf<String, SyncFile>()
+        localSongProvider?.invoke().orEmpty().filter { isLocalAudioUri(it.uri) }
+            .distinctBy { it.uri }.forEach { song ->
+                checkActive()
+                val name = sanitizeTransferName(displayName(context, song.uri))
+                val mime = mimeOf(song.uri, name)
+                require(mime.startsWith("audio/") || isAudioExtension(name)) { "Not audio: $name" }
+                val fingerprint = context.contentResolver.openInputStream(song.uri)?.use { input ->
+                    fingerprintSync(input) { _, _ -> checkActive() }
+                } ?: throw IOException("Cannot read $name")
+                files.putIfAbsent(fingerprint.first, SyncFile(
+                    SyncMeta(name, fingerprint.second, mime, fingerprint.first), song.uri))
+            }
+        return SyncSnapshot(UUID.randomUUID().toString(), files)
+    }
+
+    private fun mimeOf(uri: Uri, name: String): String =
+        context.contentResolver.getType(uri)?.takeIf { it.isNotBlank() } ?: mimeForName(name)
+
+    private fun isLocalAudioUri(uri: Uri): Boolean {
+        val scheme = uri.scheme
+        return scheme == "content" || scheme == "file" || (scheme == null && uri.path?.startsWith("/") == true)
+    }
+
     private fun prepareOutgoing(uris: List<Uri>): List<OutgoingPart> = uris.mapNotNull { uri ->
         val name = displayName(context, uri)
         val mime = context.contentResolver.getType(uri) ?: "application/octet-stream"
@@ -759,6 +1152,69 @@ internal class TransferEngine(private val context: Context) {
             }
         }
     }
+
+    private fun setupParts(): List<OutgoingPart> {
+        val info = context.applicationInfo
+        if (!info.splitSourceDirs.isNullOrEmpty()) throw IOException("Split APK is not supported for offline installation")
+        val apk = File(info.sourceDir)
+        if (!apk.isFile) throw IOException("APK is unavailable")
+        val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date())
+        val parts = mutableListOf(OutgoingPart("app-release-$stamp.apk", "application/vnd.android.package-archive", apk.length()) { apk.inputStream() })
+        val config = File.createTempFile("all-fm-base64-$stamp-", ".txt", context.cacheDir).apply {
+            writeText(exportProviderConfig())
+        }
+        parts += OutgoingPart("all-fm-base64-$stamp.txt", "text/plain", config.length(), config) { config.inputStream() }
+        ProviderPluginStore(context).list().distinctBy { it.descriptor.fileSha256 }.forEachIndexed { index, entry ->
+            val jar = entry.file
+            parts += OutgoingPart("all-platforms-provider-$stamp-${index + 1}.jar", "application/java-archive", jar.length()) { jar.inputStream() }
+        }
+        return parts
+    }
+
+    private fun exportProviderConfig(): String {
+        val payload = org.json.JSONObject()
+            .put("version", 1)
+            .put("providers", org.json.JSONArray().apply {
+                j5i.spatial8d.provider.ProviderStore(context).list()
+                    .forEach { put(org.json.JSONObject(String(encodeProviderDefinition(it.definition)))) }
+            }).toString().toByteArray()
+        return java.util.Base64.getEncoder().encodeToString(payload)
+    }
+
+    private fun encodeProviderDefinition(definition: j5i.spatial8d.provider.ProviderDefinition): ByteArray =
+        org.json.JSONObject()
+            .put("version", 1)
+            .put("id", definition.id)
+            .put("name", definition.name)
+            .put("type", if (definition.type == j5i.spatial8d.provider.ProviderDefinition.Type.FM) "fm" else "music")
+            .also { json ->
+                definition.search?.let { search ->
+                    json.put("search", org.json.JSONObject()
+                        .put("url", search.url)
+                        .put("results", search.resultsPath)
+                        .put("id", search.idPath)
+                        .put("title", search.titlePath)
+                        .put("artist", search.artistPath)
+                        .put("audio", search.audioPath)
+                        .put("duration", search.durationPath ?: "")
+                        .put("vip", search.vipPath ?: "")
+                        .put("mvUrl", search.mvUrlPath ?: "")
+                        .put("album", search.albumPath ?: "")
+                        .put("size", search.sizePath ?: "")
+                        .put("audioBitrate", search.audioBitratePath ?: "")
+                        .put("videoBitrate", search.videoBitratePath ?: ""))
+                }
+            }
+            .put("stations", org.json.JSONArray().apply {
+                definition.stations.forEach { station ->
+                    put(org.json.JSONObject()
+                        .put("id", station.id).put("name", station.name).put("url", station.url)
+                        .put("alternateUrls", org.json.JSONArray(station.alternateUrls))
+                        .put("region", station.region).put("city", station.city)
+                        .put("category", station.category).put("level", station.level)
+                        .put("note", station.note))
+                }
+            }).toString().toByteArray()
 
     private fun createIncoming(name: String, mime: String): IncomingTransfer {
         val safe = sanitizeTransferName(name)
@@ -800,7 +1256,7 @@ internal class TransferEngine(private val context: Context) {
                 )
             }
         }
-        val (temp, target) = createLegacyDownload(safe)
+        val (temp, target) = createLegacyDownload(safe, mime.startsWith("audio/", true) || isAudioExtension(safe))
         return IncomingTransfer(
             name = target.name,
             mime = mime,
@@ -811,9 +1267,10 @@ internal class TransferEngine(private val context: Context) {
         )
     }
 
-    private fun createLegacyDownload(name: String): Pair<File, File> {
+    private fun createLegacyDownload(name: String, audio: Boolean): Pair<File, File> {
         val directory = File(
-            android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS),
+            android.os.Environment.getExternalStoragePublicDirectory(
+                if (audio) android.os.Environment.DIRECTORY_MUSIC else android.os.Environment.DIRECTORY_DOWNLOADS),
             "8DTransfer"
         )
         if (!directory.exists()) directory.mkdirs()
@@ -914,15 +1371,7 @@ private class IncomingTransfer(
 }
 
 private fun normalizeUploadUrl(address: String): String? {
-    var value = address.trim()
-    if (value.isBlank()) return null
-    if (!value.startsWith("http://", ignoreCase = true) && !value.startsWith("https://", ignoreCase = true)) {
-        value = "http://$value"
-    }
-    val uri = runCatching { Uri.parse(value) }.getOrNull() ?: return null
-    if (uri.host.isNullOrBlank()) return null
-    val withPort = if (uri.port == -1) "$value:$PORT" else value
-    return if (withPort.endsWith("/upload")) withPort.trimEnd('/') else withPort.trimEnd('/') + "/upload"
+    return normalizeSyncUrl(address)?.let { "$it/upload" }
 }
 
 private fun uploadUrl(address: String): String =
@@ -1179,8 +1628,10 @@ private fun respond(client: Socket, code: Int, body: String, contentType: String
     val payload = body.toByteArray(Charsets.UTF_8)
     val reason = when (code) {
         200 -> "OK"
+        403 -> "Forbidden"
         404 -> "Not Found"
         405 -> "Method Not Allowed"
+        409 -> "Conflict"
         else -> "Internal Server Error"
     }
     val head = buildString {

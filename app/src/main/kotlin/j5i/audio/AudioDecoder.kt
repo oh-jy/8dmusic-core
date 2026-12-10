@@ -7,6 +7,8 @@ import android.media.MediaFormat
 import android.media.MediaDataSource
 import android.net.Uri
 import com.j5i.spatial8d.HttpMediaDataSource
+import com.j5i.spatial8d.HlsMediaDataSource
+import com.j5i.spatial8d.TsAdtsMediaDataSource
 
 import j5i.spatial8d.core.PcmBuffer
 import j5i.spatial8d.ui.AppLanguage
@@ -27,14 +29,15 @@ class AudioDecoder(private val context: Context) {
         onHead: (PcmBuffer, Long) -> Unit = { _, _ -> },
         onFormat: (PcmBuffer) -> Unit = {}, startPositionSec: Double = 0.0): PcmBuffer = decode(
         { extractor -> extractor.setDataSource(context, uri, null) }, onProgress, isActive, onHead, onFormat,
-        (startPositionSec * 1_000_000L).toLong().coerceAtLeast(0L))
+        seekPlan = { tripleOf(startPositionSec) })
 
     /** 直播使用滑动 HTTP 数据源；其余解码流程与本地文件完全一致。 */
     fun decode(source: MediaDataSource, onProgress: (Int) -> Unit, isActive: () -> Boolean = { true },
         onHead: (PcmBuffer, Long) -> Unit = { _, _ -> },
-        onFormat: (PcmBuffer) -> Unit = {}): PcmBuffer = decode(
+        onFormat: (PcmBuffer) -> Unit = {}, startPositionSec: Double = 0.0): PcmBuffer {
+        return decode(
         { extractor ->
-            if (source is HttpMediaDataSource) {
+            if (source is HttpMediaDataSource || source is TsAdtsMediaDataSource || source is HlsMediaDataSource) {
                 try {
                     source.readAt(0, ByteArray(1), 0, 1)
                 } catch (e: java.io.IOException) {
@@ -42,11 +45,29 @@ class AudioDecoder(private val context: Context) {
                 }
             }
             extractor.setDataSource(source)
-        }, onProgress, isActive, onHead, onFormat)
+        }, onProgress, isActive, onHead, onFormat,
+        seekPlan = {
+            if (source is TsAdtsMediaDataSource || source is HlsMediaDataSource) {
+                val offsetSec = when (source) {
+                    is TsAdtsMediaDataSource -> source.startOffsetSeconds
+                    is HlsMediaDataSource -> source.startOffsetSeconds
+                    else -> 0.0
+                }
+                val requestedUs = (startPositionSec * 1_000_000L).toLong().coerceAtLeast(0L)
+                val offsetUs = (offsetSec * 1_000_000L).toLong().coerceAtLeast(0L)
+                Triple(0L, requestedUs, 0L)
+            } else tripleOf(startPositionSec)
+        })
+    }
+
+    private fun tripleOf(positionSec: Double): Triple<Long, Long, Long> {
+        val requestedUs = (positionSec * 1_000_000L).toLong().coerceAtLeast(0L)
+        return Triple(requestedUs, requestedUs, requestedUs)
+    }
 
     private fun decode(setSource: (MediaExtractor) -> Unit, onProgress: (Int) -> Unit,
         isActive: () -> Boolean, onHead: (PcmBuffer, Long) -> Unit,
-        onFormat: (PcmBuffer) -> Unit, startUs: Long = 0L): PcmBuffer {
+        onFormat: (PcmBuffer) -> Unit, seekPlan: () -> Triple<Long, Long, Long>): PcmBuffer {
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
         var lastPercent = -1
@@ -58,6 +79,7 @@ class AudioDecoder(private val context: Context) {
         var output: PcmBuffer? = null
         try {
             setSource(extractor)
+            val (startUs, timelineOffsetUs, skipUs) = seekPlan()
             val track = (0 until extractor.trackCount).firstOrNull { index ->
                 extractor.getTrackFormat(index).getString(MediaFormat.KEY_MIME)
                     ?.startsWith("audio/") == true
@@ -107,15 +129,14 @@ class AudioDecoder(private val context: Context) {
                         channels = changed.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
                         floating = changed.containsKey(MediaFormat.KEY_PCM_ENCODING) &&
                             changed.getInteger(MediaFormat.KEY_PCM_ENCODING) == 4
-                        val baseFrame = if (startUs > 0L) (startUs * sampleRate / 1_000_000L).toInt() else 0
+                        val baseFrame = (timelineOffsetUs * sampleRate / 1_000_000L).toInt()
                         output = PcmBuffer(sampleRate, channels, floating, durationUs,
                             File(context.cacheDir, "decoded-pcm"), baseFrame = baseFrame)
                         onFormat(output!!)
                     }
                     else -> if (index >= 0) {
                         val buffer = codec.getOutputBuffer(index)
-                        val beforeStart = startUs > 0L && info.presentationTimeUs < startUs
-                        if (buffer != null && info.size > 0 && !beforeStart) {
+                        if (buffer != null && info.size > 0 && !(skipUs > 0L && info.presentationTimeUs < skipUs)) {
                             buffer.position(info.offset)
                             buffer.limit(info.offset + info.size)
                             // MediaCodec 的 PCM 是小端；按原字节保留 16bit/float 和声道布局。

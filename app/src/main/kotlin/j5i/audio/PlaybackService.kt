@@ -61,6 +61,9 @@ class PlaybackService : Service() {
     var onReverseUnavailable: (() -> Unit)? = null
     val currentTrack: MusicItem? get() = currentItem
     val queueSnapshot: List<MusicItem> get() = queue
+    /** 一次 load 从发起到首块 PCM/失败之间为 true，供界面展示加载态。 */
+    @Volatile var isLoading = false
+        private set
     private val binder = Binder()
     private val store by lazy { MusicStore(this) }
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
@@ -156,7 +159,11 @@ class PlaybackService : Service() {
                 override fun onPause() { pause() }
                 override fun onSkipToPrevious() { previous() }
                 override fun onSkipToNext() { next() }
-                override fun onSeekTo(position: Long) { player.seek(position / 1000.0, userInitiated = true) }
+                override fun onSeekTo(position: Long) {
+                    val seconds = position / 1000.0
+                    if (currentItem?.album == "FM 回听") seekRadioReplay(seconds)
+                    else player.seek(seconds, userInitiated = true)
+                }
             })
             isActive = true
         }
@@ -192,6 +199,7 @@ class PlaybackService : Service() {
     /** 解码、队列和播放都在服务；页面销毁不影响自然续播。 */
     fun load(item: MusicItem, queue: List<MusicItem> = this.queue, autoplay: Boolean = true,
         resumePosition: Double = 0.0) {
+        isLoading = true
         if (j5i.spatial8d.provider.ProviderTrackRef.isOnline(item)) {
             val resolving = ++loadGeneration
             decodeExecutor.execute {
@@ -199,7 +207,10 @@ class PlaybackService : Service() {
                 main.post {
                     if (resolving != loadGeneration) return@post
                     resolved.onSuccess { load(it, queue, autoplay, resumePosition) }
-                        .onFailure { onPlaybackError?.invoke("${t("playback.online.failed")}: ${it.message}") }
+                        .onFailure {
+                            isLoading = false
+                            onPlaybackError?.invoke("${t("playback.online.failed")}: ${it.message}")
+                        }
                 }
             }
             return
@@ -207,12 +218,12 @@ class PlaybackService : Service() {
         if (item.album.startsWith("plugin:https:")) {
             val id = item.album.substringAfter("plugin:https:")
             val active = runCatching { j5i.spatial8d.provider.ProviderPluginStore(this).list().any { it.enabled && it.descriptor.id == id } }.getOrDefault(false)
-            if (!active) { onPlaybackError?.invoke(t("playback.plugin.missing")); return }
+            if (!active) { isLoading = false; onPlaybackError?.invoke(t("playback.plugin.missing")); return }
         }
         if (item.album.startsWith("provider:")) {
             val id = item.album.substringAfter(':').substringAfter(':', "")
             val active = runCatching { j5i.spatial8d.provider.ProviderStore(this).list().any { it.enabled && it.definition.id == id } }.getOrDefault(false)
-            if (!active) { onPlaybackError?.invoke(t("playback.source.missing")); return }
+            if (!active) { isLoading = false; onPlaybackError?.invoke(t("playback.source.missing")); return }
         }
         val own = ++loadGeneration
         dualTracks = null
@@ -221,14 +232,12 @@ class PlaybackService : Service() {
         if (!autoplay || currentItem?.uri != item.uri) autoplayFailures = 0
         val keepForeground = transitioning
         transitioning = false
-        val previous = currentItem
-        if (autoplay && previous != null && previous.isOnlineAudio() != item.isOnlineAudio()) {
-            controlsPreset = j5i.spatial8d.core.SPACE_PRESETS[0]
-        }
         this.queue = queue.ifEmpty { listOf(item) }
         currentItem = item
         player.stop()
-        player.seekRestartSupported = !item.uri.startsWith("http://", ignoreCase = true) &&
+        val radioReplay = item.album == "FM 回听"
+        player.seekRestartSupported = radioReplay ||
+            !item.uri.startsWith("http://", ignoreCase = true) &&
             !item.uri.startsWith("https://", ignoreCase = true)
         updateMedia(item.name, item.artist, keepForeground, duration = item.duration / 1000.0)
         decodeExecutor.execute {
@@ -241,7 +250,8 @@ class PlaybackService : Service() {
                     j5i.spatial8d.provider.ProviderPluginStore(this).list().first { it.enabled && it.descriptor.id == item.album.substringAfter("plugin:https:") } else null
                 val allowHttp = item.album.startsWith("provider:http:") || plugin != null
                 if (item.uri.substringBefore('?').endsWith(".m3u8", ignoreCase = true))
-                    TsAdtsMediaDataSource(item.uri, safe, allowHttp) else if (item.album.startsWith("plugin:https:")) {
+                    TsAdtsMediaDataSource(item.uri, safe, allowHttp,
+                        if (radioReplay) resumePosition else 0.0) else if (item.album.startsWith("plugin:https:")) {
                     val id = item.album.substringAfter("plugin:https:")
                     val entry = requireNotNull(plugin)
                     val referer = if ("referer" in entry.descriptor.capabilities) "https://www.bilibili.com/" else ""
@@ -254,11 +264,12 @@ class PlaybackService : Service() {
                 val onHead: (j5i.spatial8d.core.PcmBuffer, Long) -> Unit = { head, _ ->
                     main.post {
                         if (own != loadGeneration) return@post
+                        isLoading = false
                         player.prepare(head, item.duration / 1000.0)
                         player.preset = controlsPreset ?: player.preset
                         controlsTransform?.let { player.transform = it }
                         controlsReverse?.let { player.reverse = it }
-                        if (resumePosition > 0.0) player.seek(resumePosition)
+                        if (!radioReplay && resumePosition > 0.0) player.seek(resumePosition)
                         if (autoplay && requestPlaybackFocus()) player.play()
                         transitioning = false
                         savePlaybackSnapshot(force = true)
@@ -266,12 +277,14 @@ class PlaybackService : Service() {
                         updateMedia(item.name, item.artist, player.isPlaying, duration = item.duration / 1000.0)
                     }
                 }
-                if (stream != null) decoder.decode(stream, {}, { own == loadGeneration }, onHead = onHead)
+                if (stream != null) decoder.decode(stream, {}, { own == loadGeneration }, onHead = onHead,
+                    startPositionSec = if (radioReplay) resumePosition else 0.0)
                 else decoder.decode(source!!, {}, { own == loadGeneration }, onHead = onHead,
                     startPositionSec = resumePosition)
             } catch (e: Exception) {
                 main.post {
                     if (own == loadGeneration) {
+                        isLoading = false
                         Log.w("8DQueue", "load failed: ${item.name}", e)
                         onPlaybackError?.invoke(e.message ?: t("playback.load_failed"))
                         if (autoplay && queue.isNotEmpty() && ++autoplayFailures <= 3) continueQueue()
@@ -280,6 +293,11 @@ class PlaybackService : Service() {
                 }
             } finally { stream?.close() }
         }
+    }
+
+    fun seekRadioReplay(position: Double) {
+        val item = currentItem?.takeIf { it.album == "FM 回听" } ?: return
+        load(item, queue, autoplay = desiredPlaying || player.isPlaying, resumePosition = position)
     }
 
     fun loadDual(left: MusicItem, right: MusicItem, resumePosition: Double = 0.0, autoplay: Boolean = true,
@@ -391,6 +409,7 @@ class PlaybackService : Service() {
     /** 切到电台也使尚未完成的本地解码失效，避免后台迟到回调重新起播。 */
     fun stopLocal() {
         loadGeneration++
+        isLoading = false
         dualTracks = null
         transitioning = false
         player.stop()

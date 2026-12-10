@@ -20,6 +20,11 @@ data class MusicItem(
     val coverUri: String = "",
 )
 
+/** File size includes tags and artwork, so this is an estimated average rather than codec metadata. */
+fun MusicItem.estimatedKbps(): String? =
+    if (size > 0 && duration > 0 && !isOnlineAudio())
+        "~${(size * 8.0 / duration).toInt()} kbps" else null
+
 data class Playlist(val name: String, val ids: List<Long>, val rule: String = "")
 
 /** 内置「收藏」列表名称，与用户自建列表区分，不可删除。 */

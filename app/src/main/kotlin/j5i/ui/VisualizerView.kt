@@ -2315,7 +2315,7 @@ class VisualizerView(context: Context) : LinearLayout(context) {
      * 首页与全屏可视化共用的歌词层：支持单行/三行、上中下位置和多达 12 种动效。
      * 三行模式固定把当前播放行放在第二行。
      */
-    private class LyricOverlay(context: Context, private val pcmClock: PcmVisualClock) : View(context) {
+    internal class LyricOverlay(context: Context, private val pcmClock: PcmVisualClock) : View(context) {
         var dark = true
         var onOffsetChanged: ((Int) -> Unit)? = null
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -2341,7 +2341,7 @@ class VisualizerView(context: Context) : LinearLayout(context) {
             if (height > 0) (height / density).toInt().coerceAtLeast(80) else 2000
 
         fun applyStyle(lines: Int, offset: Int, effect: Int, fontScale: Int) {
-            val nextLines = if (lines == 3) 3 else 1
+            val nextLines = if (lines in listOf(0, 1, 3)) lines else 1
             val nextOffset = offset.coerceIn(-offsetLimitDp(), offsetLimitDp())
             val nextEffect = effect.coerceIn(0, EFFECT_COUNT - 1)
             val nextFontScale = fontScale.coerceIn(50, 200)
@@ -2441,11 +2441,26 @@ class VisualizerView(context: Context) : LinearLayout(context) {
             val next = lines.getOrNull(index + 1)
             val elapsed = ((pcmClock.nowNs() - lineStartedAtNs) / 1_000_000L).coerceAtLeast(0L)
             val lineDuration = ((next?.timeMs ?: (line.timeMs + 5000L)) - line.timeMs).coerceAtLeast(600L)
-            val rows = if (lineMode == 3) 3 else 1
+            val rows = if (lineMode == 1) 1 else 3
             val heightDp = height / density
             val baseSize = (if (rows == 3) min(15f, heightDp * .095f)
                 else min(18f, heightDp * .13f)).coerceAtLeast(10f) * density * fontScale / 100f
             val lineHeight = baseSize * 1.62f
+            if (lineMode == 0) {
+                val baseline = height / 2f + offsetDp * density + baseSize * .35f
+                lines.forEachIndexed { neighborIndex, neighbor ->
+                    val neighborBaseline = baseline + (neighborIndex - index) * lineHeight
+                    if (neighborIndex != index && neighborBaseline >= 0f && neighborBaseline <= height + baseSize) {
+                        drawStatic(c, neighbor.text, width / 2f, neighborBaseline, baseSize * .72f,
+                            palette.sub, 140)
+                    }
+                }
+                lyricHitRect.set(0f, 0f, width.toFloat(), height.toFloat())
+                drawLineEffect(c, fitText(line.text, baseSize, width - dp(24f)), width / 2f,
+                    baseline, baseSize, palette, elapsed, lineDuration, index, line, effect, positionMs)
+                postInvalidateDelayed(40L)
+                return
+            }
             val blockHeight = lineHeight * rows
             val baseTop = height - dp(12f) - blockHeight
             val maxTop = (height - blockHeight - dp(2f)).coerceAtLeast(dp(2f))
@@ -2469,8 +2484,16 @@ class VisualizerView(context: Context) : LinearLayout(context) {
             }
             val baseline = top + lineHeight * (if (rows == 3) 1.5f else .5f) + baseSize * .35f
             val text = fitText(line.text, baseSize, width - dp(24f))
+            drawLineEffect(c, text, width / 2f, baseline, baseSize, palette, elapsed,
+                lineDuration, index, line, effect, positionMs)
+            postInvalidateDelayed(40L)
+        }
+
+        fun drawLineEffect(c: Canvas, text: String, cx: Float, baseline: Float, baseSize: Float,
+                           palette: ThemeUi.Palette, elapsed: Long, lineDuration: Long,
+                           index: Int, line: LyricLine, effect: Int, positionMs: Long) {
+            this.positionMs = positionMs
             if (text.isNotEmpty()) {
-                val cx = width / 2f
                 drawAtmosphere(c, palette, cx, baseline, baseSize, text, elapsed)
                 when (effect) {
                     EFFECT_TYPEWRITER -> drawTypewriter(c, text, cx, baseline, baseSize, palette, elapsed, lineDuration)
@@ -2494,7 +2517,6 @@ class VisualizerView(context: Context) : LinearLayout(context) {
             }
             paint.alpha = 255
             paint.clearShadowLayer()
-            postInvalidateDelayed(40L)
         }
 
         private fun drawStatic(c: Canvas, raw: String, cx: Float, baseline: Float, size: Float, color: Int,

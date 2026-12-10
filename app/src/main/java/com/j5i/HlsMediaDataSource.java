@@ -31,6 +31,8 @@ public final class HlsMediaDataSource extends MediaDataSource {
     private String playlistUrl;
     private final boolean providerSafe;
     private final boolean allowHttp;
+    private final double startSeconds;
+    private volatile double startOffsetSeconds;
     private volatile Response safeResponse;
     private final boolean playlist;
     private boolean directOpened;
@@ -41,15 +43,22 @@ public final class HlsMediaDataSource extends MediaDataSource {
     private int cacheLength;
     private long targetDurationMs = 5000;
     private boolean started;
+    private boolean startApplied;
+    private boolean vodComplete;
     private boolean eof;
     private volatile boolean closed;
 
     public HlsMediaDataSource(String url) { this(url, false, false); }
 
     public HlsMediaDataSource(String url, boolean providerSafe, boolean allowHttp) {
+        this(url, providerSafe, allowHttp, 0.0);
+    }
+
+    public HlsMediaDataSource(String url, boolean providerSafe, boolean allowHttp, double startSeconds) {
         this.playlistUrl = url;
         this.providerSafe = providerSafe;
         this.allowHttp = allowHttp;
+        this.startSeconds = Math.max(0.0, startSeconds);
         this.playlist = url.split("\\?", 2)[0].toLowerCase(Locale.ROOT).endsWith(".m3u8");
     }
 
@@ -72,6 +81,11 @@ public final class HlsMediaDataSource extends MediaDataSource {
         return -1;
     }
 
+    /** 首个入队分片的实际起始秒数；用于把相对 AAC 时间戳映射回节目时间。 */
+    public double getStartOffsetSeconds() {
+        return startOffsetSeconds;
+    }
+
     @Override
     public void close() {
         closed = true;
@@ -85,6 +99,9 @@ public final class HlsMediaDataSource extends MediaDataSource {
         segmentBytes = 0;
         pending.clear();
         seen.clear();
+        startApplied = false;
+        startOffsetSeconds = 0.0;
+        vodComplete = false;
         eof = false;
         started = true;
     }
@@ -163,16 +180,49 @@ public final class HlsMediaDataSource extends MediaDataSource {
         }
 
         List<String> urls = new ArrayList<>();
+        List<Double> durations = new ArrayList<>();
+        double pendingDuration = 0.0;
         for (String raw : lines) {
             String line = raw.trim();
-            if (!line.isEmpty() && !line.startsWith("#")) urls.add(resolve(playlistUrl, line));
+            if (line.startsWith("#EXTINF:")) {
+                try {
+                    pendingDuration = Double.parseDouble(line.substring(8).split(",", 2)[0].trim());
+                } catch (NumberFormatException ignored) {
+                    pendingDuration = 0.0;
+                }
+            } else if (!line.isEmpty() && !line.startsWith("#")) {
+                urls.add(resolve(playlistUrl, line));
+                durations.add(pendingDuration > 0.0 ? pendingDuration : 7.0);
+                pendingDuration = 0.0;
+            }
         }
-        int from = Math.max(0, urls.size() - 2);
+        if (urls.isEmpty()) throw new IOException("empty HLS playlist");
+        boolean vod = text.contains("#EXT-X-PLAYLIST-TYPE:VOD") || text.contains("#EXT-X-ENDLIST");
+        if (vod && vodComplete) {
+            eof = true;
+            return;
+        }
+        int from = vod ? 0 : Math.max(0, urls.size() - 2);
+        if (vod && !startApplied && startSeconds > 0.0) {
+            double elapsed = 0.0;
+            int index = 0;
+            while (index < urls.size() && elapsed + durations.get(index) <= startSeconds) {
+                elapsed += durations.get(index);
+                index++;
+            }
+            startOffsetSeconds = elapsed;
+            from = Math.max(from, index);
+            startApplied = true;
+        }
         for (int i = from; i < urls.size(); i++) {
             String url = urls.get(i);
             if (seen.add(url)) pending.addLast(url);
         }
-        while (seen.size() > 512) seen.remove(seen.iterator().next());
+        if (vod) {
+            vodComplete = true;
+        } else {
+            while (seen.size() > 512) seen.remove(seen.iterator().next());
+        }
         if (text.contains("#EXT-X-ENDLIST") && pending.isEmpty()) eof = true;
     }
 

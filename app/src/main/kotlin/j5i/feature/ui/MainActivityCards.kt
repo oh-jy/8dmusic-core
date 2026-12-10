@@ -37,6 +37,15 @@ import java.util.Locale
 import kotlin.math.roundToInt
 import kotlin.math.pow
 
+internal val lyricEffectKeys = listOf("lyric.effect.typewriter", "lyric.effect.fade", "lyric.effect.fly",
+    "lyric.effect.rotate3d", "lyric.effect.neon", "lyric.effect.shockwave", "lyric.effect.bounce",
+    "lyric.effect.shine", "lyric.effect.glitch", "lyric.effect.converge", "lyric.effect.elastic",
+    "lyric.effect.karaoke", "lyric.effect.snake", "lyric.effect.rain", "lyric.effect.burst",
+    "lyric.effect.flip", "lyric.effect.ripple")
+
+internal val lyricLineOptions = listOf("visual.lyrics.single" to 1,
+    "visual.lyrics.three" to 3, "visual.lyrics.all" to 0)
+
 internal fun MainActivity.card(block: LinearLayout.() -> Unit): LinearLayout = ThemeUi.card(this, palette, block)
 
 internal fun sliderTickCenter(width: Int, leftPadding: Int, rightPadding: Int, thumbWidth: Int, thumbOffset: Int, fraction: Float): Float =
@@ -600,9 +609,8 @@ internal fun MainActivity.showVisualEffectPicker() {
                 }
             }, LinearLayout.LayoutParams(-2, ThemeUi.dp(this@showVisualEffectPicker, 36f)))
         })
-        lyricChoiceRow(this, "visual.lyrics.lines", listOf(
-            t("visual.lyrics.single") to 1, t("visual.lyrics.three") to 3
-        ), visualizerView.creative.lyricLines) { value ->
+        lyricChoiceRow(this, "visual.lyrics.lines", lyricLineOptions.map { t(it.first) to it.second },
+            visualizerView.creative.lyricLines) { value ->
             visualizerView.setCreative(visualizerView.creative.copy(lyricLines = value))
         }
         val screenHeightDp = (resources.displayMetrics.heightPixels / resources.displayMetrics.density).toInt()
@@ -620,11 +628,6 @@ internal fun MainActivity.showVisualEffectPicker() {
             role = ThemeUi.ROLE_FAINT).apply {
             setPadding(ThemeUi.dp(this@showVisualEffectPicker, 52f), ThemeUi.dp(this@showVisualEffectPicker, 2f), 0, 0)
         }, LinearLayout.LayoutParams(-1, -2))
-        val lyricEffectKeys = listOf("lyric.effect.typewriter", "lyric.effect.fade", "lyric.effect.fly",
-            "lyric.effect.rotate3d", "lyric.effect.neon", "lyric.effect.shockwave", "lyric.effect.bounce",
-            "lyric.effect.shine", "lyric.effect.glitch", "lyric.effect.converge", "lyric.effect.elastic",
-            "lyric.effect.karaoke", "lyric.effect.snake", "lyric.effect.rain", "lyric.effect.burst",
-            "lyric.effect.flip", "lyric.effect.ripple")
         val selectedEffect = visualizerView.creative.lyricEffect.coerceIn(0, lyricEffectKeys.lastIndex)
         lateinit var effectButton: android.widget.Button
         effectButton = ThemeUi.button(this@showVisualEffectPicker, palette,

@@ -143,13 +143,13 @@ internal fun MainActivity.playRadio(station: RadioStation) {
         if (recordingKind.isNotEmpty()) { toast(t("radio.stop_recording")); return }
         if (isViewReady(this@playRadio::visualizerView)) visualizerView.pcmClock.reset()
         ++loadGeneration
+        playbackLoadingHintGeneration = loadGeneration
         radioProbes.forEach { it.stop() }
         radioProbes = emptyList()
         ++lyricsGeneration
         currentLyrics = null
         if (isViewReady(this@playRadio::lyricsView)) lyricsView.clear()
         pushLyricsToVisualizer()
-        if (!isLive) preset = j5i.spatial8d.core.SPACE_PRESETS[0]
         service?.stopLocal()
         currentItem = MusicItem(-1, station.name, "")
         currentUri = null
@@ -173,6 +173,7 @@ internal fun MainActivity.playRadio(station: RadioStation) {
     /** 同一频道多路并行探测；正式解码失败时仍回退其他源。 */
 
 internal fun MainActivity.raceRadioSources(preferred: Int, generation: Int) {
+        if (radioSources.isEmpty()) { tryRadioSource(0, generation); return }
         val allIndices = listOf(preferred) + radioSources.indices.filterNot { it == preferred }
         val indices = allIndices.take(3)
         playbackStatus = t("radio.connect.parallel").format(indices.size)
@@ -215,6 +216,7 @@ internal fun MainActivity.raceRadioSources(preferred: Int, generation: Int) {
 internal fun MainActivity.tryRadioSource(index: Int, generation: Int = radioGeneration) {
         if (generation != radioGeneration) return
         if (index >= radioSources.size) {
+            playbackLoadingHintGeneration = -1
             playbackStatus = t("radio.sources.failed")
             service?.radio?.stop()
             refreshAll()
@@ -230,7 +232,9 @@ internal fun MainActivity.tryRadioSource(index: Int, generation: Int = radioGene
         service?.radio?.denoise = transform.denoiseLevel
         service?.radio?.semi = transform.semi.roundToInt()
         service?.radio?.onReady = { main.post {
-            if (generation == radioGeneration && android.net.Uri.parse(source.url).encodedQuery == null) preferences.edit().putString("radioSource:$currentStationId", source.url).apply()
+            if (generation != radioGeneration) return@post
+            playbackLoadingHintGeneration = -1
+            if (android.net.Uri.parse(source.url).encodedQuery == null) preferences.edit().putString("radioSource:$currentStationId", source.url).apply()
             playbackStatus = t("radio.playing.source").format(name, sourceLabel)
             refreshPlayback()
         } }

@@ -30,6 +30,7 @@ import android.widget.Toast
 import androidx.core.content.ContextCompat
 import j5i.spatial8d.data.FAVORITES_INDEX
 import j5i.spatial8d.data.MusicItem
+import j5i.spatial8d.data.estimatedKbps
 import j5i.spatial8d.data.MusicStore
 
 /**
@@ -486,7 +487,8 @@ class PlaylistDialog(
                     Uri.parse(song.uri).path?.let { java.io.File(it).parentFile?.name }.orEmpty()
                 }.ifBlank { t("metadata.unknown_album") }
                 addView(ThemeUi.text(c,
-                    "${AppLanguage.artist(c, song.artist)} · $folder · ${clock(song.duration)} · ${fileSize(song.size)}",
+                    listOfNotNull(AppLanguage.artist(c, song.artist), folder, clock(song.duration),
+                        song.estimatedKbps(), fileSize(song.size)).joinToString(" · "),
                     ThemeUi.TEXT_CAPTION, p, role = ThemeUi.ROLE_SUB).apply {
                     ThemeUi.hideOverflow(this)
                 }, LinearLayout.LayoutParams(0, -2, 1f))

@@ -7,11 +7,10 @@ import android.graphics.Typeface
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Color
-import android.icu.text.BreakIterator
-import android.text.Spannable
-import android.text.style.ForegroundColorSpan
-import android.text.TextPaint
-import android.text.style.CharacterStyle
+import android.graphics.Bitmap
+import android.graphics.LinearGradient
+import android.graphics.Shader
+import android.graphics.RenderEffect
 import android.view.Gravity
 import android.view.GestureDetector
 import android.view.MotionEvent
@@ -19,23 +18,26 @@ import android.view.ScaleGestureDetector
 import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.graphics.ColorUtils
 import j5i.spatial8d.audio.LyricsResult
 import kotlin.math.abs
-import kotlin.math.floor
-import kotlin.math.cos
-import kotlin.math.sin
 
-internal fun lyricLineProgress(startMs: Long, endMs: Long?, positionMs: Long): Float? {
-    if (endMs == null || endMs <= startMs) return null
-    return ((positionMs - startMs).toDouble() / (endMs - startMs)).coerceIn(0.0, 1.0).toFloat()
+internal data class LyricEffectTiming(val elapsedMs: Long, val durationMs: Long)
+
+internal fun lyricEffectTiming(startMs: Long, endMs: Long?, positionMs: Long, restartMs: Long): LyricEffectTiming {
+    val origin = maxOf(startMs, restartMs)
+    val elapsed = (positionMs - origin).coerceAtLeast(0L)
+    val duration = if (endMs != null && endMs > origin) (endMs - origin).coerceAtLeast(600L)
+        else maxOf(5_000L, elapsed + 1_000L)
+    return LyricEffectTiming(elapsed, duration)
 }
 
-internal fun lyricRipplePhase(progress: Float, count: Int): Float =
-    if (count <= 0) 0f else (progress.coerceIn(0f, 0.999999f) * count).let { it - floor(it) }
+internal fun lyricRowVisible(index: Int, centerIndex: Int, mode: Int): Boolean =
+    mode == 0 || abs(index - centerIndex.coerceAtLeast(0)) <= if (mode == 3) 1 else 0
 
 /**
  * 可嵌入空间曲线同尺寸面板的歌词视图。进度单位是毫秒，主线程周期性调用 setPosition。
@@ -49,6 +51,13 @@ class LyricsView(context: Context) : FrameLayout(context) {
 
     var dark = true
         set(value) { field = value; applyColors(); secondary?.dark = value }
+    var transparentBackground = false
+        set(value) {
+            if (field == value) return
+            field = value
+            applyColors()
+            secondary?.transparentBackground = value
+        }
     var fullScreen = false
         set(value) {
             field = value
@@ -65,6 +74,58 @@ class LyricsView(context: Context) : FrameLayout(context) {
         }
 
     private val palette get() = ThemeUi.palette(dark)
+    private val artwork = ImageView(context).apply {
+        scaleType = ImageView.ScaleType.CENTER_CROP
+        alpha = .42f
+        if (android.os.Build.VERSION.SDK_INT >= 31)
+            setRenderEffect(RenderEffect.createBlurEffect(28f, 28f, Shader.TileMode.CLAMP))
+    }
+    private val glass = object : android.view.View(context) {
+        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+        override fun onDraw(canvas: Canvas) {
+            val p = palette
+            fillPaint.shader = LinearGradient(0f, 0f, width.toFloat(), height.toFloat(),
+                intArrayOf(ColorUtils.setAlphaComponent(p.surface, 240),
+                    ColorUtils.setAlphaComponent(p.surface, 160),
+                    ColorUtils.setAlphaComponent(p.surface, 226)), null, Shader.TileMode.CLAMP)
+            canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), fillPaint)
+            fillPaint.shader = null
+            strokePaint.color = ColorUtils.setAlphaComponent(p.text, if (fullScreen) 33 else 25)
+            strokePaint.strokeWidth = dp(1f).toFloat()
+            canvas.drawRoundRect(dp(5f).toFloat(), dp(5f).toFloat(), width - dp(5f).toFloat(),
+                height - dp(5f).toFloat(), dp(20f).toFloat(), dp(20f).toFloat(), strokePaint)
+        }
+    }
+    private var lyricEffect = 0
+    private var lyricLines = 3
+    private var lyricFontSize = 100
+    private var effectRestartMs = 0L
+    private var effectRenderer: VisualizerView.LyricOverlay? = null
+    internal var visualClock = PcmVisualClock()
+        set(value) {
+            if (field === value) return
+            field = value
+            effectRenderer = null
+            secondary?.visualClock = value
+        }
+
+    fun setArtwork(bitmap: Bitmap?) {
+        artwork.setImageBitmap(bitmap)
+        secondary?.setArtwork(bitmap)
+    }
+
+    fun applyVisualStyle(lines: Int, effect: Int, fontSize: Int) {
+        if (lyricLines == lines && lyricEffect == effect && lyricFontSize == fontSize) return
+        lyricLines = lines
+        lyricEffect = effect.coerceIn(0, 16)
+        lyricFontSize = fontSize.coerceIn(50, 200)
+        effectRestartMs = focusPositionMs
+        applyTextSize()
+        applyColors()
+        updateFocus()
+        secondary?.applyVisualStyle(lines, effect, fontSize)
+    }
     private val fontPreferences = context.getSharedPreferences("spatial8d", Context.MODE_PRIVATE)
     private var fontScale = fontPreferences.getFloat("lyrics_font_scale", 0.82f).coerceIn(0.65f, 1.35f)
     private val content = LinearLayout(context).apply {
@@ -177,6 +238,8 @@ class LyricsView(context: Context) : FrameLayout(context) {
 
     init {
         contentDescription = t("lyrics.gestures")
+        addView(artwork, LayoutParams(-1, -1))
+        addView(glass, LayoutParams(-1, -1))
         addView(scroller, LayoutParams(-1, -1))
         addView(timeLabel, LayoutParams(-2, dp(48f), Gravity.CENTER_VERTICAL or Gravity.END).apply {
             rightMargin = dp(8f)
@@ -197,14 +260,15 @@ class LyricsView(context: Context) : FrameLayout(context) {
         focusAnimator?.cancel()
         focusPositionMs = positionMs
         activeIndex = -2
+        effectRestartMs = 0L
         resetPreview()
         content.removeAllViews()
         rows.clear()
         when {
             value == null -> message(t("no.lyrics"))
             value.instrumental -> message(t("instrumental"), allowCorrection = true)
-            value.synchronized -> value.lines.forEach { line ->
-                val row = RippleLyricText(context).apply {
+            value.synchronized -> value.lines.forEachIndexed { index, line ->
+                val row = EffectLyricText(context).apply {
                     text = line.text
                     textSize = baseTextSize()
                     gravity = Gravity.CENTER
@@ -215,6 +279,7 @@ class LyricsView(context: Context) : FrameLayout(context) {
                         onManual?.invoke()
                         true
                     }
+                    drawEffect = { canvas -> drawLineEffect(this, canvas, index) }
                 }
                 rows += row
                 content.addView(row)
@@ -230,7 +295,7 @@ class LyricsView(context: Context) : FrameLayout(context) {
         }
     }
 
-    private fun baseTextSize() = 15f * fontScale
+    private fun baseTextSize() = 15f * fontScale * lyricFontSize / 100f
 
     private fun applyTextSize() {
         rows.forEach { it.textSize = baseTextSize() }
@@ -246,8 +311,12 @@ class LyricsView(context: Context) : FrameLayout(context) {
             addView(it, LayoutParams(0, -1, Gravity.END))
         }
         other.dark = dark
+        other.visualClock = visualClock
+        other.transparentBackground = transparentBackground
         other.fullScreen = fullScreen
         other.seekEnabled = seekEnabled
+        other.applyVisualStyle(lyricLines, lyricEffect, lyricFontSize)
+        other.setArtwork(artwork.drawable?.let { (it as? android.graphics.drawable.BitmapDrawable)?.bitmap })
         other.onManual = rightEdit
         other.onSeek = { onSeek?.invoke(it) }
         other.onExpand = { onExpand?.invoke() }
@@ -290,6 +359,7 @@ class LyricsView(context: Context) : FrameLayout(context) {
         val index = lines.indexOfLast { it.timeMs <= this.positionMs }
         if (index != activeIndex) {
             activeIndex = index
+            effectRestartMs = 0L
             applyColors()
         }
         focusAnimator?.cancel()
@@ -414,13 +484,13 @@ class LyricsView(context: Context) : FrameLayout(context) {
 
     private fun applyColors() {
         val p = palette
-        setBackgroundColor(p.surface)
+        setBackgroundColor(if (transparentBackground) Color.TRANSPARENT else p.surface)
+        glass.invalidate()
         timeLabel.background = null
         timeLabel.setPadding(dp(16f), 0, dp(16f), 0)
         timeLabel.setTextColor(p.accent)
         timeLabel.setShadowLayer(dp(3f).toFloat(), 0f, 0f, p.surface)
         rows.forEachIndexed { index, row ->
-            (row as? RippleLyricText)?.clearRipple()
             val current = index == activeIndex
             val selected = browsing && index == previewIndex
             val played = index < activeIndex
@@ -431,10 +501,14 @@ class LyricsView(context: Context) : FrameLayout(context) {
             })
             row.typeface = if (current || selected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
             row.alpha = if (current || selected) 1f else if (played) 0.85f else 0.72f
-            (row.text as? Spannable)?.let { text ->
-                text.getSpans(0, text.length, ForegroundColorSpan::class.java).forEach(text::removeSpan)
-                text.getSpans(0, text.length, LyricGlowSpan::class.java).forEach(text::removeSpan)
-            }
+            row.visibility = if (lyricRowVisible(index, if (browsing) previewIndex else activeIndex,
+                lyricLines)) VISIBLE else INVISIBLE
+            row.translationY = 0f
+            row.scaleX = 1f
+            row.scaleY = 1f
+            row.rotationX = 0f
+            row.setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
+            row.invalidate()
         }
         if (rows.isEmpty()) {
             (content.getChildAt(0) as? TextView)?.setTextColor(p.sub)
@@ -442,35 +516,34 @@ class LyricsView(context: Context) : FrameLayout(context) {
     }
 
     private fun updateFocus() {
-        val lines = lyrics?.lines ?: return
-        val row = rows.getOrNull(activeIndex) ?: return
-        val line = lines.getOrNull(activeIndex) ?: return
-        val progress = lyricLineProgress(line.timeMs, lines.getOrNull(activeIndex + 1)?.timeMs, focusPositionMs) ?: return
-        if (liveCaption.isNotEmpty() || line.text.isEmpty()) return
-        if (row.text !is Spannable) row.setText(line.text, TextView.BufferType.SPANNABLE)
-        val text = row.text as Spannable
-        text.getSpans(0, text.length, ForegroundColorSpan::class.java).forEach(text::removeSpan)
-        text.getSpans(0, text.length, LyricGlowSpan::class.java).forEach(text::removeSpan)
-        val iterator = BreakIterator.getCharacterInstance().apply { setText(line.text) }
-        val ranges = mutableListOf<Pair<Int, Int>>()
-        var start = iterator.first()
-        var end = iterator.next()
-        while (end != BreakIterator.DONE) {
-            ranges += start to end
-            start = end
-            end = iterator.next()
+        rows.getOrNull(activeIndex)?.invalidate()
+    }
+
+    private fun drawLineEffect(row: TextView, canvas: Canvas, index: Int): Boolean {
+        if (index != activeIndex || browsing || liveCaption.isNotEmpty()) return false
+        val lines = lyrics?.lines ?: return false
+        val line = lines.getOrNull(index) ?: return false
+        val textLayout = row.layout ?: return false
+        if (line.text.isBlank()) return false
+        val renderer = effectRenderer ?: VisualizerView.LyricOverlay(context, visualClock).also {
+            effectRenderer = it
         }
-        val center = progress * ranges.size
-        val focused = floor(center).toInt().coerceIn(0, ranges.lastIndex)
-        (row as? RippleLyricText)?.showRipple(ranges, focused, lyricRipplePhase(progress, ranges.size), palette.accent)
-        ranges.forEachIndexed { index, (from, to) ->
-            val distance = abs(index + 0.5f - center)
-            val amount = (1f - distance / 1.5f).coerceIn(0f, 1f)
-            val base = if (index + 0.5f < center) palette.accent else ColorUtils.blendARGB(palette.accent, palette.sub, 0.55f)
-            text.setSpan(ForegroundColorSpan(ColorUtils.blendARGB(base, palette.text, amount)), from, to, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
-            if (amount > 0f) text.setSpan(LyricGlowSpan(palette.accent, dp(5f) * amount), from, to, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+        renderer.layout(0, 0, row.width, row.height)
+        val timing = lyricEffectTiming(line.timeMs, lines.getOrNull(index + 1)?.timeMs,
+            focusPositionMs, effectRestartMs)
+        if (timing.elapsedMs == 0L) return false
+        visualClock.consume()
+        val save = canvas.save()
+        canvas.translate(row.compoundPaddingLeft.toFloat(), row.extendedPaddingTop.toFloat())
+        repeat(minOf(textLayout.lineCount, row.maxLines)) { wrappedIndex ->
+            val text = line.text.substring(textLayout.getLineStart(wrappedIndex),
+                textLayout.getLineEnd(wrappedIndex)).trimEnd()
+            val center = (textLayout.getLineLeft(wrappedIndex) + textLayout.getLineRight(wrappedIndex)) / 2f
+            renderer.drawLineEffect(canvas, text, center, textLayout.getLineBaseline(wrappedIndex).toFloat(),
+                row.textSize, palette, timing.elapsedMs, timing.durationMs, index, line, lyricEffect, focusPositionMs)
         }
-        row.invalidate()
+        canvas.restoreToCount(save)
+        return true
     }
 
     private fun updatePadding() {
@@ -491,62 +564,9 @@ class LyricsView(context: Context) : FrameLayout(context) {
     private fun dp(value: Float) = ThemeUi.dp(context, value)
 }
 
-private class LyricGlowSpan(private val color: Int, private val radius: Float) : CharacterStyle() {
-    override fun updateDrawState(paint: TextPaint) {
-        paint.setShadowLayer(radius.coerceAtLeast(0.01f), 0f, 0f, color)
-    }
-}
-
-private class RippleLyricText(context: Context) : TextView(context) {
-    private val ripplePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
-    private var ranges: List<Pair<Int, Int>> = emptyList()
-    private var focused = -1
-    private var ripplePhase = 0f
-    private var rippleColor = Color.TRANSPARENT
-
-    fun showRipple(ranges: List<Pair<Int, Int>>, focused: Int, phase: Float, color: Int) {
-        this.ranges = ranges
-        this.focused = focused
-        ripplePhase = phase
-        rippleColor = color
-        invalidate()
-    }
-
-    fun clearRipple() {
-        focused = -1
-        invalidate()
-    }
-
+private class EffectLyricText(context: Context) : TextView(context) {
+    var drawEffect: ((Canvas) -> Boolean)? = null
     override fun onDraw(canvas: Canvas) {
-        val textLayout = layout
-        if (focused >= 0 && textLayout != null) {
-            for (character in (focused - 1).coerceAtLeast(0)..focused) {
-                val (start, end) = ranges.getOrNull(character) ?: continue
-                if (end > text.length) continue
-                val line = textLayout.getLineForOffset(start)
-                if (line >= maxLines || textLayout.getLineForOffset((end - 1).coerceAtLeast(start)) != line) continue
-                val x = compoundPaddingLeft + (textLayout.getPrimaryHorizontal(start) + textLayout.getPrimaryHorizontal(end)) / 2f
-                val y = extendedPaddingTop + (textLayout.getLineTop(line) + textLayout.getLineBottom(line)) / 2f
-                val density = resources.displayMetrics.density
-                val age = ((focused - character + ripplePhase) / 1.5f).coerceIn(0f, 1f)
-                val radius = (4f + 16f * age) * density
-                ripplePaint.color = rippleColor
-                ripplePaint.style = Paint.Style.STROKE
-                ripplePaint.strokeWidth = (1.5f - age * 0.6f) * density
-                ripplePaint.alpha = ((1f - age) * 135).toInt()
-                canvas.drawCircle(x, y, radius * 0.75f, ripplePaint)
-                ripplePaint.style = Paint.Style.FILL
-                repeat(12) { index ->
-                    val seed = (character + 1) * 31 + index * 71
-                    val angle = seed * 2.3999632297
-                    val distance = radius * (0.45f + (seed % 11) / 12f)
-                    val size = (1f + (seed % 7) * 0.32f) * (1f - age) * density
-                    ripplePaint.alpha = ((1f - age) * (140 + seed % 100)).toInt().coerceIn(0, 255)
-                    canvas.drawCircle(x + cos(angle).toFloat() * distance,
-                        y + sin(angle).toFloat() * distance, size, ripplePaint)
-                }
-            }
-        }
-        super.onDraw(canvas)
+        if (drawEffect?.invoke(canvas) != true) super.onDraw(canvas)
     }
 }

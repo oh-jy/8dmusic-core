@@ -38,7 +38,7 @@ class MusicStore(private val context: Context) {
 
     fun isFavorite(id: Long) = id in favorites
 
-    fun scan(): List<MusicItem> {
+    fun scan(limit: Int = 300): List<MusicItem> {
         val collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
         val folderColumn = if (android.os.Build.VERSION.SDK_INT >= 29) MediaStore.Audio.Media.RELATIVE_PATH else MediaStore.Audio.Media.DATA
         val projection = arrayOf(
@@ -51,7 +51,7 @@ class MusicStore(private val context: Context) {
             "duration >= 30000", null,
             "${MediaStore.Audio.Media.DISPLAY_NAME} COLLATE NOCASE ASC"
         )?.use { cursor ->
-            while (cursor.moveToNext() && result.size < 300) {
+            while (cursor.moveToNext() && result.size < limit) {
                 val duration = cursor.getLong(3)
                 val id = cursor.getLong(0)
                 val folder = cursor.getString(8)?.let { if (android.os.Build.VERSION.SDK_INT >= 29) it.trimEnd('/') else File(it).parent.orEmpty() }.orEmpty()
@@ -93,7 +93,7 @@ class MusicStore(private val context: Context) {
         saveAdded((loadAdded().filterNot { old -> newItems.any { it.id == old.id } } + merged).distinctBy { it.id })
     }
 
-    fun library(): List<MusicItem> = (loadAdded() + scan()).filterNot(::isBiliAudio).distinctBy { it.uri }
+    fun library(limit: Int = 300): List<MusicItem> = (loadAdded() + scan(limit)).filterNot(::isBiliAudio).distinctBy { it.uri }
 
     fun mergeScan(fresh: List<MusicItem>): List<MusicItem> = (loadAdded() + fresh).filterNot(::isBiliAudio).distinctBy { it.uri }
 

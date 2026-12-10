@@ -34,7 +34,7 @@ internal class TransferPage(
     private val activity: MainActivity,
     private val initialShare: MusicItem? = null
 ) : LinearLayout(activity) {
-    private enum class Mode { SEND, RECEIVE }
+    private enum class Mode { SEND, RECEIVE, SYNC }
     private enum class SongSort { TIME, NAME, ARTIST, DURATION, SIZE }
 
     private val modeButtons = mutableListOf<Button>()
@@ -53,7 +53,9 @@ internal class TransferPage(
     private var receiving = false
     private var sending = false
     private var sharing = false
+    private var sharingSetup = false
     private var pulling = false
+    private var syncing = false
     private var pendingShareUris: List<Uri> = emptyList()
     private var searching = false
     private var searchToken = 0
@@ -75,9 +77,9 @@ internal class TransferPage(
         addView(ThemeUi.text(context, t("transfer.step.mode"), 12f, activity.palette, bold = true,
             role = ThemeUi.ROLE_ACCENT))
         addView(ThemeUi.row(context).apply {
-            listOf("transfer.mode.send", "transfer.mode.receive").forEachIndexed { index, key ->
+            listOf("transfer.mode.send", "transfer.mode.receive", "transfer.mode.sync").forEachIndexed { index, key ->
                 val button = ThemeUi.button(context, activity.palette, t(key), ThemeUi.ROLE_CONTROL, 52f).apply {
-                    setOnClickListener { selectMode(if (index == 0) Mode.SEND else Mode.RECEIVE) }
+                    setOnClickListener { selectMode(Mode.values()[index]) }
                 }
                 modeButtons.add(button)
                 addView(button, LinearLayout.LayoutParams(0, -2, 1f).apply {
@@ -153,11 +155,27 @@ internal class TransferPage(
                 if (success) updateStatus(t("transfer.receive.pull_done"))
             }
         }
+        engine.onSyncFinished = { result ->
+            if (isAttachedToWindow) {
+                syncing = false
+                progress = null
+                renderBody()
+                updatePrimaryButton()
+                if (result.success) {
+                    updateStatus(
+                        if (result.pushed == 0 && result.pulled == 0) t("transfer.sync.equal")
+                        else t("transfer.sync.done").format(result.pushed, result.pulled)
+                    )
+                } else {
+                    updateStatus(t("transfer.sync.failed").format(result.error.orEmpty()), true)
+                }
+            }
+        }
         engine.onDiscovered = { found ->
             targets = (targets + found).distinctBy { it.address }
             if (selected != null && targets.none { it.address == selected?.address }) selected = null
             if (found.isNotEmpty()) searching = false
-            if (mode == Mode.SEND) {
+            if (mode == Mode.SEND || mode == Mode.SYNC) {
                 renderBody()
                 updatePrimaryButton()
             }
@@ -219,13 +237,18 @@ internal class TransferPage(
         engine.stopReceiver()
         engine.stopDiscovery()
         engine.stopShare()
+        engine.stopSync()
+        engine.localSongProvider = null
         activity.onTransferFilesPicked = null
         activity.onTransferAddressScanned = null
         activity.onTransferPermissionsGranted = null
         receiving = false
         sending = false
         sharing = false
+        sharingSetup = false
         pulling = false
+        syncing = false
+        keepScreenOn = false
         pendingShareUris = emptyList()
         progress = null
     }
@@ -238,20 +261,41 @@ internal class TransferPage(
     private fun t(key: String) = AppLanguage.text(context, key)
 
     private fun selectMode(next: Mode) {
-        if (sending || mode == next) return
+        if (sending || syncing || mode == next) return
         mode = next
+        keepScreenOn = next == Mode.SYNC
         methodLabel.visibility = View.VISIBLE
         methodRow.visibility = View.VISIBLE
         engine.stopShare()
+        engine.stopSync()
+        engine.localSongProvider = null
         sharing = false
+        sharingSetup = false
         pulling = false
+        syncing = false
         pendingShareUris = emptyList()
         progress = null
         selected = null
         targets = emptyList()
         applyModeStyle()
         applyChannelStyle()
-        if (next == Mode.SEND) {
+        if (next == Mode.SYNC) {
+            stopReceive()
+            channel = 0
+            applyChannelStyle()
+            methodLabel.visibility = View.GONE
+            methodRow.visibility = View.GONE
+            engine.localSongProvider = {
+                j5i.spatial8d.data.MusicStore(activity).library(Int.MAX_VALUE)
+                    .filter { isLocalAudio(it.uri) }.map {
+                        val uri = Uri.parse(it.uri)
+                        SyncSong(if (uri.scheme == null) Uri.fromFile(java.io.File(it.uri)) else uri)
+                    }
+            }
+            startReceive()
+            startDiscovery()
+            updateStatus(t("transfer.sync.hint"))
+        } else if (next == Mode.SEND) {
             stopReceive()
             if (channel == 0) {
                 startDiscovery()
@@ -267,17 +311,21 @@ internal class TransferPage(
             renderBody()
             updateStatus(t("transfer.mode.receive.hint"))
         }
+        renderBody()
         updatePrimaryButton()
     }
 
     private fun selectChannel(index: Int) {
-        if (channel == index) return
+        if (channel == index || syncing) return
         channel = index
         selected = null
         targets = emptyList()
         engine.stopShare()
+        engine.stopSync()
         sharing = false
+        sharingSetup = false
         pulling = false
+        syncing = false
         pendingShareUris = emptyList()
         progress = null
         applyChannelStyle()
@@ -321,6 +369,7 @@ internal class TransferPage(
     private fun primaryAction() {
         when {
             mode == null -> Unit
+            mode == Mode.SYNC -> if (selected == null) scanSyncTarget() else beginSync()
             mode == Mode.SEND && sharing -> stopShare()
             mode == Mode.SEND && channel == 1 && pendingShareUris.isNotEmpty() && selected == null -> {
                 loadBluetoothTargets()
@@ -345,6 +394,7 @@ internal class TransferPage(
 
     private fun stopShare() {
         sharing = false
+        sharingSetup = false
         engine.stopShare()
         progress = null
         renderBody()
@@ -353,7 +403,7 @@ internal class TransferPage(
     }
 
     private fun pickSongs(target: TransferTarget?) {
-        if (sending) return
+        if (sending || syncing) return
         val localSongs = activity.songs.filter { isLocalAudio(it.uri) }
         if (localSongs.isEmpty()) return updateStatus(t("transfer.songs.empty"), true)
         val chosen = linkedSetOf<Long>()
@@ -528,7 +578,7 @@ internal class TransferPage(
     }
 
     private fun sendFiles() {
-        if (sending) return
+        if (sending || syncing) return
         val target = selected ?: return updateStatus(t("transfer.validation.no_device"), true)
         activity.onTransferFilesPicked = { uris ->
             activity.onTransferFilesPicked = null
@@ -539,6 +589,7 @@ internal class TransferPage(
     }
 
     private fun beginSend(target: TransferTarget, uris: List<android.net.Uri>) {
+        if (syncing) return
         if (uris.isEmpty()) return updateStatus(t("transfer.no_files"), true)
         sending = true
         progress = null
@@ -561,6 +612,7 @@ internal class TransferPage(
     }
 
     private fun beginShare(uris: List<android.net.Uri>) {
+        if (syncing) return
         if (uris.isEmpty()) return updateStatus(t("transfer.no_files"), true)
         if (channel == 1) {
             pendingShareUris = uris
@@ -589,7 +641,7 @@ internal class TransferPage(
         postDelayed({
             if (token == searchToken && searching) {
                 searching = false
-                if (mode == Mode.SEND && channel == 0) renderBody()
+                if ((mode == Mode.SEND || mode == Mode.SYNC) && channel == 0) renderBody()
             }
         }, 8000)
     }
@@ -629,23 +681,29 @@ internal class TransferPage(
         }
         body.addView(ThemeUi.text(
             context,
-            t(if (currentMode == Mode.SEND) "transfer.mode.send.hint" else "transfer.mode.receive.hint"),
+            t(when (currentMode) {
+                Mode.SEND -> "transfer.mode.send.hint"
+                Mode.RECEIVE -> "transfer.mode.receive.hint"
+                Mode.SYNC -> "transfer.sync.hint"
+            }),
             11f,
             activity.palette,
             role = ThemeUi.ROLE_SUB
         ).apply {
             setPadding(0, ThemeUi.dp(context, 4f), 0, ThemeUi.dp(context, 2f))
         })
-        if (currentMode == Mode.SEND) renderSend() else renderReceive()
+        if (currentMode == Mode.SYNC) addSyncAddressCard()
+        if (currentMode == Mode.RECEIVE) renderReceive() else renderSend()
     }
 
     private fun renderSend() {
         if (sending) addProgressCard(t("transfer.progress.title.send"))
         if (sharing) addShareQrCard()
+        if (syncing) addProgressCard(t("transfer.sync.progress"))
         body.addView(ThemeUi.card(context, activity.palette) {
-            addView(ThemeUi.text(context, t("transfer.step.device"), 13f, activity.palette, bold = true,
+            addView(ThemeUi.text(context, t(if (mode == Mode.SYNC) "transfer.sync.select" else "transfer.step.device"), 13f, activity.palette, bold = true,
                 role = ThemeUi.ROLE_ACCENT))
-            addView(ThemeUi.button(
+            if (mode != Mode.SYNC) addView(ThemeUi.button(
                 context,
                 activity.palette,
                 t("transfer.share.action"),
@@ -653,6 +711,18 @@ internal class TransferPage(
                 46f
             ).apply {
                 setOnClickListener { pickSongs(null) }
+            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ThemeUi.dp(context, 6f) })
+            if (channel == 0 && mode != Mode.SYNC) addView(ThemeUi.button(context, activity.palette,
+                t("transfer.setup.action"), ThemeUi.ROLE_CONTROL, 44f).apply {
+                setOnClickListener {
+                    engine.stopShare()
+                    sharing = true
+                    sharingSetup = true
+                    progress = null
+                    engine.startShare(emptyList(), includeSetup = true)
+                    renderBody()
+                    updatePrimaryButton()
+                }
             }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ThemeUi.dp(context, 6f) })
             addView(ThemeUi.text(context, t("transfer.devices.hint"), 11f, activity.palette,
                 role = ThemeUi.ROLE_SUB).apply {
@@ -679,6 +749,7 @@ internal class TransferPage(
                     if (isSelected) ThemeUi.ROLE_ACCENT_FILL else ThemeUi.ROLE_CONTROL,
                     52f
                 ).apply {
+                    isEnabled = !syncing
                     maxLines = 2
                     ellipsize = android.text.TextUtils.TruncateAt.END
                     setOnClickListener {
@@ -729,7 +800,7 @@ internal class TransferPage(
     }
 
     private fun addShareQrCard() {
-        val url = engine.shareUrl()
+        val url = if (sharingSetup) engine.installUrl() else engine.shareUrl()
         body.addView(ThemeUi.card(context, activity.palette) {
             addView(ThemeUi.row(context).apply {
                 addView(ThemeUi.text(context, t("transfer.share.qr.title"), 13f, activity.palette,
@@ -760,7 +831,7 @@ internal class TransferPage(
                 gravity = Gravity.CENTER_HORIZONTAL
                 topMargin = ThemeUi.dp(context, 8f)
             })
-            addView(ThemeUi.text(context, t("transfer.share.qr_hint"), 10f, activity.palette,
+            addView(ThemeUi.text(context, t(if (sharingSetup) "transfer.setup.hint" else "transfer.share.qr_hint"), 10f, activity.palette,
                 role = ThemeUi.ROLE_SUB).apply {
                 setPadding(0, ThemeUi.dp(context, 6f), 0, 0)
             })
@@ -810,6 +881,12 @@ internal class TransferPage(
             addView(ThemeUi.text(context, t("transfer.hotspot.hint"), 10f, activity.palette,
                 role = ThemeUi.ROLE_SUB).apply {
                 setPadding(0, ThemeUi.dp(context, 4f), 0, 0)
+                setOnClickListener {
+                    runCatching {
+                        activity.startActivity(android.content.Intent(android.provider.Settings.ACTION_WIRELESS_SETTINGS)
+                            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                    }
+                }
             })
         })
         if (channel == 0) addPullAddressCard()
@@ -988,7 +1065,7 @@ internal class TransferPage(
     }
 
     private fun progressLabel(): String {
-        val value = progress ?: return if (sending) t("transfer.progress.connecting")
+        val value = progress ?: return if (syncing) t("transfer.sync.lookup") else if (sending) t("transfer.progress.connecting")
         else t("transfer.receive.waiting")
         val total = value.totalBytes
         return when (value.direction) {
@@ -1012,9 +1089,13 @@ internal class TransferPage(
             return
         }
         actionButton.visibility = View.VISIBLE
-        actionButton.isEnabled = !sending && !pulling
+        actionButton.isEnabled = !sending && !pulling && !syncing
         fileButton.visibility = if (mode == Mode.SEND) VISIBLE else GONE
+        fileButton.isEnabled = !sending && !syncing
         actionButton.text = when {
+            syncing -> t("transfer.sync.running")
+            mode == Mode.SYNC && selected == null -> t("transfer.sync.scan")
+            mode == Mode.SYNC -> t("transfer.sync.action")
             mode == Mode.SEND && sharing -> t("transfer.share.stop")
             mode == Mode.SEND && channel == 1 && selected == null && pendingShareUris.isNotEmpty() ->
                 t("transfer.share.bluetooth.action")
@@ -1029,7 +1110,7 @@ internal class TransferPage(
 
     private fun applyModeStyle() {
         modeButtons.forEachIndexed { index, button ->
-            button.tag = if ((index == 0) == (mode == Mode.SEND)) ThemeUi.ROLE_ACCENT_FILL else ThemeUi.ROLE_CONTROL
+            button.tag = if (Mode.values()[index] == mode) ThemeUi.ROLE_ACCENT_FILL else ThemeUi.ROLE_CONTROL
             ThemeUi.applyButton(button, activity.palette)
         }
     }
@@ -1051,7 +1132,7 @@ internal class TransferPage(
     }
 
     private fun beginPull(address: String) {
-        if (pulling) return
+        if (pulling || syncing) return
         val shareUrl = normalizeShareUrl(address)
         if (shareUrl == null) {
             updateStatus(t("transfer.share.invalid"), true)
@@ -1063,6 +1144,48 @@ internal class TransferPage(
         updatePrimaryButton()
         updateStatus(t("transfer.receive.pulling"))
         engine.receiveFromShare(shareUrl)
+    }
+
+    private fun beginSync() {
+        if (syncing) return
+        val target = selected ?: return updateStatus(t("transfer.sync.need_target"), true)
+        if (target.bluetooth) return updateStatus(t("transfer.sync.wifi_only"), true)
+        syncing = true
+        progress = null
+        renderBody()
+        updatePrimaryButton()
+        updateStatus(t("transfer.sync.running"))
+        engine.syncSongs(target.address)
+    }
+
+    private fun scanSyncTarget() {
+        activity.onTransferAddressScanned = { address ->
+            if (isAttachedToWindow && mode == Mode.SYNC) {
+                val target = engine.addManualAddress(address)
+                if (target == null) updateStatus(t("transfer.manual.invalid"), true) else {
+                    selected = target
+                    renderBody()
+                    updatePrimaryButton()
+                    beginSync()
+                }
+            }
+        }
+        activity.scanTransfer.launch(engine.scanLauncher())
+    }
+
+    private fun addSyncAddressCard() {
+        val url = engine.receiveUrl().removeSuffix("/upload") + "/songs"
+        body.addView(ThemeUi.card(context, activity.palette) {
+            addView(ThemeUi.text(context, t("transfer.sync.address"), 13f, activity.palette, bold = true))
+            addView(ThemeUi.text(context, url, 12f, activity.palette, role = ThemeUi.ROLE_ACCENT).apply {
+                setTextIsSelectable(true)
+            })
+            addView(ImageView(context).apply {
+                setImageBitmap(engine.qrBitmap(url, ThemeUi.dp(context, 140f)))
+                setBackgroundColor(Color.WHITE)
+                setPadding(8, 8, 8, 8)
+            }, LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.CENTER_HORIZONTAL })
+        })
     }
 
     private fun requestPermissions() {

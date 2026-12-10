@@ -62,7 +62,7 @@ internal data class VisualCreative(val hue: Int = 0, val overlay: Int = 0, val w
                 backgroundBlur in 0..24 && outroMotif in 1..3 && outroDuration in 1..5 && outroMotifs in 1..31)
             require(randomMinSeconds in 1..60 && randomMaxSeconds in randomMinSeconds..60 && randomModes.isNotEmpty() &&
                 randomModes.distinct().size == randomModes.size && randomModes.all { it == 0 || exclusiveVisualModes.any { mode -> mode.second == it } })
-            require(lyricLines in listOf(1, 3) && lyricOffset in -2000..2000 &&
+            require(lyricLines in listOf(0, 1, 3) && lyricOffset in -2000..2000 &&
                 lyricEffect in 0..16 && lyricFontSize in 50..200)
             return VisualCreative(hue, overlay, json.optBoolean("watermark", false), mode, backgroundAlpha, density,
                 brightness, watermarkPosition, intensity, json.optBoolean("backgroundMask", false), watermarkText, backgroundBlur,

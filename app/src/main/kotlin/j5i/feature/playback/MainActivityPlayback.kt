@@ -92,8 +92,15 @@ internal fun MainActivity.load(item: MusicItem) {
         load(item, true)
     }
 
+internal fun MainActivity.loadRadioReplay(station: j5i.spatial8d.core.RadioStation, item: MusicItem) {
+    radioReplayTarget = station.id
+    pendingSeekTarget = null
+    load(item, autoplay = true)
+}
+
 internal fun MainActivity.prepareOnlineSelection(item: MusicItem, status: String): Int {
     val generation = ++loadGeneration
+    playbackLoadingHintGeneration = generation
     ++radioGeneration
     radioProbes.forEach { it.stop() }
     radioProbes = emptyList()
@@ -147,6 +154,7 @@ internal fun MainActivity.playProviderMv(item: MusicItem, audioOnly: Boolean, au
                 playbackStatus = t("playback.mv.choose")
                 refreshPlayback()
                 lateinit var sheet: android.app.Dialog
+                var qualityChosen = false
                 sheet = j5i.spatial8d.ui.ThemeUi.showSheet(this, palette, t("playback.mv.choose"),
                     "${t(if (audioOnly) "playback.mv.audio_only" else "source.mv.video")} · ${t("playback.mv.shared_cache")}") {
                     options.forEach { option ->
@@ -155,13 +163,21 @@ internal fun MainActivity.playProviderMv(item: MusicItem, audioOnly: Boolean, au
                         addView(j5i.spatial8d.ui.ThemeUi.button(this@playProviderMv, palette,
                             j5i.spatial8d.ui.AppLanguage.mvQuality(this@playProviderMv, option.label) + size + if (cached) " · ${t("plugin.cached")}" else "") {
                             sheet.dismiss()
-                            if (generation == loadGeneration) loadProviderMv(item, option, audioOnly, generation, returnToOnline)
+                            qualityChosen = true
+                            if (generation == loadGeneration) {
+                                playbackLoadingHintGeneration = generation
+                                loadProviderMv(item, option, audioOnly, generation, returnToOnline)
+                            }
                         })
                     }
+                }
+                sheet.setOnDismissListener {
+                    if (!qualityChosen && generation == loadGeneration) playbackLoadingHintGeneration = -1
                 }
                 sheet.show()
             }.onFailure {
                 if (fallbackToAudio != null) { fallbackToAudio(); return@onFailure }
+                playbackLoadingHintGeneration = -1
                 playbackStatus = "${t("video.mv.resolve_failed")}: ${errorDetail(it)}"
                 toast(playbackStatus)
                 refreshPlayback()
@@ -189,6 +205,7 @@ private fun MainActivity.loadProviderMv(item: MusicItem, option: j5i.spatial8d.p
         main.post {
             if (generation != loadGeneration || isDestroyed || isFinishing) return@post
             result.onSuccess { media ->
+                playbackLoadingHintGeneration = -1
                 if (audioOnly) load(media)
                 else {
                     playbackStatus = t("playback.mv.playing")
@@ -200,6 +217,7 @@ private fun MainActivity.loadProviderMv(item: MusicItem, option: j5i.spatial8d.p
                 }
             }.onFailure {
                 if (fallbackToAudio != null) { fallbackToAudio(); return@onFailure }
+                playbackLoadingHintGeneration = -1
                 playbackStatus = "${t("video.mv.resolve_failed")}: ${errorDetail(it)}"
                 toast(playbackStatus)
                 refreshPlayback()
@@ -214,12 +232,16 @@ private fun MainActivity.resolveOnlineAudio(item: MusicItem, autoplay: Boolean, 
             val resolved = runCatching { j5i.spatial8d.provider.ProviderTrackRef.resolve(this, item) }
             main.post {
                 if (generation != loadGeneration) return@post
-                resolved.onSuccess { load(it, autoplay) }
+                resolved.onSuccess {
+                    playbackLoadingHintGeneration = -1
+                    load(it, autoplay)
+                }
                     .onFailure {
                         val mv = Uri.parse(item.uri).getQueryParameter("mv").orEmpty()
                         if (allowMvFallback && autoplay && mv.isNotBlank()) {
                             playProviderMv(item, audioOnly = true, autoSelectHighestQuality = true)
                         } else {
+                            playbackLoadingHintGeneration = -1
                             playbackStatus = "${t("playback.online.failed")}: ${errorDetail(it)}"
                             toast(playbackStatus)
                             refreshPlayback()
@@ -267,26 +289,23 @@ internal fun MainActivity.load(item: MusicItem, autoplay: Boolean) {
         ++radioGeneration
         radioProbes.forEach { it.stop() }
         radioProbes = emptyList()
-        val online = item.isOnlineAudio()
-        val previous = currentItem
-        val previousOnline = previous != null && previous.isOnlineAudio()
-        val targetPreset = when {
-            online -> SPACE_PRESETS[0]
-            isLive || previousOnline -> SPACE_PRESETS[0]
-            else -> null
-        }
-        if (autoplay && targetPreset != null && targetPreset.name != preset.name) {
-            preset = targetPreset
-            if (isViewReady(this@load::homePresetButton)) refreshPresetSummary()
-        }
+        // 空间风格/音频变换/均衡器以用户手动调整为准，切歌（含在线、电台回听）不重置。
+        val radioReplay = item.album == "FM 回听"
+        if (radioReplay) {
+            radioReplayTarget?.let { currentStationId = it }
+            radioSources = listOf(j5i.spatial8d.core.RadioSource("回听", item.uri, "VOD"))
+            radioSourceIndex = 0
+        } else radioReplayTarget = null
         isLive = false
         offlineAsrEnabled = false
         asrTranscript = ""
         if (offlineAsrLazy.isInitialized()) offlineAsr.stop()
-        stationIndex = -1
-        currentStationId = ""
-        radioSources = emptyList()
-        radioSourceIndex = -1
+        if (!radioReplay) {
+            stationIndex = -1
+            currentStationId = ""
+            radioSources = emptyList()
+        }
+        if (!radioReplay) radioSourceIndex = -1
         service?.radio?.stop()
         if (autoplay) {
             autoplayRequests++

@@ -215,7 +215,7 @@ internal fun MainActivity.buildMiniPlayerBar(): LinearLayout {
         imageTintList = ColorStateList.valueOf(palette.controlText)
         background = null
         tag = "miniQueue"
-        setOnClickListener { if (isLive) openCurrentRadioSchedule() else showPlaylist() }
+        setOnClickListener { if (isLive || isRadioReplay) openCurrentRadioSchedule() else showPlaylist() }
     }
     val listAction = actionColumn(listIcon, t("player.song_list"))
 
@@ -255,8 +255,10 @@ internal fun MainActivity.buildMiniPlayerBar(): LinearLayout {
             override fun onProgressChanged(seekBar: SeekBar, progress: Int, fromUser: Boolean) {
                 if (!fromUser || isLive) return
                 val target = (service?.player?.duration ?: 0.0) * progress / 1000.0
+                if (isRadioReplay) pendingSeekTarget = target
                 currentTime.text = time(target)
                 if (!seeking && SystemClock.elapsedRealtime() >= seekGuardUntil &&
+                    !isRadioReplay &&
                     kotlin.math.abs(target - (service?.player?.position ?: 0.0)) >= 0.8) {
                     service?.player?.seek(target, userInitiated = true)
                 }
@@ -267,6 +269,13 @@ internal fun MainActivity.buildMiniPlayerBar(): LinearLayout {
             override fun onStopTrackingTouch(seekBar: SeekBar) {
                 if (isLive) { seeking = false; return }
                 val target = (service?.player?.duration ?: 0.0) * seekBar.progress / 1000.0
+                if (isRadioReplay) pendingSeekTarget = target
+                if (isRadioReplay) {
+                    service?.seekRadioReplay(target)
+                    seeking = false
+                    refreshPlayback()
+                    return
+                }
                 if (SystemClock.elapsedRealtime() >= seekGuardUntil &&
                     kotlin.math.abs(target - (service?.player?.position ?: 0.0)) >= 0.8) {
                     service?.player?.seek(target, userInitiated = true)

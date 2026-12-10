@@ -23,13 +23,15 @@ internal fun MainActivity.openPlayerPage(tab: Int? = null) {
     setPageSwipeEnabled(false)
     player.bringToFront()
     player.visibility = android.view.View.VISIBLE
-    if (tab == 3) playerPage?.selectLyricsTab()
+    if (tab == 2 || tab == 3) playerPage?.selectLyricsTab()
     playerPage?.refresh()
+    playerPage?.onPageShown()
 }
 
 internal fun MainActivity.closePlayerPage() {
     playerPage?.stopImageMotion()
     playerPage?.stopArtistCarousel()
+    playerPage?.hideOverlays()
     playerPage?.detachLyrics()
     detachVisualizer()
     playerPage?.root?.visibility = android.view.View.GONE
@@ -125,7 +127,7 @@ internal fun MainActivity.setSleepTimer(index: Int, remainingMillis: Long? = nul
 }
 
 internal fun MainActivity.showLyricsSearch() {
-    if (isLive) {
+    if (isLive || isRadioReplay) {
         openCurrentRadioSchedule()
         return
     }
@@ -384,4 +386,63 @@ internal fun MainActivity.playerActionLabel(key: String): String = when (key) {
     "equalizer" -> t("player.equalizer")
     "playback" -> t("player.playback")
     else -> t(key)
+}
+
+private val lyricFontSizeChoices = listOf(50, 75, 100, 125, 150, 175, 200)
+
+/** 歌词 Tab 与全屏歌词页共用的展示配置入口：行数、字号、17 种歌词特效，复用可视化创作配置持久化。 */
+internal fun MainActivity.showLyricsAppearance() {
+    lateinit var dialog: android.app.Dialog
+    lateinit var linesButton: android.widget.Button
+    lateinit var sizeButton: android.widget.Button
+    lateinit var effectButton: android.widget.Button
+    fun paintLabels() {
+        val creative = visualizerView.creative
+        linesButton.text = "${t("visual.lyrics.lines")}：${t(lyricLineOptions.first { it.second == creative.lyricLines }.first)}"
+        sizeButton.text = "${t("visual.lyrics.font_size")}：${creative.lyricFontSize}%"
+        effectButton.text = "${t("visual.lyrics.effect")}：${t(lyricEffectKeys[creative.lyricEffect.coerceIn(0, lyricEffectKeys.lastIndex)])}"
+    }
+    fun applyStyle(updated: j5i.spatial8d.ui.VisualCreative) {
+        visualizerView.setCreative(updated)
+        lyricsView.applyVisualStyle(updated.lyricLines, updated.lyricEffect, updated.lyricFontSize)
+        paintLabels()
+        refreshPlayback()
+    }
+    dialog = ThemeUi.showSheet(this, palette, t("lyrics.appearance"), compactPicker = true) {
+        linesButton = ThemeUi.button(this@showLyricsAppearance, palette, "", ThemeUi.ROLE_CONTROL) {
+            val creative = visualizerView.creative
+            pickOption(t("visual.lyrics.lines"),
+                lyricLineOptions.map { t(it.first) },
+                lyricLineOptions.indexOfFirst { it.second == creative.lyricLines }) { index ->
+                applyStyle(creative.copy(lyricLines = lyricLineOptions[index].second))
+            }
+        }
+        addView(linesButton, LinearLayout.LayoutParams(-1, -2))
+        sizeButton = ThemeUi.button(this@showLyricsAppearance, palette, "", ThemeUi.ROLE_CONTROL) {
+            val creative = visualizerView.creative
+            val selected = lyricFontSizeChoices.indexOf(
+                lyricFontSizeChoices.minByOrNull { kotlin.math.abs(it - creative.lyricFontSize) })
+            pickOption(t("visual.lyrics.font_size"), lyricFontSizeChoices.map { "$it%" },
+                selected.coerceAtLeast(0)) { index ->
+                applyStyle(creative.copy(lyricFontSize = lyricFontSizeChoices[index]))
+            }
+        }
+        addView(sizeButton, LinearLayout.LayoutParams(-1, -2))
+        effectButton = ThemeUi.button(this@showLyricsAppearance, palette, "", ThemeUi.ROLE_CONTROL) {
+            val creative = visualizerView.creative
+            val current = creative.lyricEffect.coerceIn(0, lyricEffectKeys.lastIndex)
+            pickOption(t("visual.lyrics.effect"), lyricEffectKeys.map { t(it) }, current,
+                twoColumns = true) { index ->
+                applyStyle(creative.copy(lyricEffect = index))
+            }
+        }
+        addView(effectButton, LinearLayout.LayoutParams(-1, -2))
+        addView(ThemeUi.button(this@showLyricsAppearance, palette,
+            t("creative.config"), ThemeUi.ROLE_TEXT) {
+            dialog.dismiss()
+            showVisualCreative()
+        }, LinearLayout.LayoutParams(-1, -2))
+    }
+    paintLabels()
+    dialog.show()
 }

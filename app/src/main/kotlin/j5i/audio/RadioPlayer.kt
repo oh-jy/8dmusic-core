@@ -50,6 +50,8 @@ class RadioPlayer(private val context: android.content.Context, private val prob
     var onReconnecting: ((String) -> Unit)? = null
     var onPcm: ((ByteArray, Int) -> Unit)? = null
     val isPlaying get() = running && !paused
+    @Volatile var isLoading = false
+        private set
     val outputSampleRate get() = sampleRate
     val position get() = playedFrames.toDouble() / sampleRate
     private val main = Handler(Looper.getMainLooper())
@@ -92,6 +94,7 @@ class RadioPlayer(private val context: android.content.Context, private val prob
         stop()
         val own = ++generation
         running = true
+        isLoading = true
         paused = false
         playedFrames = 0
         if (probe) {
@@ -123,7 +126,7 @@ class RadioPlayer(private val context: android.content.Context, private val prob
             }
         } finally {
             try { stream.close() } catch (_: Exception) {}
-            if (own == generation) running = false
+            if (own == generation) { running = false; isLoading = false }
             if (source === stream) source = null
         }
     }
@@ -150,6 +153,7 @@ class RadioPlayer(private val context: android.content.Context, private val prob
 
     fun stop() {
         running = false
+        isLoading = false
         generation++
         paused = false
         try { source?.close() } catch (_: Exception) {}
@@ -182,6 +186,7 @@ class RadioPlayer(private val context: android.content.Context, private val prob
                 producedAudio = session(url, own, providerSafe, allowHttp)
                 if (own == generation && running) {
                     running = false
+                    isLoading = false
                     releaseTrack()
                     main.post { if (own == generation) onEnd?.invoke() }
                 }
@@ -191,16 +196,19 @@ class RadioPlayer(private val context: android.content.Context, private val prob
                 // 尚未出声时不重复消耗同一坏地址，交给页面立即尝试下一路源。
                 if (!producedAudio) {
                     running = false
+                    isLoading = false
                     releaseTrack()
                     main.post { if (own == generation) onError?.invoke("${t("radio.connection.failed")}: ${e.message}") }
                     return
                 }
                 if (++failures >= 3) {
                     running = false
+                    isLoading = false
                     releaseTrack()
                     main.post { if (own == generation) onError?.invoke("${t("radio.connection.lost")}: ${e.message}") }
                     return
                 }
+                isLoading = true
                 main.post { if (own == generation) onReconnecting?.invoke(t("radio.connection.retry").format(failures)) }
                 Thread.sleep(500)
             }
@@ -459,6 +467,7 @@ class RadioPlayer(private val context: android.content.Context, private val prob
             PerfTrace.timed("radio.onPcmNs") { onPcm?.invoke(output, output.size) }
             recorder?.write(output, 0, output.size)
             playedFrames += frames
+            isLoading = false
             if (shouldStartTrack(trackStarted, playedFrames)) {
                 synchronized(trackLock) {
                     if (own == generation && track === audio && running && !paused) audio.play()
