@@ -46,6 +46,24 @@ internal data class AppRelease(val version: String, val notes: String, val apkUr
 
 internal data class ReleaseAsset(val name: String, val url: String, val sha256: String?)
 
+internal fun releaseNotesText(markdown: String): String = markdown.lineSequence()
+    .map { it.trimEnd() }
+    .fold(mutableListOf<String>()) { lines, line ->
+        val normalized = when {
+            line.isBlank() -> ""
+            line.startsWith("###") -> line.removePrefix("###").trim()
+            line.startsWith("##") -> line.removePrefix("##").trim()
+            line.startsWith("#") -> line.removePrefix("#").trim()
+            line.startsWith("- ") -> "• ${line.removePrefix("- ").trim()}"
+            line.startsWith("* ") -> "• ${line.removePrefix("* ").trim()}"
+            else -> line.trim()
+        }.replace(Regex("""\*\*(.+?)\*\*"""), "$1")
+            .replace(Regex("""`([^`]+)`"""), "$1")
+        if (normalized.isEmpty() && lines.lastOrNull()?.isEmpty() == true) lines else lines.apply { add(normalized) }
+    }
+    .joinToString("\n")
+    .trim()
+
 internal fun parseReleaseAssets(json: String): List<ReleaseAsset> {
     val assets = JSONObject(json).optJSONArray("assets") ?: return emptyList()
     return (0 until assets.length()).mapNotNull { index ->
@@ -224,7 +242,7 @@ private fun MainActivity.showRelease(release: AppRelease, newer: Boolean) {
     lateinit var dialog: android.app.Dialog
     dialog = ThemeUi.showSheet(this, palette, t(if (newer) "update.new" else "update.current"), compactPicker = true) {
         addView(ThemeUi.text(this@showRelease, t("update.versions").format(BuildConfig.VERSION_NAME, release.version), 14f, palette, bold = true))
-        addView(ThemeUi.text(this@showRelease, release.notes.ifBlank { t("update.notes.empty") }, 13f, palette).apply {
+        addView(ThemeUi.text(this@showRelease, releaseNotesText(release.notes).ifBlank { t("update.notes.empty") }, 13f, palette).apply {
             setPadding(0, ThemeUi.dp(this@showRelease, 10f), 0, ThemeUi.dp(this@showRelease, 10f))
         })
         if (newer && release.apkUrl == null) {
@@ -332,7 +350,7 @@ private fun MainActivity.offerInstall(file: File, release: AppRelease) {
     lateinit var dialog: android.app.Dialog
     val needsPermission = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()
     dialog = ThemeUi.showSheet(this, palette, "${t("update.new")} ${release.version}", compactPicker = true) {
-        addView(ThemeUi.text(this@offerInstall, release.notes.ifBlank { t("update.notes.empty") }, 13f, palette).apply {
+        addView(ThemeUi.text(this@offerInstall, releaseNotesText(release.notes).ifBlank { t("update.notes.empty") }, 13f, palette).apply {
             setPadding(0, 0, 0, ThemeUi.dp(this@offerInstall, 10f))
         })
         addView(ThemeUi.text(this@offerInstall, t(if (needsPermission) "update.install.permission_hint" else "update.install.signature"), 13f, palette))

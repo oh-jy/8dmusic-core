@@ -56,6 +56,24 @@ class AppUpdateTest {
         assertEquals(digest, assets[0].sha256)
     }
 
+    @Test fun releaseNotesDoNotExposeMarkdownMarkers() {
+        val notes = releaseNotesText("""
+            ## 3.7.2
+
+            - **歌曲同步**：按 `SHA-256` 去重
+            - 修复更新展示
+        """.trimIndent())
+        assertEquals("""
+            3.7.2
+
+            • 歌曲同步：按 SHA-256 去重
+            • 修复更新展示
+        """.trimIndent(), notes)
+        assertFalse(notes.contains("##"))
+        assertFalse(notes.contains("**"))
+        assertFalse(notes.contains("`"))
+    }
+
     @Test fun cacheRequiresMatchingCompleteContent() {
         val file = File.createTempFile("update-test", ".apk")
         try {
