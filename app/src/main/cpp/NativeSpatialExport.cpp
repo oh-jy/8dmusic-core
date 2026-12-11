@@ -92,15 +92,16 @@ Ctrl ctrl(double t,const Params&p,double makeup){double th=azimuth(t,p),phase=p.
 struct Noise {double hc,ea,er,ga,gr,floor,xl=0,xr=0,yl=0,yr=0,e=0,g=1;Noise(double sr,int level):hc(std::exp(-2*PI*30/sr)),ea(std::exp(-1/(.005*sr))),er(std::exp(-1/(.08*sr))),ga(std::exp(-1/(.012*sr))),gr(std::exp(-1/(.25*sr))),floor(1-std::clamp(level,0,100)/100.0*.24){}
 void run(double&l,double&r){double l0=hc*(yl+l-xl),r0=hc*(yr+r-xr);xl=l;xr=r;yl=l0;yr=r0;double v=std::max(std::abs(l0),std::abs(r0));e=e*(v>e?ea:er)+v*(1-(v>e?ea:er));double want=e<.012?floor+(1-floor)*std::pow(e/.012,2):1;g=g*(want<g?ga:gr)+want*(1-(want<g?ga:gr));l=l0*g;r=r0*g;}};
 struct Renderer {
-    Params p;Ring in{96};Channel l,r;Reverb rev;Noise noise;double makeup,shadowAmount,tiltAmount,lim=1,peak=0,lr,olim=1,opeak=0,olr;
+    Params p;Ring in{96},side{96};Channel l,r;Reverb rev;Noise noise;double makeup,shadowAmount,tiltAmount,lim=1,peak=0,lr,olim=1,opeak=0,olr;
     bool hasStreamPos=false;long streamPos=0;
     // Reverb 保存引用，必须绑定已复制成员；构造形参在构造结束后即失效。
     Renderer(const Params&p):p(p),rev(this->p),noise(p.sr,p.denoise),makeup(std::clamp(1/(std::pow(10,-12*(p.depth/100)/2/20)*.6),.9,3.0)),shadowAmount(.35+(50-std::clamp(p.clarity,0,100))*.004),tiltAmount(.08+(50-std::clamp(p.clarity,0,100))*.0008),lr(std::exp(-1/(.08*p.sr))),olr(std::exp(-1/(.12*p.sr))){}
-    void block(const std::vector<float>&pcm,long start,int n,std::vector<int16_t>&out,long inputOffset=0,int fadeFrames=0,long timelineOffset=0){
+    void block(const std::vector<float>&pcm,long start,int n,std::vector<int16_t>&out,long inputOffset=0,int fadeFrames=0,long timelineOffset=0,bool stereo=false){
         const long timelineStart=start+timelineOffset;
         for(int base=0;base<n;base+=64){int m=std::min(64,n-base);Ctrl a=ctrl((timelineStart+base)/p.sr,p,makeup),b=ctrl((timelineStart+base+m)/p.sr,p,makeup);
             for(int k=0;k<m;k++){long pos=start+base+k;double u=double(k+1)/m;auto v=[&](double Ctrl::*q){return a.*q+(b.*q-a.*q)*u;};double x=pcm[start+base+k-inputOffset];in.write(x);
-                double ll=in.read(v(&Ctrl::dl)),rr=in.read(v(&Ctrl::dr));
+                side.write(stereo?pcm[pcm.size()/2+start+base+k-inputOffset]-x:0);
+                double ll=in.read(v(&Ctrl::dl))-side.read(v(&Ctrl::dl)),rr=in.read(v(&Ctrl::dr))+side.read(v(&Ctrl::dr));
                 double hl=l.shadow.x1-l.shadow.run(ll);ll=ll-shadowAmount*v(&Ctrl::sl)*hl;ll=ll*(1-tiltAmount*v(&Ctrl::sl))+l.tilt.run(ll)*(tiltAmount*v(&Ctrl::sl));ll*=v(&Ctrl::gl);
                 double hr=r.shadow.x1-r.shadow.run(rr);rr=rr-shadowAmount*v(&Ctrl::sr)*hr;rr=rr*(1-tiltAmount*v(&Ctrl::sr))+r.tilt.run(rr)*(tiltAmount*v(&Ctrl::sr));rr*=v(&Ctrl::gr);
                 double lb=l.rear.x1;double lbv=l.rear.run(ll);ll-=.30*v(&Ctrl::rear)*(lb-lbv);double rb=r.rear.x1;double rbv=r.rear.run(rr);rr-=.30*v(&Ctrl::rear)*(rb-rbv);
@@ -122,10 +123,11 @@ struct Renderer {
         }
     }
     // UTS 电台的 SpaceEngine 不淡出，也没有本地导出专用的输出限幅。
-    void streamBlock(const std::vector<float>&pcm,int n,std::vector<int16_t>&out){
+    void streamBlock(const std::vector<float>&pcm,int n,std::vector<int16_t>&out,bool stereo=false){
         for(int base=0;base<n;base+=64){int m=std::min(64,n-base);Ctrl a=ctrl(streamPos/p.sr,p,makeup),b=ctrl((streamPos+m)/p.sr,p,makeup);
             for(int k=0;k<m;k++){double u=double(k+1)/m;auto v=[&](double Ctrl::*q){return a.*q+(b.*q-a.*q)*u;};double x=pcm[base+k];in.write(x);
-                double ll=in.read(v(&Ctrl::dl)),rr=in.read(v(&Ctrl::dr));
+                side.write(stereo?pcm[n+base+k]-x:0);
+                double ll=in.read(v(&Ctrl::dl))-side.read(v(&Ctrl::dl)),rr=in.read(v(&Ctrl::dr))+side.read(v(&Ctrl::dr));
                 double hl=l.shadow.x1-l.shadow.run(ll);ll=ll-shadowAmount*v(&Ctrl::sl)*hl;ll=ll*(1-tiltAmount*v(&Ctrl::sl))+l.tilt.run(ll)*(tiltAmount*v(&Ctrl::sl));ll*=v(&Ctrl::gl);
                 double hr=r.shadow.x1-r.shadow.run(rr);rr=rr-shadowAmount*v(&Ctrl::sr)*hr;rr=rr*(1-tiltAmount*v(&Ctrl::sr))+r.tilt.run(rr)*(tiltAmount*v(&Ctrl::sr));rr*=v(&Ctrl::gr);
                 double lb=l.rear.x1;double lbv=l.rear.run(ll);ll-=.30*v(&Ctrl::rear)*(lb-lbv);double rb=r.rear.x1;double rbv=r.rear.run(rr);rr-=.30*v(&Ctrl::rear)*(rb-rbv);
@@ -142,13 +144,13 @@ struct Renderer {
 };
 void put16(std::vector<unsigned char>&h,long at,int v){h[at]=v;h[at+1]=v>>8;}void put32(std::vector<unsigned char>&h,long at,uint32_t v){for(int i=0;i<4;i++)h[at+i]=v>>(i*8);}
 void render(const int16_t*bytes,long frames,const Params&p,int bpf,int ch,bool flt,bool rev,const char*path){
-    std::vector<float>pcm(frames);for(long i=0;i<frames;i++){long f=rev?frames-1-i:i;const unsigned char*s=reinterpret_cast<const unsigned char*>(bytes)+f*bpf;double l,r;
-        if(flt){float a,b;std::memcpy(&a,s,4);std::memcpy(&b,s+(ch>1?4:0),4);l=a;r=b;}else{l=reinterpret_cast<const int16_t*>(s)[0]/32768.0;r=reinterpret_cast<const int16_t*>(s)[ch>1?1:0]/32768.0;}pcm[i]=p.raw?float(l):float((l+r)*.5);if(p.raw){pcm[i]=float(l);}
+    std::vector<float>pcm(frames*2);for(long i=0;i<frames;i++){long f=rev?frames-1-i:i;const unsigned char*s=reinterpret_cast<const unsigned char*>(bytes)+f*bpf;double l,r;
+        if(flt){float a,b;std::memcpy(&a,s,4);std::memcpy(&b,s+(ch>1?4:0),4);l=a;r=b;}else{l=reinterpret_cast<const int16_t*>(s)[0]/32768.0;r=reinterpret_cast<const int16_t*>(s)[ch>1?1:0]/32768.0;}pcm[i]=float((l+r)*.5);pcm[frames+i]=float(r);
     }
     std::vector<int16_t>out(frames*2);int nw=std::min(4,std::max(1,int(std::ceil(frames/(p.sr*10)))));std::atomic<int>bad{0};std::vector<std::thread>ts;
     for(int j=0;j<nw;j++){ts.emplace_back([&,j]{long a=frames*j/nw,b=frames*(j+1)/nw,warm=std::max(p.sr*2,p.sr*p.rt60*1.5),begin=std::max(0L,a-long(warm));
         if(p.raw){for(long i=a;i<b;i++){long f=p.reverse?frames-1-i:i;const unsigned char*s=reinterpret_cast<const unsigned char*>(bytes)+f*bpf;double l,r;if(flt){float x,y;std::memcpy(&x,s,4);std::memcpy(&y,s+(ch>1?4:0),4);l=x;r=y;}else{l=reinterpret_cast<const int16_t*>(s)[0]/32768.0;r=reinterpret_cast<const int16_t*>(s)[ch>1?1:0]/32768.0;}out[i*2]=std::lround(std::clamp(l,-1.0,1.0)*32767);out[i*2+1]=std::lround(std::clamp(r,-1.0,1.0)*32767);}return;}
-        Renderer renderer(p);for(long at=begin;at<b;at+=4096){int n=std::min(4096L,b-at);std::vector<int16_t>tmp(n*2);renderer.block(pcm,at,n,tmp,0,std::lround(p.sr*2));if(at+n>a){long skip=std::max(0L,a-at);std::copy(tmp.begin()+skip*2,tmp.end(),out.begin()+(std::max(at,a))*2);}}
+        Renderer renderer(p);for(long at=begin;at<b;at+=4096){int n=std::min(4096L,b-at);std::vector<int16_t>tmp(n*2);renderer.block(pcm,at,n,tmp,0,std::lround(p.sr*2),0,true);if(at+n>a){long skip=std::max(0L,a-at);std::copy(tmp.begin()+skip*2,tmp.end(),out.begin()+(std::max(at,a))*2);}}
     });}for(auto&t:ts)t.join();if(bad)return;
     std::vector<unsigned char>h(44);std::memcpy(h.data(),"RIFF",4);put32(h,4,frames*4+36);std::memcpy(h.data()+8,"WAVEfmt ",8);put32(h,16,16);put16(h,20,1);put16(h,22,2);put32(h,24,p.sr);put32(h,28,p.sr*4);put16(h,32,4);put16(h,34,16);std::memcpy(h.data()+36,"data",4);put32(h,40,frames*4);
     FILE*f=std::fopen(path,"wb");if(!f)throw std::string("无法创建 WAV 文件");bool ok=std::fwrite(h.data(),1,44,f)==44&&std::fwrite(out.data(),4,frames,f)==size_t(frames)&&std::fclose(f)==0;if(!ok)throw std::string("WAV 写入失败");

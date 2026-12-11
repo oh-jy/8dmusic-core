@@ -46,6 +46,7 @@ import j5i.spatial8d.audio.PlaybackService
 import j5i.spatial8d.audio.Lyrics
 import j5i.spatial8d.audio.LyricsResult
 import j5i.spatial8d.audio.OfflineAsr
+import j5i.spatial8d.audio.OfflineAsrModels
 import j5i.spatial8d.ui.LyricsView
 import j5i.spatial8d.ui.VisualizerView
 import com.j5i.spatial8d.MicWavRecorder
@@ -156,10 +157,9 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
     internal val lyrics by lazy { Lyrics(this) }
     internal var lyricsGeneration = 0
     internal var currentLyrics: LyricsResult? = null
-    internal lateinit var presetPicker: TextView
-    internal lateinit var homePresetButton: Button
-    internal lateinit var homePitchButton: Button
-    internal lateinit var homeEqualizerQuick: Button
+    internal lateinit var homePresetButton: LinearLayout
+    internal lateinit var homePitchButton: LinearLayout
+    internal lateinit var homeEqualizerQuick: LinearLayout
     internal lateinit var playButton: View
     internal lateinit var parameterPanel: LinearLayout
     internal lateinit var palette: ThemeUi.Palette
@@ -178,7 +178,6 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
     internal lateinit var denoiseSlider: SeekBar
     internal lateinit var clarityLabel: TextView
     internal lateinit var claritySlider: SeekBar
-    internal lateinit var pitchPicker: TextView
     internal var dirButtons = listOf<Button>()
     internal var speedChipButtons = listOf<Button>()
     internal var pitchTicks = listOf<Button>()
@@ -220,18 +219,14 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
     internal lateinit var currentTime: TextView
     internal lateinit var durationTime: TextView
     internal var seeking = false
-    internal var pendingSeekTarget: Double? = null
-    internal var lastPlaybackDurationSec = 0.0
     internal var playButtonLoading = false
     /** 在线解析、MV 缓存等服务加载前阶段的加载提示；随 loadGeneration 推进自动失效。 */
     internal var playbackLoadingHintGeneration = -1
-    internal val isRadioReplayLoading: Boolean
-        get() = isRadioReplay && !seeking && pendingSeekTarget != null
     /** 播放按钮共用的加载态：在线解析、解码缓冲、电台连接与 FM 回听重载。 */
     internal val isPlaybackLoading: Boolean
         get() = playbackLoadingHintGeneration == loadGeneration ||
             if (isLive) service?.radio?.isLoading == true
-            else isRadioReplayLoading || service?.isLoading == true
+            else service?.isLoading == true
     internal var isLive = false
     internal val isRadioReplay: Boolean get() = currentItem?.album == "FM 回听"
     internal var stationIndex = -1
@@ -295,13 +290,19 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
     internal var micRecorder: MicWavRecorder? = null
     internal val offlineAsrLazy = lazy {
         OfflineAsr(this,
-            onText = { text -> main.post { asrTranscript = text; refreshPlayback() } },
-            onError = { error -> main.post { offlineAsrEnabled = false; playbackStatus = "${t("main.asr.failed")}: $error"; refreshPlayback() } },
+            onText = { text -> main.post { if (offlineAsrEnabled) { asrTranscript = text; refreshPlayback() } } },
+            onError = { error -> main.post {
+                if (offlineAsrEnabled) {
+                    setOfflineAsrPreference(false)
+                    toast("${t("main.asr.failed")}: $error")
+                }
+            } },
         )
     }
     internal val offlineAsr get() = offlineAsrLazy.value
     internal var asrTranscript = ""
-    internal var offlineAsrEnabled = false
+    @Volatile internal var offlineAsrEnabled = false
+    internal val offlineAsrConfigured get() = preferences.getBoolean("offlineAsrEnabled", false)
     private var rhythmFlashCameraId: String? = null
     private var rhythmFlashEnabled = false
     private var rhythmFlashNextAt = 0L
@@ -310,13 +311,17 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
     private val cameraManager by lazy { getSystemService(Context.CAMERA_SERVICE) as CameraManager }
     internal var rhythmFlashSwitch: SwitchCompat? = null
 
-    internal fun toggleOfflineAsr() {
-        if (!BuildConfig.WITH_ASR) { toast(t("main.asr.unavailable")); return }
-        offlineAsrEnabled = !offlineAsrEnabled
-        asrTranscript = ""
-        if (offlineAsrEnabled) offlineAsr.start() else offlineAsr.stop()
+    internal fun setOfflineAsrPreference(enabled: Boolean) {
+        if (enabled && (OfflineAsrModels.busy || OfflineAsrModels.directory(this) == null)) return
+        preferences.edit().putBoolean("offlineAsrEnabled", enabled).apply()
+        syncOfflineAsr()
         refreshPlayback()
-        sourceStatusView?.text = t(if (offlineAsrEnabled) "main.asr.enabled" else "main.asr.disabled")
+    }
+
+    internal fun syncOfflineAsr() {
+        offlineAsrEnabled = isLive && offlineAsrConfigured && OfflineAsrModels.directory(this) != null
+        asrTranscript = ""
+        if (offlineAsrEnabled) offlineAsr.start() else if (offlineAsrLazy.isInitialized()) offlineAsr.stop()
     }
     internal lateinit var liveTimeline: LinearLayout
     internal lateinit var recordingLabel: TextView
@@ -348,7 +353,6 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
                 override fun next() { main.post { service?.next() } }
             }
             service?.onPlaybackError = { main.post {
-                pendingSeekTarget = null
                 toast(it)
             } }
             service?.onPlaybackChanged = { main.post { refreshPlayback() } }
@@ -385,6 +389,18 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
 
     internal val openAudio = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) addAndPlay(uri)
+    }
+    internal val openSeparationModel = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            j5i.spatial8d.audio.OfflineSeparation.importModel(this, uri)
+            showSeparationSheet()
+        }
+    }
+    internal val openAsrModel = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null && !offlineAsrConfigured) {
+            OfflineAsrModels.import(this, uri)
+            showAsrModelSheet()
+        }
     }
     internal val openVisualImage = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {

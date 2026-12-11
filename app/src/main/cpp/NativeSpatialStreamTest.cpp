@@ -197,7 +197,7 @@ int main(){
         std::vector<float>pcm(n);for(int i=0;i<n;i++)pcm[i]=float(.5*std::sin(2*PI*220*i/sr));
         Params p{sr,8,35,45,0,1,100,10,1.2,18,false,false,58};
         Renderer renderer(p);std::vector<int16_t>out(4096*2);double peak=0;
-        for(int at=0;at<n;at+=4096){std::vector<float>part(pcm.begin()+at,pcm.begin()+at+4096);renderer.block(part,0,4096,out,0,0,at);peak=std::max(peak,std::max(std::abs(renderer.rev.l.y1),std::abs(renderer.rev.r.y1)));if(peak>10)std::cerr<<"wet at="<<at<<" wet="<<peak<<" ag="<<renderer.rev.ag<<"\n";}
+        for(int at=0;at<n;at+=4096){int count=std::min(4096,n-at);std::vector<float>part(pcm.begin()+at,pcm.begin()+at+count);renderer.block(part,0,count,out,0,0,at);peak=std::max(peak,std::max(std::abs(renderer.rev.l.y1),std::abs(renderer.rev.r.y1)));if(peak>10)std::cerr<<"wet at="<<at<<" wet="<<peak<<" ag="<<renderer.rev.ag<<"\n";}
         std::cerr<<"continuous wet peak="<<peak<<"\n";
     }
     {

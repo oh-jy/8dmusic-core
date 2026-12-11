@@ -1,0 +1,11 @@
+{
+  "format": "mdx-stft-v1",
+  "name": "UVR MDX NET Inst HQ 4",
+  "sampleRate": 44100,
+  "fftSize": 5120,
+  "hopLength": 1024,
+  "bins": 2560,
+  "timeFrames": 256,
+  "target": "instrumental",
+  "compensation": 1.019
+}

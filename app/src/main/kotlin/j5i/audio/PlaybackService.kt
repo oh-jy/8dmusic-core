@@ -53,6 +53,30 @@ class PlaybackService : Service() {
     }
 
     val player = SpatialPlayer(this)
+    private val timeline = PlaybackTimeline()
+    val playbackPosition: Double get() = timeline.position(player.position)
+    val playbackDuration: Double get() = timeline.duration(player.duration)
+    var abLoop: AbLoopRange? = null
+        private set
+    val supportsAbLoop get() = currentItem?.let { !it.isOnlineAudio() && it.album != "FM 回听" } == true &&
+        dualTracks == null && !player.reverse
+    private val abTicker = object : Runnable {
+        override fun run() {
+            val range = abLoop ?: return
+            if (!supportsAbLoop) { clearAbLoop(); return }
+            if (!isLoading && player.isPlaying && playbackPosition >= range.end) seekPlayback(range.start, looping = true)
+            main.postDelayed(this, if (player.isPlaying) 20 else 100)
+        }
+    }
+    fun setAbLoop(range: AbLoopRange): Boolean {
+        if (!supportsAbLoop || !range.validFor(playbackDuration)) return false
+        abLoop = range
+        main.removeCallbacks(abTicker)
+        if (playbackPosition !in range.start..<range.end) seekPlayback(range.start, looping = true)
+        main.post(abTicker)
+        return true
+    }
+    fun clearAbLoop() { abLoop = null; main.removeCallbacks(abTicker) }
     val radio = RadioPlayer(this)
     var controls: Controls? = null
     var onTrackChanged: ((MusicItem) -> Unit)? = null
@@ -160,15 +184,17 @@ class PlaybackService : Service() {
                 override fun onSkipToPrevious() { previous() }
                 override fun onSkipToNext() { next() }
                 override fun onSeekTo(position: Long) {
-                    val seconds = position / 1000.0
-                    if (currentItem?.album == "FM 回听") seekRadioReplay(seconds)
-                    else player.seek(seconds, userInitiated = true)
+                    seekPlayback(position / 1000.0)
                 }
             })
             isActive = true
         }
         player.onEnd = {
-            if (dualTracks != null) {
+            val range = abLoop
+            if (range != null && supportsAbLoop) {
+                seekPlayback(range.start, looping = true)
+                if (!isLoading) player.play()
+            } else if (dualTracks != null) {
                 desiredPlaying = false
                 updateMedia(title, subtitle, false, player.position, player.duration)
                 onPlaybackChanged?.invoke()
@@ -180,7 +206,10 @@ class PlaybackService : Service() {
             onReverseUnavailable?.invoke()
         }
         player.onSeekOutsideWindow = { position ->
+            val own = loadGeneration
+            if (android.os.Looper.myLooper() == main.looper) timeline.begin(position, playbackDuration)
             main.post {
+                if (own != loadGeneration) return@post
                 val pair = dualTracks
                 if (pair != null) {
                     loadDual(pair.first, pair.second, position, desiredPlaying || player.isPlaying, preserveSwap = true)
@@ -199,6 +228,8 @@ class PlaybackService : Service() {
     /** 解码、队列和播放都在服务；页面销毁不影响自然续播。 */
     fun load(item: MusicItem, queue: List<MusicItem> = this.queue, autoplay: Boolean = true,
         resumePosition: Double = 0.0) {
+        if (currentItem?.uri != item.uri) clearAbLoop()
+        timeline.begin(resumePosition, if (currentItem?.uri == item.uri) playbackDuration else item.duration / 1000.0)
         isLoading = true
         if (j5i.spatial8d.provider.ProviderTrackRef.isOnline(item)) {
             val resolving = ++loadGeneration
@@ -209,6 +240,7 @@ class PlaybackService : Service() {
                     resolved.onSuccess { load(it, queue, autoplay, resumePosition) }
                         .onFailure {
                             isLoading = false
+                            timeline.finish()
                             onPlaybackError?.invoke("${t("playback.online.failed")}: ${it.message}")
                         }
                 }
@@ -218,12 +250,12 @@ class PlaybackService : Service() {
         if (item.album.startsWith("plugin:https:")) {
             val id = item.album.substringAfter("plugin:https:")
             val active = runCatching { j5i.spatial8d.provider.ProviderPluginStore(this).list().any { it.enabled && it.descriptor.id == id } }.getOrDefault(false)
-            if (!active) { isLoading = false; onPlaybackError?.invoke(t("playback.plugin.missing")); return }
+            if (!active) { isLoading = false; timeline.finish(); onPlaybackError?.invoke(t("playback.plugin.missing")); return }
         }
         if (item.album.startsWith("provider:")) {
             val id = item.album.substringAfter(':').substringAfter(':', "")
             val active = runCatching { j5i.spatial8d.provider.ProviderStore(this).list().any { it.enabled && it.definition.id == id } }.getOrDefault(false)
-            if (!active) { isLoading = false; onPlaybackError?.invoke(t("playback.source.missing")); return }
+            if (!active) { isLoading = false; timeline.finish(); onPlaybackError?.invoke(t("playback.source.missing")); return }
         }
         val own = ++loadGeneration
         dualTracks = null
@@ -239,7 +271,7 @@ class PlaybackService : Service() {
         player.seekRestartSupported = radioReplay ||
             !item.uri.startsWith("http://", ignoreCase = true) &&
             !item.uri.startsWith("https://", ignoreCase = true)
-        updateMedia(item.name, item.artist, keepForeground, duration = item.duration / 1000.0)
+        updateMedia(item.name, item.artist, keepForeground, playbackPosition, playbackDuration)
         decodeExecutor.execute {
             var stream: android.media.MediaDataSource? = null
             try {
@@ -270,11 +302,12 @@ class PlaybackService : Service() {
                         controlsTransform?.let { player.transform = it }
                         controlsReverse?.let { player.reverse = it }
                         if (!radioReplay && resumePosition > 0.0) player.seek(resumePosition)
+                        timeline.finish()
                         if (autoplay && requestPlaybackFocus()) player.play()
                         transitioning = false
                         savePlaybackSnapshot(force = true)
                         onTrackChanged?.invoke(item)
-                        updateMedia(item.name, item.artist, player.isPlaying, duration = item.duration / 1000.0)
+                        updateMedia(item.name, item.artist, player.isPlaying, playbackPosition, playbackDuration)
                     }
                 }
                 if (stream != null) decoder.decode(stream, {}, { own == loadGeneration }, onHead = onHead,
@@ -285,6 +318,7 @@ class PlaybackService : Service() {
                 main.post {
                     if (own == loadGeneration) {
                         isLoading = false
+                        timeline.finish()
                         Log.w("8DQueue", "load failed: ${item.name}", e)
                         onPlaybackError?.invoke(e.message ?: t("playback.load_failed"))
                         if (autoplay && queue.isNotEmpty() && ++autoplayFailures <= 3) continueQueue()
@@ -300,9 +334,25 @@ class PlaybackService : Service() {
         load(item, queue, autoplay = desiredPlaying || player.isPlaying, resumePosition = position)
     }
 
+    fun seekPlayback(position: Double, looping: Boolean = false) {
+        if (!looping && abLoop?.let { position < it.start || position >= it.end } == true) clearAbLoop()
+        val item = currentItem
+        val pair = dualTracks
+        val autoplay = desiredPlaying || player.isPlaying
+        when {
+            item?.album == "FM 回听" -> seekRadioReplay(position)
+            isLoading && pair != null -> loadDual(pair.first, pair.second, position, autoplay, preserveSwap = true)
+            isLoading && item != null && !item.isOnlineAudio() -> load(item, queue, autoplay, position)
+            else -> player.seek(position, userInitiated = true)
+        }
+    }
+
     fun loadDual(left: MusicItem, right: MusicItem, resumePosition: Double = 0.0, autoplay: Boolean = true,
         preserveSwap: Boolean = false) {
+        clearAbLoop()
         require(!left.isOnlineAudio() && !right.isOnlineAudio())
+        timeline.begin(resumePosition, maxOf(left.duration, right.duration) / 1000.0)
+        isLoading = true
         val own = ++loadGeneration
         dualTracks = left to right
         currentItem = left
@@ -313,7 +363,7 @@ class PlaybackService : Service() {
         radio.stop()
         player.stop()
         player.seekRestartSupported = true
-        updateMedia(left.name, right.name, false)
+        updateMedia(left.name, right.name, false, playbackPosition, playbackDuration)
         val heads = arrayOfNulls<j5i.spatial8d.core.PcmBuffer>(2)
         fun prepareIfReady() {
             val first = heads[0]
@@ -321,6 +371,8 @@ class PlaybackService : Service() {
             if (first != null && second != null) {
                 player.prepareDual(first, second, left.duration / 1000.0, right.duration / 1000.0,
                     preserveSwap = preserveSwap)
+                timeline.finish()
+                isLoading = false
                 if (desiredPlaying && requestPlaybackFocus()) player.play()
                 updateMedia(left.name, right.name, player.isPlaying, player.position, player.duration)
                 onPlaybackChanged?.invoke()
@@ -362,6 +414,8 @@ class PlaybackService : Service() {
                         if (own == loadGeneration) {
                             ++loadGeneration
                             player.stop()
+                            timeline.finish()
+                            isLoading = false
                             dualTracks = null
                             desiredPlaying = false
                             onPlaybackError?.invoke(exception.message ?: t("playback.load_failed"))
@@ -408,8 +462,10 @@ class PlaybackService : Service() {
 
     /** 切到电台也使尚未完成的本地解码失效，避免后台迟到回调重新起播。 */
     fun stopLocal() {
+        clearAbLoop()
         loadGeneration++
         isLoading = false
+        timeline.finish()
         dualTracks = null
         transitioning = false
         player.stop()
@@ -634,6 +690,7 @@ class PlaybackService : Service() {
     }
 
     override fun onDestroy() {
+        clearAbLoop()
         stopForeground(true)
         main.removeCallbacks(mediaTicker)
         try { unregisterReceiver(headsetReceiver) } catch (_: Exception) {}

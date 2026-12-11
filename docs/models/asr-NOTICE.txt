@@ -1,0 +1,10 @@
+sherpa-onnx-streaming-zipformer-small-ctc-zh-int8-2025-04-01
+Unmodified ONNX weights, tokenizer and vocabulary by the k2-fsa / icefall contributors.
+
+Weights: https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models
+Checkpoint: https://huggingface.co/csukuangfj/icefall-streaming-zipformer-small-ctc-zh-2025-04-01
+Model card: https://huggingface.co/csukuangfj/icefall-streaming-zipformer-small-ctc-zh-2025-04-01/blob/main/README.md
+The checkpoint model card declares license: apache-2.0 (verified 2026-12-11).
+Conversion reference: https://github.com/k2-fsa/sherpa/blob/master/docs/source/onnx/pretrained_models/online-ctc/zipformer-ctc-models.rst
+
+The Apache License 2.0 text follows in the distributed model package.

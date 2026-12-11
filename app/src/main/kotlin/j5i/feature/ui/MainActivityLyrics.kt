@@ -24,6 +24,12 @@ private data class DualLyricsState(
 )
 private val dualLyricsStates = WeakHashMap<MainActivity, DualLyricsState>()
 
+internal fun MainActivity.detailLyricLines(): Int =
+    preferences.getInt("detailLyricLines", 0).takeIf { it in listOf(0, 1, 3) } ?: 0
+
+internal fun MainActivity.currentLyricLines(): Int =
+    if (lyricsView.fullScreen || playerPage?.containsLyrics(lyricsView) == true) detailLyricLines() else 3
+
 internal fun MainActivity.dualLyricsSnapshot(): Pair<LyricsResult?, LyricsResult?>? =
     dualLyricsStates[this]?.let { it.left to it.right }
 

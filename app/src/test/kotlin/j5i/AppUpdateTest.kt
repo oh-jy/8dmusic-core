@@ -42,10 +42,13 @@ class AppUpdateTest {
         assertFailsWith<IllegalArgumentException> { parseAppRelease(release(hash = ""), false) }
     }
 
-    @Test fun betaUsesFixedTagAndReleaseTitle() {
+    @Test fun onlyStablePublishedReleasesAreAccepted() {
+        for (flag in listOf("prerelease", "draft")) {
+            val unpublished = release().replace("\"body\":", "\"$flag\":true,\"body\":")
+            assertFailsWith<IllegalArgumentException> { parseAppRelease(unpublished, false) }
+        }
         val beta = release().replace("\"tag_name\":\"mainv2-v2.19.0\"", "\"tag_name\":\"beta-latest\",\"name\":\"测试版 v2.19.0\",\"prerelease\":true")
-        assertEquals("2.19.0", parseAppRelease(beta, false).version)
-        assertFailsWith<IllegalArgumentException> { parseAppRelease(beta.replace("\"prerelease\":true", "\"prerelease\":false"), false) }
+        assertFailsWith<IllegalArgumentException> { parseAppRelease(beta, false) }
     }
 
     @Test fun releaseAssetDigestsAreParsed() {
@@ -54,6 +57,28 @@ class AppUpdateTest {
         assertEquals(2, assets.size)
         assertEquals("all-platforms-provider.jar", assets[0].name)
         assertEquals(digest, assets[0].sha256)
+    }
+
+    @Test fun modelDownloadsRequireUniqueVerifiedTrustedAssets() {
+        for (name in listOf("separation-model.zip", "asr-model.zip")) {
+            val json = release().replace("app-release-no-asr.apk", name)
+            assertEquals(name, releaseModelAsset(json, name)?.name)
+            assertEquals(digest, releaseModelAsset(json, name)?.sha256)
+            assertNull(releaseModelAsset(json.replace("sha256:$digest", ""), name))
+            assertNull(releaseModelAsset(release(), name))
+            assertFailsWith<IllegalArgumentException> {
+                releaseModelAsset(json.replace("github.com/", "evil.test/"), name)
+            }
+            assertFailsWith<IllegalArgumentException> {
+                releaseModelAsset(json.replace("/v2.19.0/$name", "/v2.19.0/other.zip"), name)
+            }
+            assertFailsWith<IllegalArgumentException> {
+                releaseModelAsset(json.replace("\"body\":", "\"draft\":true,\"body\":"), name)
+            }
+            val entry = org.json.JSONObject(json).getJSONArray("assets").getJSONObject(0)
+            val duplicate = org.json.JSONObject(json).put("assets", org.json.JSONArray().put(entry).put(entry)).toString()
+            assertNull(releaseModelAsset(duplicate, name))
+        }
     }
 
     @Test fun releaseNotesDoNotExposeMarkdownMarkers() {

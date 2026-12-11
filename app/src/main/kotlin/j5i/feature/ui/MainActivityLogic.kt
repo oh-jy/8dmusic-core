@@ -40,7 +40,7 @@ internal fun interleavedPitchOptions(presets: List<PitchPreset>): List<PitchPres
     val negative = presets.filter { it.semi < 0.0 }.sortedByDescending { it.semi }
     val positive = presets.filter { it.semi > 0.0 }.sortedBy { it.semi }
     return buildList {
-        add(original); add(original)
+        add(original)
         for (i in 0 until maxOf(negative.size, positive.size)) {
             if (i < negative.size) add(negative[i])
             if (i < positive.size) add(positive[i])

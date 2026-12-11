@@ -250,14 +250,7 @@ internal fun MainActivity.refreshAll() {
         // Styling changes SeekBar padding/thumb bounds. Apply it before progress writes,
         // so opening a panel never leaves a deferred visual correction until the first touch.
         refreshControls()
-        // 下拉、展开控件、方向、曲线共用 preset，任何入口修改后都从这里统一回灌。
-        presetPicker.text = displayPresetName(preset.name)
-        presetNote.text = displayPresetNote(preset.name, preset.note)
-        val presetIndex = SPACE_PRESETS.indexOfFirst { it.name == preset.name }
-        if (presetIndex >= 0) {
-            presetPicker.text = AppLanguage.preset(this, presetIndex)
-            presetNote.text = AppLanguage.preset(this, presetIndex, note = true)
-        }
+        refreshPresetSummary()
         val dirLabels = listOf(t("direction.cw") to 1.0, t("direction.ccw") to -1.0, t("direction.random") to 0.0)
         dirButtons.forEachIndexed { i, btn ->
             val (label, value) = dirLabels[i]
@@ -285,9 +278,6 @@ internal fun MainActivity.refreshAll() {
         curve.playing = playing
         updateDriving()
         curve.invalidate()
-        if (isViewReady(this@refreshAll::pitchPicker)) pitchPicker.text = pitchPickerLabel()
-        refreshHomePickers()
-        refreshPresetSaveVisibility()
         if (isViewReady(this@refreshAll::pitchLabel)) {
             pitchLabel.text = when {
                 transform.semi == 0.0 -> t("original")
@@ -348,14 +338,9 @@ internal fun MainActivity.localizedParameterValue(key: String, value: Double): S
     }
 
 internal fun MainActivity.refreshPresetSummary() {
-        presetPicker.text = displayPresetName(preset.name)
-        presetNote.text = displayPresetNote(preset.name, preset.note)
         val presetIndex = SPACE_PRESETS.indexOfFirst { it.name == preset.name }
-        if (presetIndex >= 0) {
-            presetPicker.text = AppLanguage.preset(this, presetIndex)
-            presetNote.text = AppLanguage.preset(this, presetIndex, note = true)
-        }
-        refreshHomePickers()
+        presetNote.text = if (presetIndex >= 0) AppLanguage.preset(this, presetIndex, note = true)
+            else displayPresetNote(preset.name, preset.note)
         refreshPresetSaveVisibility()
     }
 
@@ -369,12 +354,13 @@ internal fun MainActivity.refreshPresetSaveVisibility() {
 
 internal fun MainActivity.refreshHomePickers() {
         if (isViewReady(this@refreshHomePickers::homePresetButton)) {
-            homePresetButton.text = "${presetPicker.text} ▾"
-            homePresetButton.contentDescription = "${t("space.style")}: ${presetPicker.text}"
+            setMenuLabel(homePresetButton, spaceStyleLabel())
         }
         if (isViewReady(this@refreshHomePickers::homePitchButton)) {
-            homePitchButton.text = "${pitchPicker.text} ▾"
-            homePitchButton.contentDescription = "${t("pitch")}: ${pitchPicker.text}"
+            setMenuLabel(homePitchButton, pitchStyleLabel())
+        }
+        if (isViewReady(this@refreshHomePickers::homeEqualizerQuick)) {
+            setMenuLabel(homeEqualizerQuick, equalizerStyleLabel())
         }
     }
 
@@ -385,8 +371,6 @@ internal fun MainActivity.refreshControls() {
         ThemeUi.configureSeekBar(pitchSlider, palette)
         if (isViewReady(this@refreshControls::denoiseSlider)) ThemeUi.configureSeekBar(denoiseSlider, palette)
         if (isViewReady(this@refreshControls::claritySlider)) ThemeUi.configureSeekBar(claritySlider, palette)
-        ThemeUi.picker(presetPicker, palette)
-        ThemeUi.picker(pitchPicker, palette)
     }
 
 internal fun MainActivity.rebuildTransport() {
@@ -474,8 +458,7 @@ internal fun MainActivity.resolveDark(): Boolean = when (themeMode) {
     /** 系统深浅色切换时，跟随模式自动刷新。 */
 
 internal fun MainActivity.tint(view: View, color: Int) {
-        window.statusBarColor = palette.background
-        window.navigationBarColor = palette.surface
+        updatePlayerSystemBars()
         ThemeUi.applyTheme(view, palette)
         if (Build.VERSION.SDK_INT >= 30) {
             window.insetsController?.setSystemBarsAppearance(
@@ -497,6 +480,28 @@ internal fun MainActivity.tint(view: View, color: Int) {
             window.decorView.systemUiVisibility = flags
         }
     }
+
+@Suppress("DEPRECATION")
+internal fun MainActivity.updatePlayerSystemBars() {
+    val fullscreen = isPlayerPageVisible() && preferences.getBoolean(EDGE_LIGHT_ENABLED, false)
+    window.statusBarColor = if (fullscreen) android.graphics.Color.TRANSPARENT else palette.background
+    window.navigationBarColor = if (fullscreen) android.graphics.Color.TRANSPARENT else palette.surface
+    if (Build.VERSION.SDK_INT >= 29) {
+        window.isStatusBarContrastEnforced = !fullscreen
+        window.isNavigationBarContrastEnforced = !fullscreen
+    }
+    if (Build.VERSION.SDK_INT >= 28) {
+        val cutoutMode = if (fullscreen)
+            android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        else android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+        if (window.attributes.layoutInDisplayCutoutMode != cutoutMode) {
+            window.attributes = window.attributes.apply { layoutInDisplayCutoutMode = cutoutMode }
+        }
+    }
+    if (Build.VERSION.SDK_INT < 30) {
+        androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, !fullscreen)
+    }
+}
 
 /** 统一锁屏/通知栏的标题与封面来源，避免 FM 退后台后标题被服务端空曲目覆盖成应用名。 */
 internal fun MainActivity.publishNowPlaying(playing: Boolean) {
@@ -522,7 +527,6 @@ internal fun MainActivity.refreshPlayback() {
             if (!isLive && currentUri != active.uri) adoptServiceTrack(active)
         }
         val playing = if (isLive) radio?.isPlaying == true else player?.isPlaying == true
-        (player?.duration ?: 0.0).takeIf { it > 0.0 }?.let { lastPlaybackDurationSec = it }
         val playbackLoading = isPlaybackLoading
         if (playButton is ImageButton) {
             (playButton as ImageButton).updatePlaybackIcon(playbackLoading, playButtonLoading, playing)
@@ -540,7 +544,7 @@ internal fun MainActivity.refreshPlayback() {
         if (isViewReady(this@refreshPlayback::lyricsView)) {
             if (isViewReady(this@refreshPlayback::visualizerView)) {
                 lyricsView.visualClock = visualizerView.pcmClock
-                lyricsView.applyVisualStyle(visualizerView.creative.lyricLines,
+                lyricsView.applyVisualStyle(currentLyricLines(),
                     visualizerView.creative.lyricEffect, visualizerView.creative.lyricFontSize)
             }
             lyricsView.seekEnabled = !isLive && player?.isPrepared == true
@@ -558,12 +562,11 @@ internal fun MainActivity.refreshPlayback() {
         refreshTrackTechnicalInfo()
         position.visibility = View.GONE
         val currentTimeText = when {
-            isRadioReplay && pendingSeekTarget != null -> time(pendingSeekTarget!!)
             seeking -> currentTime.text?.toString() ?: time(player?.position ?: 0.0)
-            else -> time(player?.position ?: 0.0)
+            else -> time(service?.playbackPosition ?: 0.0)
         }
         if (currentTime.text != currentTimeText) currentTime.text = currentTimeText
-        val durationTimeText = time(player?.duration ?: 0.0)
+        val durationTimeText = time(service?.playbackDuration ?: 0.0)
         if (durationTime.text != durationTimeText) durationTime.text = durationTimeText
         val station = if (isLive || isRadioReplay) importedStations().firstOrNull { it.id == currentStationId } else null
         val radioLabel = station?.let {
@@ -671,20 +674,16 @@ internal fun MainActivity.refreshPlayback() {
                 } else if (favorite) "ui.favorite.remove" else "ui.favorite.add")
             }
         }
-        val pending = pendingSeekTarget
-        if (!seeking && isRadioReplay && pending != null &&
-            kotlin.math.abs((player?.position ?: 0.0) - pending) <= 8.0) pendingSeekTarget = null
-        val displayedPosition = pendingSeekTarget?.takeIf { isRadioReplay } ?: player?.position ?: 0.0
-        val effectiveDuration = (player?.duration ?: 0.0).takeIf { it > 0.0 } ?: lastPlaybackDurationSec
-        // 回听重载期间播放器已 stop（duration 归零），保留拖动位置，避免进度条先回到 0。
-        if (!seeking && !(isRadioReplayLoading && (player?.duration ?: 0.0) <= 0.0)) {
+        val displayedPosition = service?.playbackPosition ?: 0.0
+        val effectiveDuration = service?.playbackDuration ?: 0.0
+        if (!seeking) {
             seek.progress = if (effectiveDuration > 0.0)
                 (displayedPosition / effectiveDuration * 1000).toInt() else 0
         }
-        durationHint.text = if (player?.duration ?: 0.0 > 0) time(player!!.duration / transform.speed) else "--:--"
+        durationHint.text = if (effectiveDuration > 0) time(effectiveDuration / transform.speed) else "--:--"
         service?.updateMedia(currentItem?.name ?: t("app.name"),
             if (isLive) t("ui.radio.media") else currentItem?.artist?.let { AppLanguage.artist(this, it) } ?: playbackStatus,
-            playing, if (isLive) 0.0 else if (isRadioReplay) displayedPosition else player?.position ?: 0.0,
+            playing, if (isLive) 0.0 else displayedPosition,
             if (isLive) 0.0 else effectiveDuration)
         // 应用图标旋转（约 30 秒一圈），跟随播放状态。
         if (playing) disc.rotation = (SystemClock.uptimeMillis() / 83f) % 360f
@@ -705,9 +704,7 @@ internal fun MainActivity.refreshPlayback() {
         playerPage?.refresh()
         homeQueuePanel?.refresh()
         refreshHomeVisualLabel()
-        if (isViewReady(this@refreshPlayback::homeEqualizerQuick)) {
-            homeEqualizerQuick.text = "${equalizer.presetName} ▾"
-        }
+        refreshHomePickers()
         updateDriving()
         equalizer.sync(service?.player, service?.radio)
     }
@@ -722,7 +719,6 @@ internal fun MainActivity.applyPreset() {
 
 internal fun MainActivity.applyTransform(syncControls: Boolean = true) {
         if (isLive) {
-            // 直播时间轴不可变速或倒放；与 UTS 一致，只把半音映射到 AudioTrack pitch。
             service?.radio?.semi = transform.semi.roundToInt()
             playbackStatus = if (transform.semi == 0.0) t("ui.radio.original") else t("ui.radio.pitch").format(transform.semi.toInt())
             if (syncControls) refreshAll()
@@ -732,7 +728,6 @@ internal fun MainActivity.applyTransform(syncControls: Boolean = true) {
         service?.controlsTransform = transform
         service?.controlsReverse = reverse
         service?.radio?.denoise = transform.denoiseLevel
-        // 实时播放走 PlaybackParams，导出时才离线重算 PCM，因此这里立即完成。
         playbackStatus = if (transform.active) t("ui.audio.transform").format(formatSpeedShort(transform.speed), transform.semi.toInt())
             else t("ui.audio.speed_original")
         savePlaybackState()
@@ -830,7 +825,7 @@ internal fun MainActivity.showLyricsFullScreen() {
     (lyricsView.parent as? ViewGroup)?.removeView(lyricsView)
     lyricsView.dark = dark
     lyricsView.transparentBackground = false
-    lyricsView.applyVisualStyle(visualizerView.creative.lyricLines,
+    lyricsView.applyVisualStyle(detailLyricLines(),
         visualizerView.creative.lyricEffect, visualizerView.creative.lyricFontSize)
     lyricsView.fullScreen = true
     lyricsView.visibility = View.VISIBLE
@@ -891,6 +886,8 @@ internal fun MainActivity.showLyricsFullScreen() {
         restoreFullscreenHost(lyricsView)
         lyricsView.transparentBackground = playerPage?.containsLyrics(lyricsView) == true
         lyricsView.fullScreen = false
+        lyricsView.applyVisualStyle(currentLyricLines(), visualizerView.creative.lyricEffect,
+            visualizerView.creative.lyricFontSize)
         lyricsView.visibility = if (curvePanel == 4 || playerPage?.containsLyrics(lyricsView) == true) View.VISIBLE else View.GONE
         lyricsFullscreenDialog = null
         setPageSwipeEnabled(!isPlayerPageVisible())
@@ -933,9 +930,24 @@ internal fun MainActivity.chooseExport() {
     }
 
 internal fun MainActivity.pickOption(title: String, names: List<String>, selected: Int, twoColumns: Boolean = false,
+        headerLabel: String? = null, headerAction: (() -> Unit)? = null,
         action: (Int) -> Unit) {
         lateinit var dialog: Dialog
         dialog = ThemeUi.showSheet(this, palette, title, compactPicker = true) {
+            if (headerLabel != null && headerAction != null) {
+                addView(ThemeUi.text(this@pickOption, headerLabel, 13f, palette,
+                    bold = true, role = ThemeUi.ROLE_ACCENT).apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    ThemeUi.hideOverflow(this)
+                    setPadding(ThemeUi.dp(this@pickOption, 10f), 0,
+                        ThemeUi.dp(this@pickOption, 10f), 0)
+                    background = ThemeUi.bgDrawable(this@pickOption, palette.surfaceAlt, 8f)
+                    setOnClickListener { dialog.dismiss(); headerAction() }
+                }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                    ThemeUi.dp(this@pickOption, 40f)).apply {
+                    bottomMargin = ThemeUi.dp(this@pickOption, 6f)
+                })
+            }
             fun option(index: Int) = ThemeUi.text(this@pickOption, names[index],
                 if (twoColumns) 11f else 13f, palette,
                     bold = index == selected, role = if (index == selected) ThemeUi.ROLE_ACCENT else ThemeUi.ROLE_TEXT).apply {
@@ -1196,37 +1208,7 @@ internal fun MainActivity.nowPlayingBar(): LinearLayout {
         seek = SeekBar(this).apply {
             max = 1000
             contentDescription = t("seek.position")
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(seekBar: SeekBar, progress: Int, fromUser: Boolean) {
-                    if (fromUser) {
-                        val target = (service?.player?.duration ?: 0.0) * progress / 1000.0
-                        if (isRadioReplay) pendingSeekTarget = target
-                        currentTime.text = time(target)
-                        if (isRadioReplay) return
-                        // Accessibility and keyboard changes do not start a touch drag.
-                        if (!seeking && SystemClock.elapsedRealtime() >= seekGuardUntil &&
-                            kotlin.math.abs(target - (service?.player?.position ?: 0.0)) >= 0.8)
-                            service?.player?.seek(target, userInitiated = true)
-                    }
-                }
-                override fun onStartTrackingTouch(seekBar: SeekBar) { seeking = true }
-                override fun onStopTrackingTouch(seekBar: SeekBar) {
-                    val target = (service?.player?.duration ?: 0.0) * seekBar.progress / 1000.0
-                    if (isRadioReplay) pendingSeekTarget = target
-                    if (isRadioReplay) {
-                        service?.seekRadioReplay(target)
-                        seeking = false
-                        refreshPlayback()
-                        return
-                    }
-                    // 加载回灌产生的伪拖动不能跳曲；真正手势低于 0.8 秒也直接忽略。
-                    if (SystemClock.elapsedRealtime() >= seekGuardUntil &&
-                        kotlin.math.abs(target - (service?.player?.position ?: 0.0)) >= 0.8)
-                        service?.player?.seek(target, userInitiated = true)
-                    seeking = false
-                    refreshPlayback()
-                }
-            })
+            bindPlaybackSeek(this) { target -> currentTime.text = time(target) }
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
                 leftMargin = ThemeUi.dp(this@nowPlayingBar, 6f); rightMargin = ThemeUi.dp(this@nowPlayingBar, 6f)
             }

@@ -5,7 +5,6 @@ param(
     [switch]$Clean,
     [switch]$Test,
     [switch]$Install,
-    [switch]$WithAsr,
     [Parameter(ValueFromRemainingArguments = $true)]
     [string[]]$GradleArgs
 )
@@ -46,10 +45,21 @@ if ($Clean) {
     }
 }
 
+$nativeOutput = Join-Path $PSScriptRoot 'app\src\main\jniLibs\arm64-v8a\libspatialmp3.so'
+$nativeSources = @(
+    Get-Item -LiteralPath (Join-Path $PSScriptRoot 'build-native.ps1')
+    Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'app\src\main\cpp') -File
+    Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'native') -Recurse -File
+)
+if (-not (Test-Path -LiteralPath $nativeOutput) -or
+    ($nativeSources | Where-Object LastWriteTimeUtc -GT (Get-Item -LiteralPath $nativeOutput).LastWriteTimeUtc)) {
+    & (Join-Path $PSScriptRoot 'build-native.ps1')
+    if ($LASTEXITCODE -ne 0) { throw 'Native build failed' }
+}
+
 $tasks = @()
 if ($Test) { $tasks += ':app:testDebugUnitTest' }
 $tasks += ":app:assemble$Configuration"
-if ($WithAsr) { $GradleArgs += '-PwithAsr=true' }
 $stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
 & $gradle --project-dir $PSScriptRoot --project-cache-dir "$PSScriptRoot\build\gradle" `
     "-Dkotlin.project.persistent.dir=$PSScriptRoot\build\kotlin" `
@@ -61,7 +71,7 @@ $apk = Join-Path $PSScriptRoot "build\outputs\apk\$variant\app-$variant.apk"
 if (-not (Test-Path -LiteralPath $apk)) { throw "APK not found: $apk" }
 $deliveryDir = Join-Path $PSScriptRoot 'build\deliveries'
 New-Item -ItemType Directory -Path $deliveryDir -Force | Out-Null
-$namedApk = Join-Path $deliveryDir "app-$variant-$(if ($WithAsr) { 'asr' } else { 'no-asr' }).apk"
+$namedApk = Join-Path $deliveryDir "app-$variant-no-asr.apk"
 Copy-Item -LiteralPath $apk -Destination $namedApk -Force
 if ($Install) {
     $adb = 'D:\temp\tools\android-sdk\platform-tools\adb.exe'

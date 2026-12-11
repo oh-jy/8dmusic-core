@@ -23,6 +23,8 @@ internal fun MainActivity.openPlayerPage(tab: Int? = null) {
     setPageSwipeEnabled(false)
     player.bringToFront()
     player.visibility = android.view.View.VISIBLE
+    updatePlayerSystemBars()
+    androidx.core.view.ViewCompat.requestApplyInsets(player)
     if (tab == 2 || tab == 3) playerPage?.selectLyricsTab()
     playerPage?.refresh()
     playerPage?.onPageShown()
@@ -35,6 +37,7 @@ internal fun MainActivity.closePlayerPage() {
     playerPage?.detachLyrics()
     detachVisualizer()
     playerPage?.root?.visibility = android.view.View.GONE
+    updatePlayerSystemBars()
     setPageSwipeEnabled(true)
     homeQueuePanel?.scrollToCurrent()
 }
@@ -176,7 +179,8 @@ internal fun MainActivity.showLyricsSearch() {
 
 internal fun MainActivity.showEqualizerPresetPicker() {
     val labels = EqualizerPresets.all.map { it.label(this) }
-    pickOption(t("equalizer.presets"), labels, equalizer.presetIndex, twoColumns = true) { index ->
+    pickOption(t("player.equalizer"), labels, equalizer.presetIndex, twoColumns = true,
+        headerLabel = t("config.custom_entry"), headerAction = { showEqualizerSheet() }) { index ->
         equalizer.apply(index)
         refreshPlayback()
         toast(labels[index])
@@ -186,27 +190,13 @@ internal fun MainActivity.showEqualizerPresetPicker() {
 internal fun MainActivity.showEqualizerSheet() {
     val sliders = mutableListOf<SeekBar>()
     val values = mutableListOf<TextView>()
-    val presetChips = mutableListOf<TextView>()
-
     fun gainText(gain: Short): String = if (gain > 0) "+$gain dB" else "$gain dB"
-
-    fun refreshChips() {
-        presetChips.forEachIndexed { index, chip ->
-            val selected = equalizer.isPresetSelected(index)
-            chip.background = ThemeUi.bgDrawable(this,
-                if (selected) palette.accent else palette.surfaceAlt, 8f)
-            chip.setTextColor(if (selected) palette.darkInk else palette.sub)
-            chip.typeface = if (selected) android.graphics.Typeface.DEFAULT_BOLD
-                else android.graphics.Typeface.DEFAULT
-        }
-    }
 
     fun refreshBands() {
         equalizer.gains().forEachIndexed { index, gain ->
             sliders.getOrNull(index)?.progress = gain + 12
             values.getOrNull(index)?.text = gainText(gain)
         }
-        refreshChips()
     }
 
     lateinit var dialog: android.app.Dialog
@@ -234,7 +224,6 @@ internal fun MainActivity.showEqualizerSheet() {
                     val gain = (progress - 12).coerceIn(-12, 12)
                     equalizer.setBandGain(index, gain)
                     values[index].text = gainText(gain.toShort())
-                    refreshChips()
                 }
                 override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
                 override fun onStopTrackingTouch(seekBar: SeekBar?) {
@@ -251,34 +240,6 @@ internal fun MainActivity.showEqualizerSheet() {
             row.addView(value, LinearLayout.LayoutParams(ThemeUi.dp(this@showEqualizerSheet, 52f), -2))
             addView(row)
         }
-        addView(ThemeUi.text(this@showEqualizerSheet, t("equalizer.presets"), 12f, palette, bold = true,
-            role = ThemeUi.ROLE_SUB).apply {
-            setPadding(0, ThemeUi.dp(this@showEqualizerSheet, 8f), 0, ThemeUi.dp(this@showEqualizerSheet, 4f))
-        })
-        val grid = LinearLayout(this@showEqualizerSheet).apply { orientation = LinearLayout.VERTICAL }
-        EqualizerPresets.all.chunked(3).forEachIndexed { rowIndex, presets ->
-            val row = ThemeUi.row(this@showEqualizerSheet)
-            presets.forEachIndexed { index, preset ->
-                val chip = ThemeUi.text(this@showEqualizerSheet, preset.label(this@showEqualizerSheet), 10f,
-                    palette, role = ThemeUi.ROLE_SUB).apply {
-                    gravity = Gravity.CENTER
-                    setPadding(0, 0, 0, 0)
-                    setOnClickListener {
-                        equalizer.apply(rowIndex * 3 + index)
-                        refreshBands()
-                        refreshPlayback()
-                    }
-                }
-                presetChips.add(chip)
-                row.addView(chip, LinearLayout.LayoutParams(0, ThemeUi.dp(this@showEqualizerSheet, 32f), 1f).apply {
-                    if (index > 0) leftMargin = ThemeUi.dp(this@showEqualizerSheet, 4f)
-                })
-            }
-            if (presets.size < 3) row.addView(android.view.View(this@showEqualizerSheet),
-                LinearLayout.LayoutParams(0, 1, (3 - presets.size).toFloat()))
-            grid.addView(row)
-        }
-        addView(grid)
         addView(ThemeUi.button(this@showEqualizerSheet, palette, t("equalizer.reset"), ThemeUi.ROLE_CONTROL) {
             equalizer.reset()
             refreshBands()
@@ -286,7 +247,6 @@ internal fun MainActivity.showEqualizerSheet() {
         }, LinearLayout.LayoutParams(-1, ThemeUi.dp(this@showEqualizerSheet, 40f)).apply {
             topMargin = ThemeUi.dp(this@showEqualizerSheet, 8f)
         })
-        refreshChips()
     }
     dialog.show()
 }
@@ -324,6 +284,7 @@ internal fun MainActivity.showMiniPlayerMoreSheet() {
             (0 until storedPins.length()).any { storedPins.optString(it) == stationId }
         val actions = listOf<Pair<String, () -> Unit>>(
             t("source.radio.schedule") to { if (isLive) openCurrentRadioSchedule() },
+            t("model.asr") to { showAsrModelSheet() },
             t("live.lines") to { showRadioStreamPicker() },
             t(if (recordingKind == "playback") "playlist.record.stop" else "ui.record.radio") to {
                 if (isLive) togglePlaybackRecording(status)
@@ -350,6 +311,8 @@ internal fun MainActivity.showMiniPlayerMoreSheet() {
         return
     }
     val labels = listOf(
+        t("practice.ab"),
+        t("practice.separate"),
         t("settings.transfer"),
         t("player.related_search"),
         t("metadata.edit"),
@@ -358,11 +321,13 @@ internal fun MainActivity.showMiniPlayerMoreSheet() {
     )
     pickOption(t("player.more"), labels, -1) { index ->
         when (index) {
-            0 -> showTransferSheet()
-            1 -> showLyricsSearch()
-            2 -> if (!isLive) showMetadataEditor()
-            3 -> showPlaylist()
-            4 -> showSettingsSheet()
+            0 -> showAbLoopSheet()
+            1 -> showSeparationSheet()
+            2 -> showTransferSheet()
+            3 -> showLyricsSearch()
+            4 -> if (!isLive) showMetadataEditor()
+            5 -> showPlaylist()
+            6 -> showSettingsSheet()
         }
     }
 }
@@ -390,7 +355,7 @@ internal fun MainActivity.playerActionLabel(key: String): String = when (key) {
 
 private val lyricFontSizeChoices = listOf(50, 75, 100, 125, 150, 175, 200)
 
-/** 歌词 Tab 与全屏歌词页共用的展示配置入口：行数、字号、17 种歌词特效，复用可视化创作配置持久化。 */
+/** 歌词 Tab 与全屏共用独立行数设置，字号与特效复用可视化创作配置。 */
 internal fun MainActivity.showLyricsAppearance() {
     lateinit var dialog: android.app.Dialog
     lateinit var linesButton: android.widget.Button
@@ -398,13 +363,13 @@ internal fun MainActivity.showLyricsAppearance() {
     lateinit var effectButton: android.widget.Button
     fun paintLabels() {
         val creative = visualizerView.creative
-        linesButton.text = "${t("visual.lyrics.lines")}：${t(lyricLineOptions.first { it.second == creative.lyricLines }.first)}"
+        linesButton.text = "${t("visual.lyrics.lines")}：${t(lyricLineOptions.first { it.second == detailLyricLines() }.first)}"
         sizeButton.text = "${t("visual.lyrics.font_size")}：${creative.lyricFontSize}%"
         effectButton.text = "${t("visual.lyrics.effect")}：${t(lyricEffectKeys[creative.lyricEffect.coerceIn(0, lyricEffectKeys.lastIndex)])}"
     }
     fun applyStyle(updated: j5i.spatial8d.ui.VisualCreative) {
         visualizerView.setCreative(updated)
-        lyricsView.applyVisualStyle(updated.lyricLines, updated.lyricEffect, updated.lyricFontSize)
+        lyricsView.applyVisualStyle(detailLyricLines(), updated.lyricEffect, updated.lyricFontSize)
         paintLabels()
         refreshPlayback()
     }
@@ -413,8 +378,11 @@ internal fun MainActivity.showLyricsAppearance() {
             val creative = visualizerView.creative
             pickOption(t("visual.lyrics.lines"),
                 lyricLineOptions.map { t(it.first) },
-                lyricLineOptions.indexOfFirst { it.second == creative.lyricLines }) { index ->
-                applyStyle(creative.copy(lyricLines = lyricLineOptions[index].second))
+                lyricLineOptions.indexOfFirst { it.second == detailLyricLines() }) { index ->
+                preferences.edit().putInt("detailLyricLines", lyricLineOptions[index].second).apply()
+                lyricsView.applyVisualStyle(detailLyricLines(), creative.lyricEffect, creative.lyricFontSize)
+                paintLabels()
+                refreshPlayback()
             }
         }
         addView(linesButton, LinearLayout.LayoutParams(-1, -2))

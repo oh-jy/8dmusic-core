@@ -15,8 +15,10 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.RadioButton
+import androidx.appcompat.widget.SwitchCompat
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.content.Intent
@@ -31,96 +33,161 @@ import j5i.spatial8d.ui.DrivingLibrary
 import j5i.spatial8d.nfc.showNfcWriteSheet
 
 internal fun MainActivity.showSettingsSheet() {
-        lateinit var dialog: Dialog
-        fun settingRow(key: String, value: String = "", badge: Boolean = false, action: () -> Unit) =
-            ThemeUi.row(this).apply {
-                val title = t(key)
-                tag = "settingsRow.$key"
-                gravity = Gravity.CENTER_VERTICAL
-                minimumHeight = ThemeUi.controlHeight(this@showSettingsSheet, 48f)
-                setPadding(ThemeUi.space(this@showSettingsSheet, ThemeUi.PAGE_INSET), ThemeUi.space(this@showSettingsSheet, 8f),
-                    ThemeUi.space(this@showSettingsSheet, ThemeUi.PAGE_INSET), ThemeUi.space(this@showSettingsSheet, 8f))
-                background = ThemeUi.bgDrawable(this@showSettingsSheet, palette.surfaceAlt, 12f)
-                foreground = android.graphics.drawable.RippleDrawable(
-                    ColorStateList.valueOf(palette.control), null,
-                    ThemeUi.bgDrawable(this@showSettingsSheet, palette.surface, 12f))
-                layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
-                    topMargin = ThemeUi.space(this@showSettingsSheet, ThemeUi.ITEM_GAP)
-                }
-                addView(LinearLayout(this@showSettingsSheet).apply {
-                    orientation = LinearLayout.VERTICAL
-                    addView(ThemeUi.text(this@showSettingsSheet, title, ThemeUi.TEXT_SECTION, palette, bold = true))
-                    if (value.isNotBlank()) addView(ThemeUi.text(this@showSettingsSheet, value, ThemeUi.TEXT_META, palette, role = ThemeUi.ROLE_SUB))
-                    if (badge) addView(ThemeUi.text(this@showSettingsSheet, t("update.new"), ThemeUi.TEXT_META, palette, role = ThemeUi.ROLE_ACCENT))
-                }, LinearLayout.LayoutParams(0, -2, 1f))
-                addView(ThemeUi.text(this@showSettingsSheet, "›", 22f, palette, role = ThemeUi.ROLE_SUB).apply {
-                    gravity = Gravity.CENTER
-                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                    layoutParams = LinearLayout.LayoutParams(ThemeUi.dp(this@showSettingsSheet, 28f), -2).apply {
-                        marginStart = ThemeUi.dp(this@showSettingsSheet, 8f)
-                    }
-                })
-                contentDescription = listOf(title, value, if (badge) t("update.new") else "").filter { it.isNotBlank() }.joinToString(". ")
-                isFocusable = true
-                setOnClickListener { dialog.dismiss(); action() }
-            }
-        fun LinearLayout.section(key: String, block: LinearLayout.() -> Unit) {
-            addView(ThemeUi.text(this@showSettingsSheet, t(key), ThemeUi.TEXT_META, palette, bold = true, role = ThemeUi.ROLE_ACCENT).apply {
-                setPadding(ThemeUi.space(this@showSettingsSheet, 2f), ThemeUi.space(this@showSettingsSheet, ThemeUi.SECTION_GAP),
-                    0, ThemeUi.space(this@showSettingsSheet, 2f))
-                androidx.core.view.ViewCompat.setAccessibilityHeading(this, true)
-            })
-            block()
-        }
-        dialog = ThemeUi.showSheet(this, palette, t("settings"),
-            subtitle = "${t("app.name")} · v${BuildConfig.VERSION_NAME}", cancelLabel = t("close"), fullHeight = true) {
-            addView(LinearLayout(this@showSettingsSheet).apply {
-                orientation = LinearLayout.VERTICAL
-                tag = "settingsPage"
-            section("settings.appearance") {
-                addView(settingRow("theme", themeLabel()) { showThemePicker() })
-                val colors = listOf("theme.blue", "theme.orange", "theme.neutral",
-                    "theme.rose", "theme.violet", "theme.vibrant",
-                    "theme.glass", "theme.frosted", "theme.aurora").map { t(it) }
-                val selectedColor = ThemeUi.colorTheme.coerceIn(colors.indices)
-                addView(settingRow("theme.color", colors[selectedColor]) {
-                    pickOption(t("theme.color"), colors, selectedColor) { index ->
-                        preferences.edit().putInt("colorThemeV2", index).apply()
-                        ThemeUi.colorTheme = index
-                        refreshTheme()
-                    }
-                })
-                addView(settingRow("language", languageLabel()) { showLanguagePicker() })
-                val metrics = j5i.spatial8d.ui.UiMetrics.load(this@showSettingsSheet)
-                addView(settingRow("settings.display", t("settings.display.value").format(metrics.fontPercent, metrics.spacingPercent)) {
-                    showDisplaySettings()
-                })
-            }
-            section("settings.sources") {
-                addView(settingRow("source.manager", t("settings.sources.hint")) { showProviderManager() })
-            }
-            section("settings.modules") {
-                addView(settingRow("settings.modules", t("settings.modules.hint")) { showModuleManager() })
-            }
-            section("settings.utilities") {
-                addView(settingRow("settings.transfer", t("settings.transfer.demo")) { showTransferSheet() })
-                addView(settingRow("tools", "${t("tools.lookup")} · ${t("tools.replace")}") { showToolsSheet() })
-                if (nfcHardwareSupported) addView(settingRow("nfc.write.title") { showNfcWriteSheet() })
-            }
-            section("settings.maintenance") {
-                addView(settingRow("cache.title", "${t("cache.audio.list")} · ${t("cache.video.list")}") { showPlaybackCacheManager() })
-                addView(settingRow("settings.update", "v${BuildConfig.VERSION_NAME}", hasAvailableUpdate()) { showUpdateManager() })
-                addView(settingRow("settings.update.channel", t(if (updateChannel() == "beta") "settings.update.beta" else "settings.update.stable")) {
-                    pickOption(t("settings.update.channel"), listOf(t("settings.update.stable"), t("settings.update.beta")), if (updateChannel() == "beta") 1 else 0) { index ->
-                        preferences.edit().putString("updateChannel", if (index == 1) "beta" else "stable").remove("updateLastCheck").apply()
-                        checkAppUpdate()
-                    }
-                })
-            }
-            }, LinearLayout.LayoutParams(-1, -2))
-        }
-        dialog.show()
+    lateinit var dialog: Dialog
+    val context = this
+    val miniLayouts = listOf(t("settings.mini_player.balanced"), t("settings.mini_player.focus"))
+    val edgeSpeeds = listOf("rhythm", "slow", "normal", "fast").map { t("settings.edge_light.speed.$it") }
+    val updateAvailable = hasAvailableUpdate()
+    val version = "v${BuildConfig.VERSION_NAME}"
+    fun LinearLayout.category(key: String, block: LinearLayout.() -> Unit) {
+        addView(ThemeUi.text(context, t(key), ThemeUi.TEXT_META, palette, bold = true,
+            role = ThemeUi.ROLE_ACCENT).apply {
+            setPadding(0, ThemeUi.space(context, 8f), 0, ThemeUi.space(context, 3f))
+            androidx.core.view.ViewCompat.setAccessibilityHeading(this, true)
+        })
+        block()
     }
+    fun entry(key: String, value: String = "", highlighted: Boolean = false, action: () -> Unit): View =
+        ThemeUi.button(context, palette, listOf(t(key), value).filter { it.isNotBlank() }.joinToString(" · "),
+            if (highlighted) ThemeUi.ROLE_CONTROL else ThemeUi.ROLE_SURFACE_ALT) {
+            dialog.dismiss()
+            action()
+        }.apply {
+            tag = "settingsEntry.$key"
+            minHeight = ThemeUi.controlHeight(context, 48f)
+            maxLines = 2
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setPadding(ThemeUi.space(context, 8f), ThemeUi.space(context, 3f),
+                ThemeUi.space(context, 8f), ThemeUi.space(context, 3f))
+        }
+    fun LinearLayout.buttons(vararg entries: View) {
+        entries.toList().chunked(2).forEach { cells ->
+            addView(ThemeUi.row(context).apply {
+                cells.forEachIndexed { index, cell ->
+                    addView(cell, LinearLayout.LayoutParams(0, -2, 1f).apply {
+                        if (index > 0) marginStart = ThemeUi.space(context, 4f)
+                    })
+                }
+                if (cells.size == 1) addView(View(context), LinearLayout.LayoutParams(0, 1, 1f).apply {
+                    marginStart = ThemeUi.space(context, 4f)
+                })
+            }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = ThemeUi.space(context, 4f) })
+        }
+    }
+
+    dialog = ThemeUi.showSheet(this, palette, t("settings"), cancelLabel = t("close"),
+        fullHeight = true, compactPicker = true) {
+        tag = "settingsPage"
+        category("settings.player") {
+            addView(ThemeUi.text(context, t("settings.mini_player"), ThemeUi.TEXT_META, palette, role = ThemeUi.ROLE_SUB))
+            val layoutButtons = mutableListOf<android.widget.Button>()
+            fun updateLayoutButtons() {
+                val selected = preferences.getInt("miniPlayerLayout", 0).coerceIn(miniLayouts.indices)
+                layoutButtons.forEachIndexed { index, button ->
+                    val active = selected == index
+                    button.isSelected = active
+                    button.setTextColor(if (active) palette.accent else palette.text)
+                    button.background = ThemeUi.bgDrawable(context, if (active) palette.control else palette.surfaceAlt, 10f)
+                }
+            }
+            miniLayouts.forEachIndexed { index, label ->
+                layoutButtons.add(ThemeUi.button(context, palette, label) {
+                        preferences.edit().putInt("miniPlayerLayout", index).apply()
+                        updateMiniPlayerLayout()
+                        refreshPlayback()
+                        updateLayoutButtons()
+                }.apply { minHeight = ThemeUi.controlHeight(context, 48f) })
+            }
+            updateLayoutButtons()
+            buttons(*layoutButtons.toTypedArray())
+            val edgeControls = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+            val edgeEnabled = preferences.getBoolean(EDGE_LIGHT_ENABLED, false)
+            addView(SwitchCompat(context).apply {
+                text = t("settings.edge_light")
+                setTextColor(palette.text)
+                minimumHeight = ThemeUi.controlHeight(context, 48f)
+                isChecked = edgeEnabled
+                val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
+                thumbTintList = ColorStateList(states, intArrayOf(palette.accent, palette.sub))
+                trackTintList = ColorStateList(states, intArrayOf(softAccent(96), palette.control))
+                setOnCheckedChangeListener { _, checked ->
+                    preferences.edit().putBoolean(EDGE_LIGHT_ENABLED, checked).apply()
+                    edgeControls.visibility = if (checked) View.VISIBLE else View.GONE
+                    playerPage?.refreshEdgeLightSettings()
+                }
+            })
+            edgeControls.apply {
+                visibility = if (edgeEnabled) View.VISIBLE else View.GONE
+                val width = preferences.getInt(EDGE_LIGHT_WIDTH, EDGE_LIGHT_DEFAULT_WIDTH).coerceIn(1, EDGE_LIGHT_MAX_WIDTH)
+                val widthKey = "settings.edge_light.width"
+                val label = ThemeUi.text(context, t(widthKey).format(width), ThemeUi.TEXT_BODY, palette)
+                addView(ThemeUi.row(context).apply {
+                    addView(label, LinearLayout.LayoutParams(-2, -2))
+                    addView(SeekBar(context).apply {
+                        max = EDGE_LIGHT_MAX_WIDTH - 1
+                        progress = width - 1
+                        contentDescription = t(widthKey).format(width)
+                        ThemeUi.configureSeekBar(this, palette)
+                        setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                            override fun onProgressChanged(bar: SeekBar, progress: Int, fromUser: Boolean) {
+                                if (!fromUser) return
+                                val newWidth = progress + 1
+                                label.text = t(widthKey).format(newWidth)
+                                bar.contentDescription = label.text
+                                preferences.edit().putInt(EDGE_LIGHT_WIDTH, newWidth).apply()
+                                playerPage?.refreshEdgeLightSettings()
+                            }
+                            override fun onStartTrackingTouch(bar: SeekBar) = Unit
+                            override fun onStopTrackingTouch(bar: SeekBar) = Unit
+                        })
+                    }, LinearLayout.LayoutParams(0, ThemeUi.controlHeight(context, 48f), 1f))
+                })
+                val speedButton = ThemeUi.button(context, palette, "").apply {
+                    fun refreshLabel() {
+                        text = "${t("settings.edge_light.speed")} · ${edgeSpeeds[preferences.getInt(EDGE_LIGHT_SPEED, 0).coerceIn(edgeSpeeds.indices)]}"
+                    }
+                    refreshLabel()
+                    setOnClickListener {
+                        pickOption(t("settings.edge_light.speed"), edgeSpeeds,
+                            preferences.getInt(EDGE_LIGHT_SPEED, 0).coerceIn(edgeSpeeds.indices)) { index ->
+                            preferences.edit().putInt(EDGE_LIGHT_SPEED, index).apply()
+                            playerPage?.refreshEdgeLightSettings()
+                            refreshLabel()
+                        }
+                    }
+                }
+                addView(speedButton, LinearLayout.LayoutParams(-1, ThemeUi.controlHeight(context, 48f)))
+            }
+            addView(edgeControls)
+        }
+        category("settings.appearance") {
+            val colors = listOf("theme.blue", "theme.orange", "theme.neutral", "theme.rose", "theme.violet",
+                "theme.vibrant", "theme.glass", "theme.frosted", "theme.aurora").map { t(it) }
+            val selectedColor = ThemeUi.colorTheme.coerceIn(colors.indices)
+            buttons(entry("theme", themeLabel()) { showThemePicker() }, entry("theme.color", colors[selectedColor]) {
+                pickOption(t("theme.color"), colors, selectedColor) { index ->
+                    preferences.edit().putInt("colorThemeV2", index).apply()
+                    ThemeUi.colorTheme = index
+                    refreshTheme()
+                }
+            })
+            buttons(entry("language", languageLabel()) { showLanguagePicker() }, entry("settings.display") { showDisplaySettings() })
+        }
+        category("settings.content") {
+            buttons(entry("source.manager") { showProviderManager() }, entry("settings.modules") { showModuleManager() })
+            buttons(entry("practice.separate") { showSeparationSheet() }, entry("model.asr") { showAsrModelSheet() })
+        }
+        category("settings.utilities") {
+            buttons(entry("settings.transfer") { showTransferSheet() }, entry("tools") { showToolsSheet() })
+            if (nfcHardwareSupported) buttons(entry("nfc.write.title") { showNfcWriteSheet() })
+        }
+        category("settings.storage_updates") {
+            buttons(entry("cache.title") { showPlaybackCacheManager() },
+                entry("settings.update", if (updateAvailable) t("update.new") else version, updateAvailable) { showUpdateManager() })
+        }
+    }
+    dialog.show()
+}
 
 internal fun MainActivity.showModuleManager() {
     lateinit var dialog: Dialog

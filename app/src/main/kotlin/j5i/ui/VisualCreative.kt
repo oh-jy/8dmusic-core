@@ -12,7 +12,7 @@ internal data class VisualCreative(val hue: Int = 0, val overlay: Int = 0, val w
     val outroMotifs: Int = when (outroMotif) { 1 -> 1; 2 -> 2; else -> 7 },
     val randomVisual: Boolean = false, val randomMinSeconds: Int = 5, val randomMaxSeconds: Int = 10,
     val randomModes: List<Int> = listOf(0) + exclusiveVisualModes.map { it.second }.filter { it != 39 },
-    val lyricVisible: Boolean = true, val lyricLines: Int = 1,
+    val lyricVisible: Boolean = true, val lyricLines: Int = 3,
     val lyricOffset: Int = 0, val lyricEffect: Int = 0, val lyricFontSize: Int = 100,
     val rhythmFlash: Boolean = false) {
     fun encode(): String = JSONObject().put("version", 1).put("hue", hue).put("overlay", overlay)
@@ -52,7 +52,7 @@ internal data class VisualCreative(val hue: Int = 0, val overlay: Int = 0, val w
             val randomModes = if (randomArray == null) listOf(0) + exclusiveVisualModes.map { it.second }.filter { it != 39 }
                 else (0 until randomArray.length()).map { randomArray.getInt(it) }
             val lyricVisible = json.optBoolean("lyricVisible", true)
-            val lyricLines = json.optInt("lyricLines", 1)
+            val lyricLines = json.optInt("lyricLines", 3).let { if (it == 0) 3 else it }
             val lyricOffset = json.optInt("lyricOffset", 0)
             val lyricEffect = json.optInt("lyricEffect", 0)
             val lyricFontSize = json.optInt("lyricFontSize", 100)

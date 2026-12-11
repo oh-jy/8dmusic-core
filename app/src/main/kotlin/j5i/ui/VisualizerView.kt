@@ -220,6 +220,10 @@ class VisualizerView(context: Context) : LinearLayout(context) {
     internal var creative = runCatching { VisualCreative.decode(creativePreferences.getString("settings", "") ?: "") }.getOrDefault(VisualCreative())
         private set
     internal fun setCreative(value: VisualCreative) {
+        if (value.lyricLines == 0) {
+            setCreative(value.copy(lyricLines = 3))
+            return
+        }
         val previous = creative
         creative = value
         creativePreferences.edit().putString("settings", value.encode()).apply()

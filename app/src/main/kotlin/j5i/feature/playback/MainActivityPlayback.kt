@@ -94,7 +94,6 @@ internal fun MainActivity.load(item: MusicItem) {
 
 internal fun MainActivity.loadRadioReplay(station: j5i.spatial8d.core.RadioStation, item: MusicItem) {
     radioReplayTarget = station.id
-    pendingSeekTarget = null
     load(item, autoplay = true)
 }
 
@@ -107,6 +106,7 @@ internal fun MainActivity.prepareOnlineSelection(item: MusicItem, status: String
     service?.radio?.stop()
     service?.stopLocal()
     isLive = false
+    syncOfflineAsr()
     currentStationId = ""
     currentItem = item
     currentUri = item.uri

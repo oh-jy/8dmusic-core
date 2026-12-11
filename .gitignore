@@ -12,3 +12,5 @@ fix_structure.py
 .worktrees/
 docs/signing/
 .playwright-cli/
+__pycache__/
+*.pyc

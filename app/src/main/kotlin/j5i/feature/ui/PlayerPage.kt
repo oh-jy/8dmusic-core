@@ -1,5 +1,6 @@
 package j5i.spatial8d.feature.ui
 
+import android.animation.ValueAnimator
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -9,10 +10,13 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.animation.LinearInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
@@ -41,15 +45,33 @@ import kotlin.math.roundToInt
 internal class PlayerPage(private val activity: MainActivity) {
     private val artistStore = ArtistImageStore(activity)
     private val mediaTouchSlop = ViewConfiguration.get(activity).scaledTouchSlop
-    internal val root: LinearLayout = LinearLayout(activity).apply {
+    private val edgeLight = PlayerEdgeLight(activity).apply { loadSettings() }
+    private var edgeLightPlaying = false
+    internal val root: LinearLayout = object : LinearLayout(activity) {
+        override fun dispatchDraw(canvas: Canvas) {
+            super.dispatchDraw(canvas)
+            if (edgeLight.draw(canvas, width, height,
+                    edgeLightPlaying && activity.pageActive && isShown && windowVisibility == View.VISIBLE)) {
+                postInvalidateOnAnimation()
+            }
+        }
+    }.apply {
         orientation = LinearLayout.VERTICAL
+        clipToPadding = false
+        clipToOutline = activity.preferences.getBoolean(EDGE_LIGHT_ENABLED, false)
+        outlineProvider = object : android.view.ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: android.graphics.Outline) {
+                outline.setRoundRect(0, 0, view.width, view.height, edgeLight.cornerRadius)
+            }
+        }
         ThemeUi.applyBackground(this, activity.palette)
         isClickable = true
     }
 
     private var mediaTab = 0
     private var showArtist = false
-    private var artworkStyle = activity.preferences.getInt("playerArtworkStyle", 0).coerceIn(0, 6)
+    private var artworkStyle = activity.preferences.getInt("playerArtworkStyle", 0)
+        .coerceIn(0, ArtworkFrame.ARTWORK_STYLE_COUNT - 1)
     private var mediaSwipeDownX = 0f
     private var mediaSwipeDownY = 0f
     private var mediaSwipeHandled = false
@@ -114,15 +136,11 @@ internal class PlayerPage(private val activity: MainActivity) {
     private val styleButton: LinearLayout
     private val transformButton: LinearLayout
     private val equalizerButton: LinearLayout
-    private val spaceQuick: TextView
-    private val transformQuick: TextView
-    private val equalizerQuick: TextView
     private val motionButton: LinearLayout
     private val dualButton: LinearLayout
     private val exportButton: LinearLayout
     private val exportIcon: ImageView
     private val exportLabel: TextView
-    private val equalizerLabel: TextView
     private var albumKey: String? = null
     private var artistKey: String? = null
     private var liveStationId = ""
@@ -177,18 +195,15 @@ internal class PlayerPage(private val activity: MainActivity) {
         }
         recordIcon = recordButton.getChildAt(0) as ImageView
         recordLabel = recordButton.getChildAt(1) as TextView
-        styleButton = shortcut(R.drawable.ic_orbit, activity.t("space.style")) {
-            activity.appPages?.view(AppPage.HOME)?.findViewWithTag<View>("homeSpaceMain")?.performClick()
+        styleButton = activity.audioControlDropdown(R.drawable.ic_orbit, activity.t("space.style")) {
+            activity.homePresetButton.performClick()
         }
-        transformButton = shortcut(R.drawable.ic_audio_lines, activity.t("transform")) {
-            activity.appPages?.view(AppPage.HOME)?.findViewWithTag<View>("homeTransformMain")?.performClick()
+        transformButton = activity.audioControlDropdown(R.drawable.ic_audio_lines, activity.t("transform")) {
+            activity.homePitchButton.performClick()
         }
-        equalizerButton = shortcut(R.drawable.ic_equalizer, activity.t("player.equalizer")) {
-            activity.showEqualizerSheet()
+        equalizerButton = activity.audioControlDropdown(R.drawable.ic_equalizer, activity.t("player.equalizer")) {
+            activity.showEqualizerPresetPicker()
         }
-        spaceQuick = quickChoice { activity.homePresetButton.performClick() }
-        transformQuick = quickChoice { activity.homePitchButton.performClick() }
-        equalizerQuick = quickChoice { activity.showEqualizerPresetPicker() }
         motionButton = shortcut(R.drawable.ic_orbit, activity.t("player.image.motion")) {
             val enabled = !activity.preferences.getBoolean("playerImageMotion", false)
             activity.preferences.edit().putBoolean("playerImageMotion", enabled).apply()
@@ -203,7 +218,6 @@ internal class PlayerPage(private val activity: MainActivity) {
         }
         exportIcon = exportButton.getChildAt(0) as ImageView
         exportLabel = exportButton.getChildAt(1) as TextView
-        equalizerLabel = equalizerButton.getChildAt(1) as TextView
         footer = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             background = ThemeUi.bgDrawable(activity, activity.palette.surface, 0f)
@@ -325,16 +339,6 @@ internal class PlayerPage(private val activity: MainActivity) {
             })
         }
 
-    private fun quickChoice(action: () -> Unit): TextView =
-        ThemeUi.text(activity, "", 9f, activity.palette, role = ThemeUi.ROLE_SUB).apply {
-            gravity = Gravity.CENTER
-            maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END
-            background = ThemeUi.bgDrawable(activity, activity.palette.surfaceAlt, 8f)
-            isFocusable = true
-            setOnClickListener { action() }
-        }
-
     private fun build() {
         val close = iconButton(R.drawable.ic_chevron_down, activity.t("close"), action = {
             activity.closePlayerPage()
@@ -448,6 +452,7 @@ internal class PlayerPage(private val activity: MainActivity) {
 
         lyricsHost.background = null
         mediaHost.addView(lyricsHost, FrameLayout.LayoutParams(-1, -1))
+        mediaHost.addView(liveCaption, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
         mediaHost.addView(lyricsControls, FrameLayout.LayoutParams(-2, -2,
             Gravity.TOP or Gravity.END).apply {
             topMargin = ThemeUi.dp(activity, 6f)
@@ -462,30 +467,15 @@ internal class PlayerPage(private val activity: MainActivity) {
             topMargin = ThemeUi.dp(activity, 6f)
             rightMargin = ThemeUi.dp(activity, 6f)
         })
-        mediaHost.addView(liveCaption, FrameLayout.LayoutParams(-1, -1))
         listOf(albumFrame, artistFrame, lyricsHost).forEach(::installMediaSwipe)
-        liveCaption.setOnClickListener {
-            if (activity.isLive) {
-                activity.lyricsView.setLiveCaption(activity.asrTranscript)
-                activity.showLyricsFullScreen()
-            }
-        }
         content.addView(mediaHost)
 
         val shortcuts = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, ThemeUi.space(activity, 8f), 0, 0)
         }
-        listOf(styleButton to spaceQuick, transformButton to transformQuick,
-            equalizerButton to equalizerQuick).forEachIndexed { index, (button, quick) ->
-            val column = LinearLayout(activity).apply {
-                orientation = LinearLayout.VERTICAL
-                addView(button, LinearLayout.LayoutParams(-1, ThemeUi.controlHeight(activity, 34f)))
-                addView(quick, LinearLayout.LayoutParams(-1, ThemeUi.controlHeight(activity, 30f)).apply {
-                    topMargin = ThemeUi.space(activity, 3f)
-                })
-            }
-            shortcuts.addView(column, LinearLayout.LayoutParams(0, -2, 1f).apply {
+        listOf(styleButton, transformButton, equalizerButton).forEachIndexed { index, button ->
+            shortcuts.addView(button, LinearLayout.LayoutParams(0, ThemeUi.controlHeight(activity, 34f), 1f).apply {
                 if (index > 0) leftMargin = ThemeUi.space(activity, 4f)
             })
         }
@@ -556,39 +546,7 @@ internal class PlayerPage(private val activity: MainActivity) {
         content.addView(labels)
         seek.max = 1000
         seek.contentDescription = activity.t("seek.position")
-        seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                if (!fromUser || activity.isLive) return
-                val player = activity.service?.player ?: return
-                val target = player.duration * progress / 1000.0
-                if (activity.isRadioReplay) activity.pendingSeekTarget = target
-                currentTime.text = activity.time(target)
-            }
-
-            override fun onStartTrackingTouch(seekBar: SeekBar?) {
-                activity.seeking = true
-            }
-
-            override fun onStopTrackingTouch(seekBar: SeekBar?) {
-                if (activity.isLive) {
-                    activity.seeking = false
-                    return
-                }
-                val player = activity.service?.player ?: run {
-                    activity.seeking = false
-                    return
-                }
-                val target = player.duration * (seekBar?.progress ?: 0) / 1000.0
-                if (activity.isRadioReplay) activity.pendingSeekTarget = target
-                if (activity.isRadioReplay) {
-                    activity.service?.seekRadioReplay(target)
-                } else if (kotlin.math.abs(target - player.position) >= 0.8) {
-                    player.seek(target, userInitiated = true)
-                }
-                activity.seeking = false
-                activity.refreshPlayback()
-            }
-        })
+        activity.bindPlaybackSeek(seek) { target -> currentTime.text = activity.time(target) }
         ThemeUi.configureSeekBar(seek, activity.palette, playback = true)
         content.addView(seek, LinearLayout.LayoutParams(-1, ThemeUi.dp(activity, 28f)).apply {
             topMargin = ThemeUi.dp(activity, 1f)
@@ -679,20 +637,21 @@ internal class PlayerPage(private val activity: MainActivity) {
             })
         }
         footer.addView(actionHost)
-        if (android.os.Build.VERSION.SDK_INT >= 30) {
-            footer.setOnApplyWindowInsetsListener { view, insets ->
-                val inset = insets.getInsets(android.view.WindowInsets.Type.navigationBars()).bottom
-                view.setPadding(0, 0, 0, inset)
-                insets
-            }
+        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(footer) { view, insets ->
+            val inset = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.navigationBars()).bottom
+            view.setPadding(0, 0, 0, inset)
+            insets
         }
         root.addView(footer, LinearLayout.LayoutParams(-1, -2))
 
-        if (android.os.Build.VERSION.SDK_INT >= 30) {
-            root.setOnApplyWindowInsetsListener { view, insets ->
-                view.setPadding(0, insets.getInsets(android.view.WindowInsets.Type.statusBars()).top, 0, 0)
-                insets
-            }
+        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
+            edgeLight.updateCornerRadius(insets.toWindowInsets())
+            view.invalidateOutline()
+            view.invalidate()
+            val safe = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars() or
+                androidx.core.view.WindowInsetsCompat.Type.displayCutout())
+            view.setPadding(safe.left, safe.top, safe.right, 0)
+            insets
         }
         selectTab(0)
     }
@@ -725,12 +684,12 @@ internal class PlayerPage(private val activity: MainActivity) {
     private fun selectTab(index: Int) {
         mediaTab = ((index % 3) + 3) % 3
         applyTabStyles()
-        if (activity.isLive || mediaTab != 0) hideArtworkOverlay() else showArtworkOverlay()
+        hideArtworkOverlay()
         artworkStyleButton.text = artworkStyleNames()[artworkStyle] + " ↕"
-        if (activity.isLive || mediaTab != 2) hideLyricsOverlay() else showLyricsOverlay()
+        hideLyricsOverlay()
         albumFrame.appearance = artworkStyle
         artistFrame.appearance = artworkStyle
-        albumFrame.visibility = if (!activity.isLive && mediaTab == 0 && !showArtist) View.VISIBLE else View.GONE
+        albumFrame.visibility = if (activity.isLive || mediaTab == 0 && !showArtist) View.VISIBLE else View.GONE
         artistFrame.visibility = if (!activity.isLive && mediaTab == 0 && showArtist) View.VISIBLE else View.GONE
         visualHost.visibility = if (!activity.isLive && mediaTab == 1) View.VISIBLE else View.GONE
         lyricsHost.visibility = if (!activity.isLive && mediaTab == 2) View.VISIBLE else View.GONE
@@ -739,7 +698,7 @@ internal class PlayerPage(private val activity: MainActivity) {
         if (!activity.isLive && mediaTab == 2) {
             activity.lyricsView.transparentBackground = true
             activity.attachLyricsView(lyricsHost)
-            activity.lyricsView.applyVisualStyle(activity.visualizerView.creative.lyricLines,
+            activity.lyricsView.applyVisualStyle(activity.detailLyricLines(),
                 activity.visualizerView.creative.lyricEffect,
                 activity.visualizerView.creative.lyricFontSize)
         }
@@ -765,9 +724,9 @@ internal class PlayerPage(private val activity: MainActivity) {
     }
 
     private fun showArtworkOverlay() {
-        if (activity.isLive || mediaTab != 0 || root.visibility != View.VISIBLE) return
+        if (mediaTab != 0 || root.visibility != View.VISIBLE) return
         activity.main.removeCallbacks(artworkHideTask)
-        fadeInOverlay(artworkControls)
+        if (!activity.isLive) fadeInOverlay(artworkControls)
         fadeInOverlay(artworkStyleButton)
         activity.main.postDelayed(artworkHideTask, OVERLAY_AUTO_HIDE_MS)
     }
@@ -795,10 +754,18 @@ internal class PlayerPage(private val activity: MainActivity) {
         lyricsControls.visibility = View.INVISIBLE
     }
 
-    /** 播放页每次打开时短暂展示悬浮控件，随后自动淡化；触摸对应区域可再次唤出。 */
+    /** 进入播放页默认隐藏悬浮控件，保持封面干净；触摸媒体区域后才短暂唤出并自动淡化。 */
     internal fun onPageShown() {
-        showArtworkOverlay()
-        showLyricsOverlay()
+        hideArtworkOverlay()
+        hideLyricsOverlay()
+    }
+
+    internal fun refreshEdgeLightSettings() {
+        edgeLight.loadSettings()
+        root.clipToOutline = activity.preferences.getBoolean(EDGE_LIGHT_ENABLED, false)
+        activity.updatePlayerSystemBars()
+        androidx.core.view.ViewCompat.requestApplyInsets(root)
+        root.invalidate()
     }
 
     internal fun hideOverlays() {
@@ -806,10 +773,12 @@ internal class PlayerPage(private val activity: MainActivity) {
         hideLyricsOverlay()
     }
 
-    private fun artworkStyleNames() = (0..6).map { activity.t("player.artwork.style.$it") }
+    private fun artworkStyleNames() =
+        (0 until ArtworkFrame.ARTWORK_STYLE_COUNT).map { activity.t("player.artwork.style.$it") }
 
     private fun setArtworkStyle(index: Int) {
-        artworkStyle = (index % 7 + 7) % 7
+        artworkStyle = (index % ArtworkFrame.ARTWORK_STYLE_COUNT +
+            ArtworkFrame.ARTWORK_STYLE_COUNT) % ArtworkFrame.ARTWORK_STYLE_COUNT
         activity.preferences.edit().putInt("playerArtworkStyle", artworkStyle).apply()
         albumFrame.appearance = artworkStyle
         artistFrame.appearance = artworkStyle
@@ -856,13 +825,13 @@ internal class PlayerPage(private val activity: MainActivity) {
                         view.cancelLongPress()
                         view.isPressed = false
                     }
-                    if (activity.isLive || mediaSwipeHandled) mediaSwipeHandled
+                    if (mediaSwipeHandled) true
                     else if (mediaTab == 0 && (view === albumFrame || view === artistFrame) &&
                         kotlin.math.abs(dy) > mediaTouchSlop * 2 && kotlin.math.abs(dy) > kotlin.math.abs(dx) * 1.2f) {
                         mediaSwipeHandled = true
                         setArtworkStyle(artworkStyle + if (dy < 0) 1 else -1)
                         true
-                    } else if (kotlin.math.abs(dx) > mediaTouchSlop &&
+                    } else if (!activity.isLive && kotlin.math.abs(dx) > mediaTouchSlop &&
                         kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.2f) {
                         mediaSwipeHandled = true
                         selectTab(mediaTab + if (dx < 0) 1 else -1)
@@ -877,8 +846,10 @@ internal class PlayerPage(private val activity: MainActivity) {
 
     fun refresh() {
         val live = activity.isLive
+        if (live && mediaTab != 0) selectTab(0)
         tabHost.visibility = if (live) View.GONE else View.VISIBLE
-        if (live || mediaTab != 0) hideArtworkOverlay()
+        if (mediaTab != 0) hideArtworkOverlay()
+        if (live) artworkControls.visibility = View.INVISIBLE
         if (live || mediaTab != 2) hideLyricsOverlay()
         albumFrame.visibility = if (live || mediaTab == 0 && !showArtist) View.VISIBLE else View.GONE
         artistFrame.visibility = if (!live && mediaTab == 0 && showArtist) View.VISIBLE else View.GONE
@@ -886,7 +857,7 @@ internal class PlayerPage(private val activity: MainActivity) {
         lyricsHost.visibility = if (!live && mediaTab == 2) View.VISIBLE else View.GONE
         liveCaption.visibility = if (live) View.VISIBLE else View.GONE
         dualButton.visibility = if (live) View.GONE else View.VISIBLE
-        motionButton.visibility = if (live) View.GONE else View.VISIBLE
+        motionButton.visibility = View.VISIBLE
         if (live) {
             detachLyrics()
             activity.detachVisualizer()
@@ -902,6 +873,10 @@ internal class PlayerPage(private val activity: MainActivity) {
         }
         val player = activity.service?.player?.takeUnless { live }
         val playing = if (live) activity.service?.radio?.isPlaying == true else player?.isPlaying == true
+        edgeLightPlaying = playing
+        if (root.isShown) root.invalidate()
+        albumFrame.setSpinning(playing)
+        artistFrame.setSpinning(playing)
         val station = if (live) {
             if (liveStationId != activity.currentStationId) {
                 liveStationId = activity.currentStationId
@@ -916,7 +891,6 @@ internal class PlayerPage(private val activity: MainActivity) {
         subtitleView.text = if (live) listOfNotNull(station?.region, station?.city, station?.note)
             .filter { it.isNotBlank() }.distinct().joinToString(" · ").ifBlank { activity.t("ui.radio.live") }
             else artist
-        val replayLoading = activity.isRadioReplayLoading
         val playbackLoading = activity.isPlaybackLoading
         val loadingPadding = ThemeUi.dp(activity, 8f)
         val normalPadding = ThemeUi.dp(activity, 12f)
@@ -934,26 +908,19 @@ internal class PlayerPage(private val activity: MainActivity) {
             if (rhythmFlashActive) activity.palette.control else android.graphics.Color.TRANSPARENT, 19f)
         currentTime.text = when {
             live -> "● LIVE · ${activity.t("ui.radio.live")}"
-            activity.isRadioReplay && activity.pendingSeekTarget != null -> activity.time(activity.pendingSeekTarget!!)
             activity.seeking -> currentTime.text?.toString() ?: activity.time(player?.position ?: 0.0)
-            else -> activity.time(player?.position ?: 0.0)
+            else -> activity.time(activity.service?.playbackPosition ?: 0.0)
         }
         durationTime.text = if (live) activity.t("status.playing").takeIf { playing } ?: activity.playbackStatus
-            else activity.time(player?.duration ?: 0.0)
+            else activity.time(activity.service?.playbackDuration ?: 0.0)
         seek.isEnabled = !live
         seek.visibility = if (live) View.GONE else View.VISIBLE
         if (live || !activity.seeking) {
-            val pending = activity.pendingSeekTarget
-            if (!activity.seeking && activity.isRadioReplay && pending != null &&
-                kotlin.math.abs((player?.position ?: 0.0) - pending) <= 8.0) activity.pendingSeekTarget = null
-            val position = activity.pendingSeekTarget?.takeIf { activity.isRadioReplay } ?: player?.position ?: 0.0
-            val effectiveDuration = (player?.duration ?: 0.0).takeIf { it > 0.0 } ?: activity.lastPlaybackDurationSec
-            // 回听重载期间播放器已 stop（duration 归零），保留拖动位置，避免进度条先回到 0。
-            if (!(replayLoading && (player?.duration ?: 0.0) <= 0.0)) {
-                seek.progress = if (effectiveDuration > 0.0) {
-                    (position / effectiveDuration * 1000).toInt()
-                } else 0
-            }
+            val position = activity.service?.playbackPosition ?: 0.0
+            val effectiveDuration = activity.service?.playbackDuration ?: 0.0
+            seek.progress = if (effectiveDuration > 0.0) {
+                (position / effectiveDuration * 1000).toInt()
+            } else 0
         }
         loopLabel.text = if (live) activity.t("live.lines") else activity.modeText()
         loopButton.contentDescription = loopLabel.text
@@ -986,14 +953,9 @@ internal class PlayerPage(private val activity: MainActivity) {
         recordLabel.text = activity.t(if (recording) "playlist.record.stop" else if (live) "ui.record.radio" else "playlist.record")
         recordIcon.setImageResource(if (recording) R.drawable.ic_record_stop else R.drawable.ic_record)
         recordButton.contentDescription = recordLabel.text
-        equalizerLabel.text = activity.t("player.equalizer")
-        spaceQuick.text = activity.homePresetButton.text
-        transformQuick.text = activity.homePitchButton.text
-        equalizerQuick.text = "${activity.equalizer.presetName} ▾"
-        styleButton.contentDescription = "${activity.t("space.style")} · ${spaceQuick.text}"
-        transformButton.contentDescription = "${activity.t("transform")} · ${transformQuick.text}"
-        equalizerButton.contentDescription = activity.equalizer.presetName
-            .takeIf { it.isNotEmpty() } ?: activity.t("player.equalizer")
+        activity.setMenuLabel(styleButton, activity.spaceStyleLabel())
+        activity.setMenuLabel(transformButton, activity.pitchStyleLabel())
+        activity.setMenuLabel(equalizerButton, activity.equalizerStyleLabel())
         val liveRecording = activity.isLive && activity.recordingKind == "playback"
         val exportState = activity.isLive to liveRecording
         exportLabel.text = activity.t(if (liveRecording) "playlist.record.stop" else "home.mini.export")
@@ -1032,17 +994,19 @@ internal class PlayerPage(private val activity: MainActivity) {
                             resetImagePresentation(albumImage)
                             albumImage.setImageBitmap(bitmap)
                             albumPlaceholder.visibility = if (bitmap == null) View.VISIBLE else View.GONE
+                            refreshImageMotion()
                         }
                     }
                 }
             }
             artistKey = null
             artistPaths = emptyList()
+            showArtist = false
             ++artistLoadGeneration
             setArtistBitmap(null)
             activity.lyricsView.setArtwork(null)
             stopArtistCarousel()
-            stopImageMotion()
+            refreshImageMotion()
             return
         }
         val currentAlbumKey = activity.currentItem?.let { "${it.id}:${activity.musicStore.coverFor(it)}" } ?: ""
@@ -1124,7 +1088,7 @@ internal class PlayerPage(private val activity: MainActivity) {
             if (enabled) "player.image.motion.on" else "player.image.motion.off")
         motionButton.contentDescription = activity.t("player.image.motion") + " · " + activity.t(
             if (enabled) "player.image.motion.on" else "player.image.motion.off")
-        if (activity.isLive || !enabled || root.visibility != View.VISIBLE || !activity.pageActive) {
+        if (!enabled || root.visibility != View.VISIBLE || !activity.pageActive) {
             stopImageMotion()
             return
         }
@@ -1187,58 +1151,271 @@ internal class PlayerPage(private val activity: MainActivity) {
     private class ArtworkFrame(context: android.content.Context) :
         FrameLayout(context) {
         var appearance = 0
-            set(value) { field = value; invalidate() }
+            set(value) {
+                field = value
+                updateSpin()
+                invalidate()
+            }
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private var spinning = false
+        private var spinAngle = 0f
+        private var spinAnimator: ValueAnimator? = null
+
+        /** 播放状态由外部同步：CD/黑胶旋转封面，磁带/盘带旋转卷轴。 */
+        fun setSpinning(value: Boolean) {
+            spinning = value
+            updateSpin()
+        }
+
+        override fun onAttachedToWindow() {
+            super.onAttachedToWindow()
+            updateSpin()
+        }
+
+        override fun onVisibilityChanged(changedView: View, visibility: Int) {
+            super.onVisibilityChanged(changedView, visibility)
+            updateSpin()
+        }
+
+        override fun onDetachedFromWindow() {
+            super.onDetachedFromWindow()
+            stopSpin()
+        }
+
+        private fun updateSpin() {
+            val shouldSpin = spinning && isAttachedToWindow && isShown &&
+                appearance in SPINNING_STYLES && animationsEnabled()
+            if (shouldSpin) {
+                if (spinAnimator != null) return
+                spinAnimator = ValueAnimator.ofFloat(spinAngle, spinAngle + 360f).apply {
+                    duration = SPIN_PERIOD_MS
+                    repeatCount = ValueAnimator.INFINITE
+                    interpolator = LinearInterpolator()
+                    addUpdateListener { animation ->
+                        spinAngle = (animation.animatedValue as Float) % 360f
+                        invalidate()
+                    }
+                    start()
+                }
+            } else {
+                stopSpin()
+            }
+        }
+
+        private fun stopSpin() {
+            spinAnimator?.cancel()
+            spinAnimator = null
+        }
+
+        private fun animationsEnabled(): Boolean =
+            if (Build.VERSION.SDK_INT >= 26) ValueAnimator.areAnimatorsEnabled()
+            else Settings.Global.getFloat(
+                context.contentResolver,
+                Settings.Global.ANIMATOR_DURATION_SCALE,
+                1f
+            ) > 0f
 
         override fun dispatchDraw(canvas: Canvas) {
             if (appearance == 0) return super.dispatchDraw(canvas)
             val side = min(width, height).toFloat()
+            if (side <= 0f) return super.dispatchDraw(canvas)
             val offsetX = (width - side) / 2f
             val offsetY = (height - side) / 2f
-            val inset = side * if (appearance == 5 || appearance == 6) .09f else .055f
-            val area = RectF(inset, inset, side - inset, if (appearance == 5) side * .78f else side - inset)
-            val path = Path().apply {
-                if (appearance == 1 || appearance == 2) addOval(area, Path.Direction.CW)
-                else addRoundRect(area, side * .025f, side * .025f, Path.Direction.CW)
-            }
             canvas.save()
             canvas.translate(offsetX, offsetY)
+            when (appearance) {
+                1, 2 -> drawDisc(canvas, side, offsetX, offsetY)
+                3 -> drawCassette(canvas, side, offsetX, offsetY)
+                4 -> drawReelDeck(canvas, side, offsetX, offsetY)
+                5 -> drawPolaroid(canvas, side, offsetX, offsetY)
+                6 -> drawSleeve(canvas, side, offsetX, offsetY)
+                7 -> drawFilm(canvas, side, offsetX, offsetY)
+                8 -> drawHexagon(canvas, side, offsetX, offsetY)
+            }
+            canvas.restore()
+        }
+
+        /** 裁剪并绘制子视图（封面）；rotateCover 为 true 时围绕中心旋转。 */
+        private fun drawClippedContent(
+            canvas: Canvas,
+            path: Path,
+            side: Float,
+            offsetX: Float,
+            offsetY: Float,
+            rotateCover: Boolean
+        ) {
+            canvas.save()
             canvas.clipPath(path)
+            if (rotateCover) canvas.rotate(spinAngle, side / 2f, side / 2f)
             canvas.translate(-offsetX, -offsetY)
             super.dispatchDraw(canvas)
             canvas.restore()
-            canvas.save()
-            canvas.translate(offsetX, offsetY)
+        }
+
+        private fun strokePath(canvas: Canvas, path: Path, side: Float) {
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = side * .008f
             paint.color = Color.argb(160, 245, 248, 248)
             canvas.drawPath(path, paint)
-            if (appearance == 1 || appearance == 2) {
-                if (appearance == 2) {
-                    for (ring in 1..4) canvas.drawCircle(side / 2f, side / 2f, side * (.17f + ring * .065f), paint)
-                }
-                paint.style = Paint.Style.FILL
-                paint.color = 0xff202327.toInt()
-                canvas.drawCircle(side / 2f, side / 2f, side * .048f, paint)
-                paint.color = Color.LTGRAY
-                canvas.drawCircle(side / 2f, side / 2f, side * .014f, paint)
-            } else if (appearance == 3 || appearance == 4) {
-                paint.style = Paint.Style.FILL
-                paint.color = Color.argb(210, 24, 25, 27)
-                canvas.drawRoundRect(RectF(side * .10f, side * .60f, side * .90f, side * .85f), side * .025f, side * .025f, paint)
-                for (x in listOf(.32f, .68f)) {
-                    paint.color = Color.LTGRAY
-                    canvas.drawCircle(side * x, side * .71f, side * .07f, paint)
-                    paint.color = 0xff282828.toInt()
-                    canvas.drawCircle(side * x, side * .71f, side * .026f, paint)
-                }
-            }
             paint.style = Paint.Style.FILL
-            if (appearance == 6) {
-                paint.color = Color.argb(180, 250, 250, 250)
-                canvas.drawRect(0f, side * .88f, side, side, paint)
+        }
+
+        private fun drawDisc(canvas: Canvas, side: Float, offsetX: Float, offsetY: Float) {
+            val inset = side * .055f
+            val area = RectF(inset, inset, side - inset, side - inset)
+            val path = Path().apply { addOval(area, Path.Direction.CW) }
+            drawClippedContent(canvas, path, side, offsetX, offsetY, rotateCover = true)
+            strokePath(canvas, path, side)
+            if (appearance == 2) {
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = side * .004f
+                paint.color = Color.argb(120, 245, 248, 248)
+                for (ring in 1..4) {
+                    canvas.drawCircle(side / 2f, side / 2f, side * (.17f + ring * .065f), paint)
+                }
+                paint.style = Paint.Style.FILL
+            }
+            paint.color = 0xff202327.toInt()
+            canvas.drawCircle(side / 2f, side / 2f, side * .048f, paint)
+            paint.color = Color.LTGRAY
+            canvas.drawCircle(side / 2f, side / 2f, side * .014f, paint)
+        }
+
+        /** 磁带机：封闭卡带壳，中央小窗内两个小卷轴。 */
+        private fun drawCassette(canvas: Canvas, side: Float, offsetX: Float, offsetY: Float) {
+            val inset = side * .06f
+            val labelArea = RectF(inset, inset, side - inset, side * .70f)
+            val labelPath = Path().apply {
+                addRoundRect(labelArea, side * .025f, side * .025f, Path.Direction.CW)
+            }
+            drawClippedContent(canvas, labelPath, side, offsetX, offsetY, rotateCover = false)
+            strokePath(canvas, labelPath, side)
+            paint.color = Color.argb(235, 24, 25, 27)
+            canvas.drawRoundRect(RectF(side * .10f, side * .62f, side * .90f, side * .90f),
+                side * .03f, side * .03f, paint)
+            paint.color = Color.argb(255, 12, 12, 14)
+            canvas.drawRoundRect(RectF(side * .16f, side * .66f, side * .84f, side * .82f),
+                side * .02f, side * .02f, paint)
+            paint.color = Color.argb(120, 200, 200, 200)
+            canvas.drawRect(side * .34f, side * .737f, side * .66f, side * .749f, paint)
+            drawReel(canvas, side * .34f, side * .74f, side * .062f, spokes = 4)
+            drawReel(canvas, side * .66f, side * .74f, side * .062f, spokes = 4)
+            paint.color = Color.argb(140, 180, 180, 180)
+            for (point in listOf(.13f to .65f, .87f to .65f, .13f to .87f, .87f to .87f)) {
+                canvas.drawCircle(side * point.first, side * point.second, side * .011f, paint)
+            }
+        }
+
+        /** 盘带机：外露的两个大卷轴，带旋转辐条与连接磁带。 */
+        private fun drawReelDeck(canvas: Canvas, side: Float, offsetX: Float, offsetY: Float) {
+            val inset = side * .06f
+            val coverArea = RectF(inset, inset, side - inset, side * .50f)
+            val coverPath = Path().apply {
+                addRoundRect(coverArea, side * .025f, side * .025f, Path.Direction.CW)
+            }
+            drawClippedContent(canvas, coverPath, side, offsetX, offsetY, rotateCover = false)
+            strokePath(canvas, coverPath, side)
+            paint.color = Color.argb(235, 20, 22, 26)
+            canvas.drawRoundRect(RectF(side * .04f, side * .56f, side * .96f, side * .92f),
+                side * .03f, side * .03f, paint)
+            paint.color = Color.argb(120, 200, 200, 200)
+            canvas.drawRect(side * .28f, side * .795f, side * .72f, side * .807f, paint)
+            drawReel(canvas, side * .28f, side * .64f, side * .145f, spokes = 6)
+            drawReel(canvas, side * .72f, side * .64f, side * .145f, spokes = 6)
+        }
+
+        private fun drawReel(canvas: Canvas, cx: Float, cy: Float, radius: Float, spokes: Int) {
+            paint.style = Paint.Style.FILL
+            paint.color = Color.LTGRAY
+            canvas.drawCircle(cx, cy, radius, paint)
+            paint.color = 0xff282828.toInt()
+            canvas.drawCircle(cx, cy, radius * .74f, paint)
+            canvas.save()
+            canvas.rotate(spinAngle, cx, cy)
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = radius * .13f
+            paint.color = Color.LTGRAY
+            for (index in 0 until spokes) {
+                canvas.drawLine(cx - radius * .55f, cy, cx + radius * .55f, cy, paint)
+                canvas.rotate(360f / spokes, cx, cy)
             }
             canvas.restore()
+            paint.style = Paint.Style.FILL
+            paint.color = Color.LTGRAY
+            canvas.drawCircle(cx, cy, radius * .20f, paint)
+            paint.color = 0xff282828.toInt()
+            canvas.drawCircle(cx, cy, radius * .08f, paint)
+        }
+
+        private fun drawPolaroid(canvas: Canvas, side: Float, offsetX: Float, offsetY: Float) {
+            val inset = side * .09f
+            paint.color = Color.argb(240, 250, 250, 250)
+            canvas.drawRoundRect(RectF(inset * .55f, inset * .55f, side - inset * .55f,
+                side - inset * .55f), side * .025f, side * .025f, paint)
+            val area = RectF(inset, inset, side - inset, side * .78f)
+            val path = Path().apply {
+                addRoundRect(area, side * .02f, side * .02f, Path.Direction.CW)
+            }
+            drawClippedContent(canvas, path, side, offsetX, offsetY, rotateCover = false)
+            strokePath(canvas, path, side)
+        }
+
+        private fun drawSleeve(canvas: Canvas, side: Float, offsetX: Float, offsetY: Float) {
+            val inset = side * .09f
+            val area = RectF(inset, inset, side - inset, side - inset)
+            val path = Path().apply {
+                addRoundRect(area, side * .025f, side * .025f, Path.Direction.CW)
+            }
+            drawClippedContent(canvas, path, side, offsetX, offsetY, rotateCover = false)
+            strokePath(canvas, path, side)
+            paint.color = Color.argb(180, 250, 250, 250)
+            canvas.drawRect(0f, side * .88f, side, side, paint)
+        }
+
+        /** 胶片：黑边胶卷，上下两排齿孔，封面位于中部画格。 */
+        private fun drawFilm(canvas: Canvas, side: Float, offsetX: Float, offsetY: Float) {
+            val margin = side * .045f
+            paint.color = Color.argb(235, 18, 18, 20)
+            canvas.drawRoundRect(RectF(margin, margin, side - margin, side - margin),
+                side * .02f, side * .02f, paint)
+            val area = RectF(margin, side * .16f, side - margin, side * .84f)
+            val path = Path().apply {
+                addRoundRect(area, side * .012f, side * .012f, Path.Direction.CW)
+            }
+            drawClippedContent(canvas, path, side, offsetX, offsetY, rotateCover = false)
+            val hole = side * .045f
+            val step = (side * .80f) / (FILM_HOLES - 1)
+            paint.color = Color.argb(235, 235, 235, 235)
+            for (index in 0 until FILM_HOLES) {
+                val x = side * .10f + step * index - hole / 2f
+                canvas.drawRoundRect(RectF(x, side * .0775f, x + hole, side * .1225f),
+                    hole * .2f, hole * .2f, paint)
+                canvas.drawRoundRect(RectF(x, side * .8775f, x + hole, side * .9225f),
+                    hole * .2f, hole * .2f, paint)
+            }
+        }
+
+        private fun drawHexagon(canvas: Canvas, side: Float, offsetX: Float, offsetY: Float) {
+            val radius = side / 2f - side * .04f
+            val center = side / 2f
+            val path = Path().apply {
+                for (index in 0..6) {
+                    val angle = Math.toRadians(-90.0 + index * 60.0)
+                    val x = center + (radius * Math.cos(angle)).toFloat()
+                    val y = center + (radius * Math.sin(angle)).toFloat()
+                    if (index == 0) moveTo(x, y) else lineTo(x, y)
+                }
+                close()
+            }
+            drawClippedContent(canvas, path, side, offsetX, offsetY, rotateCover = false)
+            strokePath(canvas, path, side)
+        }
+
+        companion object {
+            const val ARTWORK_STYLE_COUNT = 9
+            private const val SPIN_PERIOD_MS = 14_000L
+            private const val FILM_HOLES = 8
+            private val SPINNING_STYLES = setOf(1, 2, 3, 4)
         }
     }
 

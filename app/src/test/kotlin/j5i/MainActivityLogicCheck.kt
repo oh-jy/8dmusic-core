@@ -100,8 +100,8 @@ class MainActivityLogicCheck {
         check(matchingPresetOrDefault(custom.copy(period = 99.0), listOf(custom)) == DEFAULT_SPACE_PRESET)
 
         val options = interleavedPitchOptions(PITCH_PRESETS)
-        check(options.take(4).map { it.semi } == listOf(0.0, 0.0, -1.0, 1.0))
-        check(options.filter { it.semi == 0.0 }.size == 2)
+        check(options.take(3).map { it.semi } == listOf(0.0, -1.0, 1.0))
+        check(options.count { it.semi == 0.0 } == 1)
         check(options.filter { it.semi < 0.0 }.map { it.semi } == (-1 downTo -12).map { it.toDouble() })
         check(options.filter { it.semi > 0.0 }.map { it.semi } == (1..12).map { it.toDouble() })
         check(options.count { it.semi != 0.0 } == PITCH_PRESETS.size - 1)

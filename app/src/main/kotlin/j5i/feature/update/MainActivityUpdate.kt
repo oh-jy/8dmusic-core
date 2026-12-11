@@ -6,6 +6,7 @@ import j5i.spatial8d.feature.video.*
 import j5i.spatial8d.feature.cache.*
 import j5i.spatial8d.MainActivity
 import j5i.spatial8d.BuildConfig
+import j5i.spatial8d.audio.AudioModelPackage
 import android.content.Intent
 import android.content.Context
 import android.net.ConnectivityManager
@@ -29,7 +30,6 @@ import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 internal const val UPDATE_URL = "https://api.github.com/repos/oh-jy/8dmusic-core/releases/latest"
-private const val BETA_UPDATE_URL = "https://api.github.com/repos/oh-jy/8dmusic-core/releases/tags/beta-latest"
 private const val MAX_APK_BYTES = 300L * 1024 * 1024
 private const val UPDATE_LATEST_VERSION = "updateLatestVersion"
 private val updateClient = OkHttpClient.Builder().connectTimeout(8, TimeUnit.SECONDS)
@@ -83,13 +83,72 @@ internal fun updateDownloadSources(apkUrl: String): List<String> {
     return listOf(apkUrl, "https://ghfast.top/$apkUrl", "https://gh-proxy.com/$apkUrl")
 }
 
+internal fun releaseModelAsset(json: String, assetName: String): ReleaseAsset? {
+    require(assetName in setOf(AudioModelPackage.SEPARATION_ASSET, AudioModelPackage.ASR_ASSET))
+    val release = JSONObject(json)
+    require(!release.optBoolean("prerelease") && !release.optBoolean("draft")) { "update.error.release_type" }
+    val asset = parseReleaseAssets(json).singleOrNull { it.name == assetName } ?: return null
+    updateDownloadSources(asset.url)
+    require(java.net.URI(asset.url).path.substringAfterLast('/') == assetName) { "update.error.url" }
+    return asset
+}
+
+internal fun downloadReleaseModel(context: Context, assetName: String, active: () -> Boolean,
+    progress: (Int) -> Unit, load: (File) -> Unit) {
+    val client = updateClient.newBuilder().followSslRedirects(false).build()
+    val asset = client.newCall(Request.Builder().url(UPDATE_URL).build()).execute().use { response ->
+        require(response.isSuccessful) { "GitHub Release HTTP ${response.code}" }
+        releaseModelAsset(requireNotNull(response.body).string(), assetName)
+            ?: error(j5i.spatial8d.ui.AppLanguage.text(context, "model.remote_missing"))
+    }
+    val sources = updateDownloadSources(asset.url)
+    val expectedHash = requireNotNull(asset.sha256)
+    val limit = AudioModelPackage.MODEL_LIMIT + 1024 * 1024
+    val staged = File.createTempFile("audio-model-", ".zip", context.cacheDir)
+    try {
+        var failure: Exception? = null
+        for (source in sources) {
+            check(active()) { "Cancelled" }
+            try {
+                progress(0)
+                client.newCall(Request.Builder().url(source).build()).execute().use { response ->
+                    require(response.isSuccessful) { "Model download HTTP ${response.code}" }
+                    val body = requireNotNull(response.body)
+                    val size = body.contentLength()
+                    require(size <= limit) { "Model package is too large" }
+                    body.byteStream().use { input ->
+                        staged.outputStream().buffered().use { output ->
+                            val buffer = ByteArray(65536)
+                            var total = 0L
+                            while (true) {
+                                check(active()) { "Cancelled" }
+                                val count = input.read(buffer)
+                                if (count < 0) break
+                                total += count
+                                require(total <= limit) { "Model package is too large" }
+                                output.write(buffer, 0, count)
+                                if (size > 0) progress((total * 90 / size).toInt().coerceAtMost(90))
+                            }
+                        }
+                    }
+                }
+                AudioModelPackage.verify(staged, expectedHash, active)
+                failure = null
+                break
+            } catch (error: Exception) { failure = error }
+        }
+        failure?.let { throw it }
+        check(active()) { "Cancelled" }
+        load(staged)
+    } finally { staged.delete() }
+}
+
 internal fun parseAppRelease(json: String, withAsr: Boolean): AppRelease {
     val release = JSONObject(json)
     val versionPattern = Regex("(?:^|[^0-9])(\\d+\\.\\d+\\.\\d+)$")
     val tag = release.getString("tag_name")
-    require(tag != "beta-latest" || release.optBoolean("prerelease")) { "update.error.beta" }
-    val versionSource = if (tag == "beta-latest") release.optString("name") else tag
-    val version = versionPattern.find(versionSource)?.groupValues?.get(1) ?: error("update.error.release_version")
+    require(!release.optBoolean("prerelease") && !release.optBoolean("draft")) { "update.error.release_type" }
+    val version = versionPattern.find(tag)?.groupValues?.get(1) ?: error("update.error.release_version")
     val assetName = if (withAsr) "app-release-asr.apk" else "app-release-no-asr.apk"
     val assets = release.getJSONArray("assets")
     for (index in 0 until assets.length()) {
@@ -119,8 +178,6 @@ internal fun MainActivity.hasAvailableUpdate(): Boolean = preferences.getString(
     ?.let { runCatching { isNewerRelease(it, BuildConfig.VERSION_NAME) }.getOrDefault(false) } == true
 
 internal fun MainActivity.showUpdateManager() = checkAppUpdate()
-
-internal fun MainActivity.updateChannel(): String = preferences.getString("updateChannel", "stable") ?: "stable"
 
 private fun MainActivity.updateError(error: Throwable, fallback: String): String =
     error.message?.let { if (it.startsWith("update.error.")) t(it) else it } ?: fallback
@@ -189,7 +246,6 @@ internal fun MainActivity.checkAppUpdate(automatic: Boolean = false) {
         if (!automatic) showUpdateMessage(t("update.check"), t("update.busy"))
         return
     }
-    val channel = updateChannel()
     val wifi = activeWifi()
     var status: TextView? = null
     val dialog = if (automatic) null else ThemeUi.showSheet(this, palette, t("update.check"), compactPicker = true) {
@@ -200,17 +256,17 @@ internal fun MainActivity.checkAppUpdate(automatic: Boolean = false) {
     thread(name = "update-check") {
         val result = runCatching {
             val client = if (wifi == null) updateClient else clientForWifi(wifi)
-            client.newCall(Request.Builder().url(if (channel == "beta") BETA_UPDATE_URL else UPDATE_URL).header("Accept", "application/vnd.github+json")
+            client.newCall(Request.Builder().url(UPDATE_URL).header("Accept", "application/vnd.github+json")
                 .header("User-Agent", "8dmusic-android").build()).execute().use { response ->
                 check(response.isSuccessful) { t("update.github").format(response.code) }
-                val release = parseAppRelease(response.body?.string() ?: error(t("update.empty")), BuildConfig.WITH_ASR)
+                val release = parseAppRelease(response.body?.string() ?: error(t("update.empty")), false)
                 val file = if (release.sha256 != null) updateCacheFile(release) else null
                 release to file?.takeIf { validUpdateCache(it, release.sha256!!) }
             }
         }
         runOnUiThread {
             updateBusy.set(false)
-            if (isFinishing || isDestroyed || updateChannel() != channel || (automatic && !pageActive) || (!automatic && dialog?.isShowing != true)) return@runOnUiThread
+            if (isFinishing || isDestroyed || (automatic && !pageActive) || (!automatic && dialog?.isShowing != true)) return@runOnUiThread
             result.fold(onSuccess = { (release, cached) ->
                 dialog?.dismiss()
                 preferences.edit().putString(UPDATE_LATEST_VERSION, release.version).apply()
@@ -222,12 +278,12 @@ internal fun MainActivity.checkAppUpdate(automatic: Boolean = false) {
                     recordUpdateCheck()
                     offerInstall(cached, release)
                 } else if (newer.getOrDefault(false) && release.apkUrl != null && currentWifi != null) {
-                    downloadAppUpdate(release, silent = true, wifi = currentWifi, channel = channel, automatic = automatic)
+                    downloadAppUpdate(release, silent = true, wifi = currentWifi, automatic = automatic)
                 } else {
                     recordUpdateCheck()
                     if (!automatic || newer.getOrDefault(false)) showRelease(release, newer.getOrDefault(false))
                 }
-            }, onFailure = { status?.text = if (channel == "beta" && it.message?.contains("404") == true) t("update.beta.unpublished") else t("update.check_failed.detail").format(updateError(it, t("update.network"))) })
+            }, onFailure = { status?.text = t("update.check_failed.detail").format(updateError(it, t("update.network"))) })
         }
     }
 }
@@ -258,7 +314,7 @@ private fun MainActivity.showRelease(release: AppRelease, newer: Boolean) {
 }
 
 private fun MainActivity.downloadAppUpdate(release: AppRelease, silent: Boolean = false, wifi: Network? = null,
-    channel: String = updateChannel(), automatic: Boolean = false) {
+    automatic: Boolean = false) {
     if (!updateBusy.compareAndSet(false, true)) return
     val directory = File(cacheDir, "updates").apply { mkdirs() }
     val file = updateCacheFile(release)
@@ -330,7 +386,7 @@ private fun MainActivity.downloadAppUpdate(release: AppRelease, silent: Boolean 
         }
         runOnUiThread {
             updateBusy.set(false)
-            if (isFinishing || isDestroyed || updateChannel() != channel || (automatic && !pageActive)) {
+            if (isFinishing || isDestroyed || (automatic && !pageActive)) {
                 partial.delete()
                 return@runOnUiThread
             }

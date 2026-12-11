@@ -43,6 +43,12 @@ internal data class ImportPreviewCard(val name: String, val summary: String, val
 
 internal enum class OnlineResourceFilter { ALL, NON_V, MV }
 
+internal fun onlinePluginIsPlayable(id: String, capabilities: Collection<String>): Boolean = when (id) {
+    "platform.bilibili", "platform.netease", "platform.qq", "platform.kugou", "platform.fivesing" -> true
+    "platform.kuwo" -> "resolve" in capabilities
+    else -> false
+}
+
 internal fun onlinePluginTrackMatchesFilter(sourceId: String, track: org.json.JSONObject, filter: OnlineResourceFilter): Boolean {
     val hasVideo = track.optString("mvUrl").isNotBlank() || sourceId == "platform.bilibili"
     return when (filter) {
@@ -410,9 +416,9 @@ internal fun MainActivity.populateSourceSheet(body: LinearLayout, online: Boolea
     catch (e: Exception) { toast("${t("source.read_failed")}: ${errorDetail(e)}"); return }
     val plugins = try { pluginStore.list().filter { it.enabled && it.descriptor.id != "platform.guangbomi" && (if (online) "search" else "live") in it.descriptor.capabilities } }
         catch (e: Exception) { toast("${t("plugin.read_failed")}: ${errorDetail(e)}"); return }
-    val playableProviders = setOf("platform.bilibili", "platform.netease", "platform.qq", "platform.kugou", "platform.fivesing")
-    if (online) plugins.filterNot { it.descriptor.id in playableProviders }.forEach { pluginStore.setEnabled(it.descriptor.id, false) }
-    val visiblePlugins = if (online) plugins.filter { it.descriptor.id in playableProviders } else plugins
+    if (online) plugins.filterNot { onlinePluginIsPlayable(it.descriptor.id, it.descriptor.capabilities) }
+        .forEach { pluginStore.setEnabled(it.descriptor.id, false) }
+    val visiblePlugins = if (online) plugins.filter { onlinePluginIsPlayable(it.descriptor.id, it.descriptor.capabilities) } else plugins
     fun compactButton(label: String, selected: Boolean = false, action: () -> Unit) =
         ThemeUi.button(this, palette, label, if (selected) ThemeUi.ROLE_ACCENT else ThemeUi.ROLE_TEXT, 30f).apply {
             textSize = 10f

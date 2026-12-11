@@ -32,7 +32,6 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.Volatile
 import kotlin.math.min
-import kotlin.math.pow
 import kotlin.math.roundToInt
 
 /**
@@ -60,12 +59,9 @@ class SpatialPlayer(context: Context) {
                 semi = value.semi.coerceIn(-12.0, 12.0).roundToInt().toDouble(), denoise = value.denoiseLevel,
                 clarity = value.clarityLevel)
             if (field == next) return
-            val changed = field.active != next.active || field.denoise != next.denoise
-            val clarityChanged = field.clarity != next.clarity
+            val anchor = position
             field = next
-            applyPlaybackParams()
-            if (changed) invalidate(position)
-            else if (clarityChanged) scheduleParams()
+            invalidate(anchor)
         }
     var reverse = false
         set(value) {
@@ -154,8 +150,10 @@ class SpatialPlayer(context: Context) {
     private var playPos = 0
     // 已写入不等于已听到；进度、暂停和播完判定以 AudioTrack 播放头为准。
     private var headBase = 0
+    private var headSpeed = 1.0
+    private var headReverse = false
     private var pausedHead = 0
-    private var trackStarted = false
+    @Volatile private var trackStarted = false
     @Volatile private var outputThread: Thread? = null
     private var playedOnce = false
     private var endMarkerArmed = false
@@ -184,7 +182,7 @@ class SpatialPlayer(context: Context) {
     val position: Double
         get() {
             if (!paused && trackStarted) {
-                val heard = (headBase + (track?.playbackHeadPosition ?: 0)).toDouble() / sampleRate
+                val heard = sourceHead(track?.playbackHeadPosition ?: 0).toDouble() / sampleRate
                 // 切歌/换轨的瞬时旧播放头不能把时间钳到新曲末尾。
                 if (heard >= 0.0 && heard <= duration + 0.2) return heard
             }
@@ -231,7 +229,7 @@ class SpatialPlayer(context: Context) {
     fun play(): Boolean = synchronized(lock) {
         if (!prepared || !paused) return@synchronized prepared
         val source = decoded ?: return@synchronized false
-        if (isDecodeDone && playPos >= (duration * sampleRate).toInt()) {
+        if (isDecodeDone && (if (reverse) playPos <= 0 else playPos >= (duration * sampleRate).toInt())) {
             playPos = if (reverse) source.frames else source.retainedStartFrame()
             headBase = playPos
         }
@@ -256,7 +254,7 @@ class SpatialPlayer(context: Context) {
         if (paused) return@synchronized
         val heard = if (trackStarted) synchronized(trackLock) {
             // 先取硬件播放头再 pause；pause 后部分 ROM 会立即把 head 清零。
-            headBase + (track?.playbackHeadPosition ?: 0)
+            sourceHead(track?.playbackHeadPosition ?: 0)
         } else playPos
         if (heard > 0 || playPos <= 0) pausedHead = heard
         paused = true
@@ -395,15 +393,7 @@ class SpatialPlayer(context: Context) {
     private fun applyPlaybackParams() {
         // 某些机型在暂停状态设置 PlaybackParams 会意外起播，恢复时再统一应用。
         if (paused || !trackStarted) return
-        if (isDual) {
-            try { track?.playbackParams = PlaybackParams().setSpeed(1f).setPitch(1f) }
-            catch (e: Exception) { report("${t("audio.params.failed")}: ${e.message}") }
-            return
-        }
-        // speed 保持音高；磁带模式把速度叠加到音高；semi 再按十二平均律换算。
-        val pitch = ((if (transform.tape) transform.speed else 1.0) *
-            2.0.pow(transform.semi / 12.0)).coerceIn(0.5, 2.0)
-        try { track?.playbackParams = PlaybackParams().setSpeed(transform.speed.toFloat()).setPitch(pitch.toFloat()) }
+        try { track?.playbackParams = PlaybackParams().setSpeed(1f).setPitch(1f) }
         catch (e: Exception) { report("${t("audio.params.failed")}: ${e.message}") }
     }
 
@@ -434,6 +424,8 @@ class SpatialPlayer(context: Context) {
                 if (cache?.epoch != epoch && !resumeCache) {
                     closeCache()
                     cache = createCache(own, epoch) ?: run { Thread.sleep(6); continue }
+                    val created = cache ?: continue
+                    Thread({ prerollLoop(own, created) }, "spatial-preroll").start()
                     // 切换缓存只换数据源，不清空本代已经写入轨道的播放头。
                 }
                 val current = cache ?: break
@@ -467,32 +459,36 @@ class SpatialPlayer(context: Context) {
                 val gains = equalizerGains
                 softwareEqualizer.process(output, count, sampleRate, gains)
                 var written = 0
-                while (written < count * 4 && own == generation && !paused) {
+                while (written < count * 4 && own == generation && prepared) {
+                    if (paused) { Thread.sleep(12); continue }
                     val n = synchronized(trackLock) {
                         if (own != generation || track !== audio || paused) -1
                         else audio.write(output, written, count * 4 - written)
                     }
-                    if (n < 0 && (own != generation || track !== audio || paused)) break
+                    if (n < 0 && (own != generation || track !== audio)) break
+                    if (n < 0 && paused) continue
                     if (n < 0) error(t("audio.track.write").format(n))
                     written += n
+                    if (n == 0) Thread.sleep(4)
                 }
-                if (own != generation || paused) continue
+                if (own != generation || !prepared) continue
                 PerfTrace.interval("local.pcmGap")
                 PerfTrace.timed("local.onPcmNs") { onPcm?.invoke(output, count * 4) }
                 // 在最终 8D PCM 写出后 tee 一份，录音与耳机听到的效果完全一致。
                 recorder?.write(output, 0, count * 4)
                 current.consumed += count
-                playPos = if (reverse) (current.startFrame - current.consumed).coerceAtLeast(0)
-                    else current.startFrame + current.consumed
+                playPos = current.sourceFrame(current.consumed)
                 // 只能回收硬件播放头之前的 PCM；已写入但尚未听到的预滚仍可能用于轨道恢复。
                 if (!reverse) decoded?.releaseBefore(lastHeardFrame())
                 if (!reverse && right != null) right.releaseBefore((lastHeardFrame().toLong() * right.sampleRate / sampleRate).toInt())
                 // 先写入短预滚再 play，兼顾起播延迟和 AudioTrack 不欠载。
                 if (!trackStarted && current.consumed >= min(START_FRAMES, current.produced.get())) {
-                    trackStarted = true
                     // AudioTrack 从首次 play 才计数；此前预写帧已经进入轨道，不能漏算播放头。
                     // 预写帧仍包含在 playbackHeadPosition 中，不能重复计入。
                     headBase = current.startFrame
+                    headSpeed = current.speed
+                    headReverse = current.reversed
+                    trackStarted = true
                     applyPlaybackParams()
                     synchronized(trackLock) {
                         if (own == generation && track === audio && !paused) audio.play()
@@ -521,7 +517,7 @@ class SpatialPlayer(context: Context) {
         // 已写但未听到的 PCM 必须丢弃，不能把写入进度冒充听到位置。
         synchronized(lock) {
             if (own != generation || track !== audio || paused) return
-            val heard = synchronized(trackLock) { headBase + audio.playbackHeadPosition }
+            val heard = synchronized(trackLock) { sourceHead(audio.playbackHeadPosition) }
                 .coerceIn(0, (duration * sampleRate).toInt())
             generation++
             cacheEpoch.incrementAndGet()
@@ -545,27 +541,28 @@ class SpatialPlayer(context: Context) {
         val source = decoded ?: return null
         val start = cacheStart.get().toInt().coerceIn(0, if (isDual) (duration * sampleRate).toInt() else source.frames)
         if (isDual) {
-            val result = RenderCache(epoch, start, 0L)
-            Thread({ prerollLoop(own, result) }, "dual-preroll").start()
-            return result
+            return RenderCache(epoch, start, 0L)
         }
         if ((!reverse && start >= source.frames || reverse && start <= 0) && !source.decodeDone) return null
         val p = preset
         val native = NativeSpatialPlayer.create(sampleRate.toDouble(), p.raw, p.period, p.elev,
             p.depth, p.phase, p.direction, p.width, p.room, p.rt60, p.wet, transform.denoiseLevel, transform.clarityLevel, p.trajectory, p.sourceDistance)
         if (native == 0L) return null
-        val result = RenderCache(epoch, start, native)
-        Thread({ prerollLoop(own, result) }, "spatial-preroll").start()
-        return result
+        return RenderCache(epoch, start, native, speed = transform.speed, reversed = reverse,
+            pitch = transform)
     }
 
     private fun prerollLoop(own: Int, current: RenderCache) {
         Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
         val dualBalancer = DualVolumeBalancer(sampleRate)
+        var pitchHandle = 0L
+        var inputFrames = 0
         try {
+            if (current.native != 0L) pitchHandle = NativePreprocess.create(sampleRate,
+                current.pitch.speed, current.pitch.semi, current.pitch.tape)
             while (own == generation && cache === current && !current.done.get()) {
                 val source = decoded ?: break
-                val start = current.startFrame + if (reverse) -current.produced.get() else current.produced.get()
+                val start = current.startFrame + if (current.reversed) -inputFrames else inputFrames
                 val right = dualRight
                 if (right != null) {
                     val end = maxOf(source.frames.toLong() * sampleRate / source.sampleRate,
@@ -582,16 +579,26 @@ class SpatialPlayer(context: Context) {
                     dualBalancer.process(rendered, start, count, min(leftEnd, rightEnd))
                     while (own == generation && cache === current && !current.write(rendered)) Thread.sleep(8)
                     if (own != generation || cache !== current) break
+                    inputFrames += count
                     val lead = current.produced.get() - current.consumed
                     if (lead > sampleRate * PREROLL_SECONDS) Thread.sleep((count * 800L / sampleRate).coerceIn(8, 250))
                     continue
                 }
-                if ((!reverse && start >= source.frames) || (reverse && start <= 0)) {
-                    if (source.decodeDone) current.finish() else Thread.sleep(8)
+                if ((!current.reversed && start >= source.frames) || (current.reversed && start <= 0)) {
+                    if (source.decodeDone) {
+                        val tail = NativePreprocess.process(pitchHandle, ByteArray(0), 4, 2, false, 0, true)
+                        if (tail.isNotEmpty()) {
+                            val rendered = current.render { NativeSpatialPlayer.render(current.native, tail,
+                                4, 2, false, 0, tail.size / 4, false, source.frames.toLong(),
+                                (current.startFrame / current.speed).toLong(), current.produced.get()) }
+                            while (own == generation && cache === current && !current.write(rendered)) Thread.sleep(8)
+                        }
+                        current.finish()
+                    } else Thread.sleep(8)
                     continue
                 }
-                val count = min(CHUNK, if (reverse) start else source.frames - start)
-                val input = source.copyFrames(start, count)
+                val count = min(CHUNK, if (current.reversed) start else source.frames - start)
+                val input = source.copyFrames(if (current.reversed) start - count else start, count)
                 if (input == null) {
                     // 固定窗口不保留旧 PCM；本地歌曲由 Service 从目标时间重新建解码器。
                     onSeekOutsideWindow?.invoke(current.startFrame.toDouble() / sampleRate)
@@ -599,13 +606,24 @@ class SpatialPlayer(context: Context) {
                     current.finish()
                     break
                 }
-                val rendered = current.render {
-                    // 每块使用稳定快照：解码扩容后仍读取新 PCM，不持有旧数组。
-                    NativeSpatialPlayer.render(current.native, input,
-                        source.bytesPerFrame, source.channels, source.floatingPoint, 0, count, reverse,
-                        source.frames.toLong(), current.startFrame.toLong(), current.produced.get())
+                if (current.reversed) {
+                    val stride = source.bytesPerFrame
+                    for (frame in 0 until count / 2) for (byte in 0 until stride) {
+                        val left = frame * stride + byte
+                        val right = (count - 1 - frame) * stride + byte
+                        val saved = input[left]; input[left] = input[right]; input[right] = saved
+                    }
                 }
-                if (!current.write(rendered)) { Thread.sleep(8); continue }
+                val shifted = NativePreprocess.process(pitchHandle, input, source.bytesPerFrame,
+                    source.channels, source.floatingPoint, count, false)
+                inputFrames += count
+                if (shifted.isEmpty()) continue
+                val rendered = current.render {
+                    NativeSpatialPlayer.render(current.native, shifted,
+                        4, 2, false, 0, shifted.size / 4, false,
+                        source.frames.toLong(), (current.startFrame / current.speed).toLong(), current.produced.get())
+                }
+                while (own == generation && cache === current && !current.write(rendered)) Thread.sleep(8)
                 val lead = current.produced.get() - current.consumed
                 // 保持约 8 秒预滚；环形缓存写满后由背压暂停渲染。
                 if (lead > sampleRate * PREROLL_SECONDS) Thread.sleep((count * 800L / sampleRate).coerceIn(8, 250))
@@ -613,6 +631,7 @@ class SpatialPlayer(context: Context) {
         } catch (e: Exception) {
             if (own == generation) report("${t("audio.render.background_failed")}: ${e.message}")
         } finally {
+            if (pitchHandle != 0L) NativePreprocess.release(pitchHandle)
             current.writerFinished()
         }
     }
@@ -621,24 +640,22 @@ class SpatialPlayer(context: Context) {
         val source = decoded ?: return false
         val right = dualRight
         if (!source.decodeDone || right?.decodeDone == false) return false
-        val endFrames = if (right != null) maxOf(source.frames, (right.frames.toLong() * sampleRate / right.sampleRate).toInt()) else source.frames
-        if ((!reverse && current.startFrame + current.produced.get() < endFrames) ||
-            (reverse && current.startFrame - current.produced.get() > 0)) return false
+        if (!current.done.get() || current.consumed < current.produced.get()) return false
         if (own != generation) return true
         if (!trackStarted) return false
-        val marker = playPos
+        val marker = current.produced.get()
         if (marker <= 0) return false
         val audio = track ?: return false
         if (endMarkerArmed) {
             // 部分 ROM 在标记设置前已越过曲尾时不再回调，输出线程必须补检一次。
-            if (hasReachedEndMarker(trackStarted, marker, lastHeardFrame())) {
+            if (hasReachedEndMarker(trackStarted, marker, audio.playbackHeadPosition)) {
                 Log.i("8DEnd", "head reached end marker, completing generation=$own")
                 finishTrack(own)
                 return true
             }
             // 播放头与 marker 同时失效时不能永久卡住；只在所有 PCM 已写出后按真实时间兜底。
             if (drainStartedAt > 0 && endDrainTimedOut(SystemClock.elapsedRealtime() - drainStartedAt,
-                (marker - headBase).coerceAtLeast(0) * 1000L / sampleRate, transform.speed)) {
+                marker * 1000L / sampleRate, 1.0)) {
                 Log.i("8DEnd", "drain timeout, completing generation=$own")
                 finishTrack(own)
                 return true
@@ -656,7 +673,7 @@ class SpatialPlayer(context: Context) {
         }, main)
         audio.notificationMarkerPosition = marker
         drainStartedAt = SystemClock.elapsedRealtime()
-        if (hasReachedEndMarker(trackStarted, marker, lastHeardFrame())) {
+        if (hasReachedEndMarker(trackStarted, marker, audio.playbackHeadPosition)) {
             finishTrack(own)
             return true
         }
@@ -679,8 +696,11 @@ class SpatialPlayer(context: Context) {
         main.post { if (own == generation) onEnd?.invoke() }
     }
 
+    private fun sourceHead(outputFrames: Int) = (headBase +
+        (outputFrames * headSpeed).roundToInt() * (if (headReverse) -1 else 1)).coerceAtLeast(0)
+
     private fun lastHeardFrame() = if (trackStarted) synchronized(trackLock) {
-        headBase + (track?.playbackHeadPosition ?: 0)
+        sourceHead(track?.playbackHeadPosition ?: 0)
     } else playPos
 
     private fun audioIsStopped() = track?.playState == AudioTrack.PLAYSTATE_STOPPED
@@ -778,9 +798,8 @@ class SpatialPlayer(context: Context) {
                 Log.i("8DExport", "start speed=${tr.speed} semi=${tr.semi} tape=${tr.tape} " +
                     "sourceFrames=$frames sourceBytes=${pcm.size} bpf=$bpf channels=$channels sr=$sr")
                 if (tr.active) {
-                    // 实时变速交给 AudioTrack；导出则用同源 C++ 离线预处理写入新时长。
-                    pcm = NativePreprocess.run(pcm, bpf, channels, floating, frames.toLong(), tr.speed, tr.semi, tr.tape)
-                    bpf = 2; channels = 1; floating = false; frames = pcm.size / 2
+                    pcm = NativePreprocess.run(pcm, bpf, channels, floating, frames.toLong(), sr, tr.speed, tr.semi, tr.tape)
+                    bpf = 4; channels = 2; floating = false; frames = pcm.size / 4
                     Log.i("8DExport", "preprocessedFrames=$frames bytes=${pcm.size}")
                 }
                 onProgress(50)
@@ -869,7 +888,10 @@ class SpatialPlayer(context: Context) {
     }
 
     internal class RenderCache(val epoch: Long, @Volatile var startFrame: Int, val native: Long,
-        capacityBytes: Int = RENDER_CACHE_BYTES) {
+        capacityBytes: Int = RENDER_CACHE_BYTES, val speed: Double = 1.0,
+        val reversed: Boolean = false, val pitch: TransformParams = TransformParams()) {
+        fun sourceFrame(outputFrames: Int) = (startFrame + (outputFrames * speed).roundToInt() *
+            (if (reversed) -1 else 1)).coerceAtLeast(0)
         // produced/consumed 均以帧计，环形布局固定为 16bit 立体声交错。
         private var buffer: ByteArray? = ByteArray(capacityBytes / 4 * 4)
         private var readPosition = 0

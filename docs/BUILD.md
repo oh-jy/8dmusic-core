@@ -19,6 +19,8 @@
 .\build.ps1 -Configuration Release -Install # 构建后同签名覆盖安装，保留应用数据
 ```
 
+`build.ps1` 会检查 `app/src/main/cpp/`、`native/` 和 `build-native.ps1` 的更新时间；原生库缺失或源码更新时自动使用 NDK 27.2 重建 JNI，再执行 Gradle。单独调用 Gradle 不包含此原生检查。
+
 增量构建复用项目缓存和全局依赖缓存。需要附加 Gradle 参数时直接放在命令末尾，例如：
 
 ```powershell
@@ -29,13 +31,21 @@
 
 ## GitHub Release
 
-每次发布完整功能版都必须上传以下三个附件，FM 与 Provider 未变更时复用已验证的版本：
+每次发布完整功能版都必须上传以下五个附件，FM、Provider 与模型未变更时复用已验证的版本。
 
 - `app-release-no-asr.apk`：本次签名 Release APK，来自 `build/outputs/apk/release/app-release.apk`。
 - `all-fm-base64.txt`：全量 FM 导入配置。
 - `all-platforms-provider.jar`：签名的聚合 Provider。
+- `separation-model.zip`，离线人声/伴奏分离模型与许可。
+- `asr-model.zip`，中文流式 ASR 模型、词表、分词器与许可。
 
-三个附件统一整理到 `build/deliveries/`。先提交并推送源码，完整功能版沿用 `mainv2-v<versionName>` 标签；Release 标签必须指向本次提交。发布后通过 GitHub API 核对附件名称、大小和 SHA-256，不能只更新 APK 而遗漏 FM 或 Provider。默认包不包含离线 ASR；只有明确要求时额外发布 ASR 包。
+五个附件统一整理到 `build/deliveries/`。先提交并推送源码，完整功能版沿用 `mainv2-v<versionName>` 标签，Release 标签必须指向本次提交。发布后执行下列校验，核对五个附件的名称、大小和 GitHub SHA-256。
+
+```powershell
+./tools/verify-release.ps1 -Tag mainv2-v3.8.1 -Directory build/deliveries
+```
+
+主 APK 含分离和 ASR 的推理库，所有模型权重均为独立资源。`app-release-no-asr.apk` 保留现有更新协议的文件名。模型通过设置页下载或本地导入，停用会保留已安装模型。模型包的构建、来源和许可证见 [音频功能说明](audio-practice.md)。
 
 ## 清理后完整重建
 

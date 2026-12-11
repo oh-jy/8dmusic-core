@@ -20,9 +20,6 @@ import j5i.spatial8d.ui.LyricsView
 import j5i.spatial8d.ui.VisualizerView
 import j5i.spatial8d.ui.VisualCreative
 import j5i.spatial8d.core.SLIDERS
-import j5i.spatial8d.core.SPACE_PRESETS
-import j5i.spatial8d.core.SELECTABLE_SPACE_PRESETS
-import j5i.spatial8d.core.PitchPreset
 import j5i.spatial8d.core.PITCH_PRESETS
 import j5i.spatial8d.core.clampSlider
 import j5i.spatial8d.core.formatValue
@@ -108,36 +105,6 @@ internal fun MainActivity.sliderTicks(slider: SeekBar, fractions: List<Float>, l
 
 internal fun MainActivity.spaceSettingsCard(): LinearLayout {
         val card = card {
-            val header = FrameLayout(this@spaceSettingsCard).apply {
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ThemeUi.dp(this@spaceSettingsCard, 40f))
-            }
-            presetPicker = ThemeUi.text(this@spaceSettingsCard, preset.name, 12f, palette, role = ThemeUi.ROLE_CONTROL).apply {
-                ThemeUi.hideOverflow(this)
-                gravity = Gravity.CENTER
-                setPadding(ThemeUi.dp(this@spaceSettingsCard, 24f), 0, ThemeUi.dp(this@spaceSettingsCard, 24f), 0)
-                layoutParams = FrameLayout.LayoutParams(-1, -1)
-                setOnClickListener {
-                    // 快速选择只调整展示顺序，保持内置和自定义预设原值不变。
-                    val pinned = listOfNotNull(SELECTABLE_SPACE_PRESETS.firstOrNull { it.raw },
-                        SELECTABLE_SPACE_PRESETS.firstOrNull { !it.raw })
-                    val all = pinned + (SELECTABLE_SPACE_PRESETS + customPresets).filter { it !in pinned }
-                        .sortedWith(compareBy({ it.room }, { it.name }))
-                    pickOption(t("space.choose"), all.map { item ->
-                        val index = SPACE_PRESETS.indexOfFirst { it.name == item.name }
-                        val name = if (index >= 0) AppLanguage.preset(this@spaceSettingsCard, index) else displayPresetName(item.name)
-                        val path = if (item.raw) "" else " · " + t("trajectory." + listOf("orbit", "figure8", "vertical", "spiral", "wander")[item.trajectory.coerceIn(0, 4)])
-                        "$name$path · ${item.room.toInt()}${t("unit.meters")}" },
-                        all.indexOf(preset), twoColumns = true) {
-                        preset = all[it]; applyPreset()
-                    }
-                }
-            }
-            header.addView(presetPicker)
-            header.addView(ThemeUi.text(this@spaceSettingsCard, "▾", 10f, palette, role = ThemeUi.ROLE_SUB).apply {
-                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                gravity = Gravity.CENTER
-            }, FrameLayout.LayoutParams(ThemeUi.dp(this@spaceSettingsCard, 32f), -1, Gravity.END))
-            addView(header)
             presetNote = ThemeUi.text(this@spaceSettingsCard, preset.note, 12f, palette, role = ThemeUi.ROLE_SUB).apply {
                 setPadding(0, ThemeUi.dp(this@spaceSettingsCard, 5f), 0, 0)
             }
@@ -276,34 +243,7 @@ internal fun MainActivity.dirSegmented(): LinearLayout {
 
 internal fun MainActivity.transformCard(): LinearLayout {
         val card = card {
-            val header = FrameLayout(this@transformCard).apply {
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ThemeUi.dp(this@transformCard, 40f))
-            }
-            pitchPicker = ThemeUi.text(this@transformCard, t("original"), 12f, palette, role = ThemeUi.ROLE_CONTROL).apply {
-                gravity = Gravity.CENTER
-                ThemeUi.hideOverflow(this)
-                setPadding(ThemeUi.dp(this@transformCard, 24f), 0, ThemeUi.dp(this@transformCard, 24f), 0)
-                layoutParams = FrameLayout.LayoutParams(-1, -1)
-                setOnClickListener {
-                    val options = interleavedPitchOptions(PITCH_PRESETS)
-                    pickOption(t("pitch.choose"), options.map { formatPitchLabel(it.semi) },
-                        options.indexOfFirst { it.semi == transform.semi }, twoColumns = true) {
-                        transform = transform.copy(semi = options[it].semi); applyTransform(); refreshAll()
-                    }
-                }
-            }
-            header.addView(pitchPicker)
-            header.addView(ThemeUi.text(this@transformCard, "▾", 10f, palette, role = ThemeUi.ROLE_SUB).apply {
-                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                gravity = Gravity.CENTER
-            }, FrameLayout.LayoutParams(ThemeUi.dp(this@transformCard, 32f), -1, Gravity.END))
-            addView(header)
             transformBody = LinearLayout(this@transformCard).apply { orientation = LinearLayout.VERTICAL }
-            transformBody.addView(ThemeUi.divider(this@transformCard, palette).apply {
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ThemeUi.dp(this@transformCard, 1f)).apply {
-                    topMargin = ThemeUi.dp(this@transformCard, 8f); bottomMargin = ThemeUi.dp(this@transformCard, 8f)
-                }
-            })
             val pitchRow = ThemeUi.row(this@transformCard)
             pitchRow.addView(ThemeUi.text(this@transformCard, t("pitch"), 12f, palette).apply {
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
@@ -330,8 +270,6 @@ internal fun MainActivity.transformCard(): LinearLayout {
                     override fun onStartTrackingTouch(seekBar: SeekBar) { draggingControl = true }
                     override fun onStopTrackingTouch(seekBar: SeekBar) {
                         draggingControl = false
-                        if (isViewReady(this@transformCard::pitchPicker)) pitchPicker.text = pitchPickerLabel()
-                        refreshHomePickers()
                     }
                 })
             }
@@ -609,7 +547,7 @@ internal fun MainActivity.showVisualEffectPicker() {
                 }
             }, LinearLayout.LayoutParams(-2, ThemeUi.dp(this@showVisualEffectPicker, 36f)))
         })
-        lyricChoiceRow(this, "visual.lyrics.lines", lyricLineOptions.map { t(it.first) to it.second },
+        lyricChoiceRow(this, "visual.lyrics.lines", lyricLineOptions.filter { it.second != 0 }.map { t(it.first) to it.second },
             visualizerView.creative.lyricLines) { value ->
             visualizerView.setCreative(visualizerView.creative.copy(lyricLines = value))
         }

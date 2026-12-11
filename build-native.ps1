@@ -20,7 +20,7 @@ if ($LASTEXITCODE -ne 0) { throw 'LAME build failed' }
 
 $cpp = Get-ChildItem (Join-Path $PSScriptRoot 'app\src\main\cpp') -Filter '*.cpp' | ForEach-Object FullName
 & (Join-Path $bin 'clang++.exe') --target=aarch64-linux-android24 -O3 -fPIC -shared -std=c++17 `
-    -fuse-ld=lld $pageSize "-I$lame\include" @cpp "-L$output" -lmp3lame -llog `
+    -fuse-ld=lld $pageSize "-I$lame\include" "-I$PSScriptRoot\native" @cpp "-L$output" -lmp3lame -llog `
     -o (Join-Path $output 'libspatialmp3.so')
 if ($LASTEXITCODE -ne 0) { throw 'JNI build failed' }
 Copy-Item (Join-Path $ndk 'toolchains\llvm\prebuilt\windows-x86_64\sysroot\usr\lib\aarch64-linux-android\libc++_shared.so') $output -Force

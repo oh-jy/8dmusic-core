@@ -32,8 +32,10 @@ class LyricsFocusTest {
         assertEquals(listOf(5, 6), indices.filter { lyricRowVisible(it, 6, 3) })
     }
 
-    @Test fun allThreeLineModesSurviveConfigurationReload() {
-        listOf(1, 3, 0).forEach { mode ->
+    @Test fun visualizationDefaultsToThreeLinesAndMigratesAllLines() {
+        assertEquals(3, VisualCreative().lyricLines)
+        assertEquals(3, VisualCreative.decode(VisualCreative(lyricLines = 0).encode()).lyricLines)
+        listOf(1, 3).forEach { mode ->
             assertEquals(mode, VisualCreative.decode(VisualCreative(lyricLines = mode).encode()).lyricLines)
         }
     }

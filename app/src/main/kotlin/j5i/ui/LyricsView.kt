@@ -357,13 +357,14 @@ class LyricsView(context: Context) : FrameLayout(context) {
         this.positionMs = positionMs.coerceAtLeast(0)
         val lines = lyrics?.lines ?: return
         val index = lines.indexOfLast { it.timeMs <= this.positionMs }
-        if (index != activeIndex) {
+        val lineChanged = index != activeIndex
+        if (lineChanged) {
             activeIndex = index
             effectRestartMs = 0L
             applyColors()
         }
         focusAnimator?.cancel()
-        if (!force && this.positionMs > previous && this.positionMs - previous <= 500) {
+        if (!force && !lineChanged && this.positionMs > previous && this.positionMs - previous <= 500) {
             focusAnimator = ValueAnimator.ofFloat(focusPositionMs.toFloat(), this.positionMs.toFloat()).apply {
                 duration = 200
                 interpolator = android.view.animation.LinearInterpolator()
@@ -531,7 +532,6 @@ class LyricsView(context: Context) : FrameLayout(context) {
         renderer.layout(0, 0, row.width, row.height)
         val timing = lyricEffectTiming(line.timeMs, lines.getOrNull(index + 1)?.timeMs,
             focusPositionMs, effectRestartMs)
-        if (timing.elapsedMs == 0L) return false
         visualClock.consume()
         val save = canvas.save()
         canvas.translate(row.compoundPaddingLeft.toFloat(), row.extendedPaddingTop.toFloat())

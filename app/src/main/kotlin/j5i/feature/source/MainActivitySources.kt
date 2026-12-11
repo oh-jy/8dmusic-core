@@ -157,6 +157,7 @@ internal fun MainActivity.playRadio(station: RadioStation) {
         offlineAsrEnabled = false
         asrTranscript = ""
         if (offlineAsrLazy.isInitialized()) offlineAsr.stop()
+        syncOfflineAsr()
         val generation = ++radioGeneration
         currentStationId = station.id
         // 优先尝试 HLS；其余线路按原顺序回退。

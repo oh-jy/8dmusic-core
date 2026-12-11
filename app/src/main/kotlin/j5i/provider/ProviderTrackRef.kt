@@ -114,11 +114,12 @@ internal object ProviderTrackRef {
                 android.util.Log.w("8DProvider", "resolve failed source=$id track=$trackId auth=${if (credential.isEmpty()) "none" else "saved"}: ${e.message}")
                 throw e
             }
+            require(!response.optBoolean("preview") && !response.optBoolean("drm")) { "该来源只提供试听或受保护的音频" }
             val url = response.getString("url")
             val address = java.net.URI(url)
             android.util.Log.i("8DProvider", "audio address source=$id scheme=${address.scheme} hostValid=${address.host != null} port=${address.port} userInfo=${address.rawUserInfo != null} fragment=${address.rawFragment != null}")
             ProviderBrokerPolicy.validateUrl(url, entry.descriptor.domains, allowHttp = true)
-            android.util.Log.i("8DProvider", "resolved source=$id track=$trackId host=${java.net.URI(url).host}")
+            android.util.Log.i("8DProvider", "resolved source=$id track=$trackId host=${java.net.URI(url).host} format=${response.optString("format").take(16)} bitrate=${response.optLong("bitrate")} qualitySource=${response.optString("qualitySource").take(16)}")
             return item.copy(uri = url)
         }
         require(uri.host == "provider") { AppLanguage.text(context, "provider.error.track_type") }

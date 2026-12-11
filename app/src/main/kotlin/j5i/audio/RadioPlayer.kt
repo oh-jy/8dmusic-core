@@ -14,18 +14,13 @@ import com.j5i.spatial8d.HttpMediaDataSource
 import com.j5i.spatial8d.Mp3MediaDataSource
 import com.j5i.spatial8d.TsAdtsMediaDataSource
 import com.j5i.spatial8d.NativeSpatialPlayer
+import com.j5i.spatial8d.NativePreprocess
 import com.j5i.spatial8d.PcmWavRecorder
 import j5i.spatial8d.core.DEFAULT_SPACE_PRESET
-import j5i.spatial8d.core.SpaceEngine
 import j5i.spatial8d.core.SpacePreset
 import j5i.spatial8d.visual.PerfTrace
 import j5i.spatial8d.ui.AppLanguage
 import java.nio.ByteOrder
-import kotlin.math.abs
-import kotlin.math.exp
-import kotlin.math.max
-import kotlin.math.pow
-import kotlin.math.roundToInt
 
 /**
  * 电台复用本地播放器的 JNI 空间渲染器，但不保留整轨 PCM。
@@ -42,7 +37,6 @@ class RadioPlayer(private val context: android.content.Context, private val prob
     @Volatile var semi: Int = 0
         set(value) {
             field = value.coerceIn(-12, 12)
-            if (running && !paused) synchronized(trackLock) { track?.let(::applyPitch) }
         }
     var onReady: (() -> Unit)? = null
     var onEnd: (() -> Unit)? = null
@@ -71,24 +65,9 @@ class RadioPlayer(private val context: android.content.Context, private val prob
     private val softwareEqualizer = SoftwareEqualizer()
     internal fun setEqualizerGains(gains: IntArray) { equalizerGains = gains.copyOf(5) }
     private var recorder: PcmWavRecorder? = null
-    // FM 与 UTS 一样使用持续 SpaceEngine，而不是本地整轨渲染的淡出/输出限幅链。
-    private var engine: SpaceEngine? = null
-    private val mono = DoubleArray(CHUNK)
-    private val right = DoubleArray(CHUNK)
-    private val outL = DoubleArray(CHUNK)
-    private val outR = DoubleArray(CHUNK)
-    private val pcm = java.nio.ByteBuffer.allocate(CHUNK * 8).order(ByteOrder.LITTLE_ENDIAN)
-    private var hpCoef = 0.0
-    private var envAttack = 0.0
-    private var envRelease = 0.0
-    private var gainAttack = 0.0
-    private var gainRelease = 0.0
-    private var hpXL = 0.0
-    private var hpXR = 0.0
-    private var hpYL = 0.0
-    private var hpYR = 0.0
-    private var envelope = 0.0
-    private var noiseGain = 1.0
+    private var pitchHandle = 0L
+    private var pitchSemi = 0
+    private var pitchRate = 0
 
     fun load(url: String, providerSafe: Boolean = false, allowHttp: Boolean = false) {
         stop()
@@ -131,7 +110,10 @@ class RadioPlayer(private val context: android.content.Context, private val prob
         }
     }
     @Volatile var denoise = 65
-        set(value) { field = value.coerceIn(0, 100) }
+        set(value) {
+            val next = value.coerceIn(0, 100)
+            if (field != next) { field = next; resetRenderer() }
+        }
 
     fun play(): Boolean {
         if (!running) return false
@@ -160,7 +142,6 @@ class RadioPlayer(private val context: android.content.Context, private val prob
         source = null
         releaseTrack()
         resetRenderer()
-        resetNoiseReducer()
     }
 
     fun startRecording(path: String): Boolean {
@@ -188,6 +169,7 @@ class RadioPlayer(private val context: android.content.Context, private val prob
                     running = false
                     isLoading = false
                     releaseTrack()
+                    synchronized(rendererLock) { if (own == generation) resetRenderer() }
                     main.post { if (own == generation) onEnd?.invoke() }
                 }
                 return
@@ -198,6 +180,7 @@ class RadioPlayer(private val context: android.content.Context, private val prob
                     running = false
                     isLoading = false
                     releaseTrack()
+                    synchronized(rendererLock) { if (own == generation) resetRenderer() }
                     main.post { if (own == generation) onError?.invoke("${t("radio.connection.failed")}: ${e.message}") }
                     return
                 }
@@ -205,6 +188,7 @@ class RadioPlayer(private val context: android.content.Context, private val prob
                     running = false
                     isLoading = false
                     releaseTrack()
+                    synchronized(rendererLock) { if (own == generation) resetRenderer() }
                     main.post { if (own == generation) onError?.invoke("${t("radio.connection.lost")}: ${e.message}") }
                     return
                 }
@@ -275,8 +259,6 @@ class RadioPlayer(private val context: android.content.Context, private val prob
                     android.util.Log.i("8DRadio", "output format rate=$outputRate trackRate=$sampleRate channels=$channels raw=${preset.raw}")
                     if (outputRate != sampleRate) {
                         sampleRate = outputRate
-                        resetRenderer()
-                        resetNoiseReducer()
                         buildTrack(own)
                     }
                 } else if (output >= 0) {
@@ -348,8 +330,6 @@ class RadioPlayer(private val context: android.content.Context, private val prob
                         changed.getInteger(MediaFormat.KEY_PCM_ENCODING) == AudioFormat.ENCODING_PCM_FLOAT
                     if (outputRate != sampleRate) {
                         sampleRate = outputRate
-                        resetRenderer()
-                        resetNoiseReducer()
                         buildTrack(own)
                     }
                 } else if (output >= 0) {
@@ -410,6 +390,11 @@ class RadioPlayer(private val context: android.content.Context, private val prob
                     channels = changed.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
                     floating = changed.containsKey(MediaFormat.KEY_PCM_ENCODING) &&
                         changed.getInteger(MediaFormat.KEY_PCM_ENCODING) == AudioFormat.ENCODING_PCM_FLOAT
+                    val outputRate = changed.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                    if (outputRate != sampleRate) {
+                        sampleRate = outputRate
+                        buildTrack(own)
+                    }
                 } else if (output >= 0) {
                     val buffer = codec.getOutputBuffer(output)
                     if (buffer != null && info.size > 0) {
@@ -446,27 +431,38 @@ class RadioPlayer(private val context: android.content.Context, private val prob
             val frames = minOf(CHUNK, (pcm.size - offset) / bpf)
             val chunk = if (offset == 0 && frames * bpf == pcm.size) pcm else pcm.copyOfRange(offset, offset + frames * bpf)
             val output = synchronized(rendererLock) {
-                renderChunk(chunk, bpf, channels, floating, frames).also {
-                    softwareEqualizer.process(it, frames, sampleRate, equalizerGains)
+                if (pitchHandle == 0L || pitchSemi != semi || pitchRate != sampleRate) {
+                    if (pitchHandle != 0L) NativePreprocess.release(pitchHandle)
+                    pitchSemi = semi; pitchRate = sampleRate
+                    pitchHandle = NativePreprocess.create(sampleRate, 1.0, pitchSemi.toDouble(), false)
+                }
+                val shifted = NativePreprocess.process(pitchHandle, chunk, bpf, channels, floating, frames, false)
+                if (shifted.isEmpty()) shifted else renderChunk(shifted, 4, 2, false, shifted.size/4).also {
+                    softwareEqualizer.process(it, it.size/4, sampleRate, equalizerGains)
                 }
             }
+            offset += frames * bpf
+            if (output.isEmpty()) continue
             if (playedFrames == 0L) android.util.Log.i("8DRadio", "dsp first chunk frames=$frames")
             val audio = track ?: return
             var written = 0
-            while (written < output.size && own == generation && running && !paused) {
+            while (written < output.size && own == generation && running) {
+                if (paused) { Thread.sleep(15); continue }
                 val n = synchronized(trackLock) {
                     if (own != generation || track !== audio || !running || paused) -1
                     else audio.write(output, written, output.size - written)
                 }
-                if (n < 0 && (own != generation || track !== audio || !running || paused)) return
+                if (n < 0 && (own != generation || track !== audio || !running)) return
+                if (n < 0 && paused) continue
                 if (n < 0) error(t("audio.track.write").format(n))
                 written += n
+                if (n == 0) Thread.sleep(5)
             }
-            if (own != generation || !running || paused) return
+            if (own != generation || !running) return
             PerfTrace.interval("radio.pcmGap")
             PerfTrace.timed("radio.onPcmNs") { onPcm?.invoke(output, output.size) }
             recorder?.write(output, 0, output.size)
-            playedFrames += frames
+            playedFrames += output.size/4
             isLoading = false
             if (shouldStartTrack(trackStarted, playedFrames)) {
                 synchronized(trackLock) {
@@ -474,7 +470,6 @@ class RadioPlayer(private val context: android.content.Context, private val prob
                 }
                 trackStarted = true
             }
-            offset += frames * bpf
         }
     }
 
@@ -485,85 +480,23 @@ class RadioPlayer(private val context: android.content.Context, private val prob
     }
 
     private fun renderChunk(chunk: ByteArray, bpf: Int, channels: Int, floating: Boolean, frames: Int): ByteArray {
-        val p = preset
-        pcm.clear()
-        pcm.put(chunk, 0, frames * bpf)
-        for (i in 0 until frames) {
-            val offset = i * bpf
-            val left: Double
-            val r: Double
-            pcm.position(offset)
-            if (floating) {
-                left = pcm.float.toDouble()
-                r = if (channels > 1) pcm.float.toDouble() else left
-            } else {
-                left = pcm.short / 32768.0
-                r = if (channels > 1) pcm.short / 32768.0 else left
-            }
-            mono[i] = (left + r) * 0.5
-            right[i] = r
-        }
-        if (p.raw) {
-            if (renderer == 0L) renderer = createRenderer()
-            check(renderer != 0L) { t("radio.renderer.failed") }
-            return NativeSpatialPlayer.renderStream(renderer, chunk, bpf, channels, floating, frames, playedFrames)
-        }
-        val current = engine ?: SpaceEngine(sampleRate.toDouble()).also {
-            it.setSpace(p.period, p.elev, p.depth, p.phase, p.direction, p.width, false, p.trajectory, p.sourceDistance)
-            it.setRoom(p.room, p.rt60, p.wet)
-            engine = it
-        }
-        current.process(mono, outL, outR, frames, playedFrames.toDouble() / sampleRate)
-        var peak = 0.0
-        for (i in 0 until frames) peak = max(peak, max(abs(outL[i]), abs(outR[i])))
-        val gain = if (peak > 0.98) 0.98 / peak else 1.0
-        val output = ByteArray(frames * 4)
-        for (i in 0 until frames) {
-            var l = outL[i] * gain
-            var r = outR[i] * gain
-            if (denoise > 0) {
-                val xl = l
-                val xr = r
-                val yl = hpCoef * (hpYL + xl - hpXL)
-                val yr = hpCoef * (hpYR + xr - hpXR)
-                hpXL = xl; hpXR = xr; hpYL = yl; hpYR = yr
-                val level = max(abs(yl), abs(yr))
-                val rate = if (level > envelope) envAttack else envRelease
-                envelope = envelope * rate + level * (1.0 - rate)
-                val floor = 1.0 - denoise / 100.0 * 0.10
-                val wanted = if (envelope < 0.004) floor + (1.0 - floor) * (envelope / 0.004).pow(2.0) else 1.0
-                val smoothing = if (wanted < noiseGain) gainAttack else gainRelease
-                noiseGain = noiseGain * smoothing + wanted * (1.0 - smoothing)
-                l = yl * noiseGain; r = yr * noiseGain
-            }
-            val lo = (l.coerceIn(-1.0, 1.0) * 32767.0).roundToInt()
-            val ro = (r.coerceIn(-1.0, 1.0) * 32767.0).roundToInt()
-            output[i * 4] = lo.toByte(); output[i * 4 + 1] = (lo shr 8).toByte()
-            output[i * 4 + 2] = ro.toByte(); output[i * 4 + 3] = (ro shr 8).toByte()
-        }
-        return output
+        if (renderer == 0L) renderer = createRenderer()
+        check(renderer != 0L) { t("radio.renderer.failed") }
+        return NativeSpatialPlayer.renderStream(renderer, chunk, bpf, channels, floating, frames, playedFrames)
     }
 
     private fun resetRenderer() = synchronized(rendererLock) {
         releaseRenderer()
-        engine = null
+        if (pitchHandle != 0L) NativePreprocess.release(pitchHandle)
+        pitchHandle = 0L
     }
     private fun releaseRenderer() {
         if (renderer != 0L) NativeSpatialPlayer.release(renderer)
         renderer = 0L
     }
 
-    private fun resetNoiseReducer() {
-        hpCoef = exp(-2.0 * Math.PI * 30.0 / sampleRate)
-        envAttack = exp(-1.0 / (0.005 * sampleRate))
-        envRelease = exp(-1.0 / (0.080 * sampleRate))
-        gainAttack = exp(-1.0 / (0.012 * sampleRate))
-        gainRelease = exp(-1.0 / (0.250 * sampleRate))
-        hpXL = 0.0; hpXR = 0.0; hpYL = 0.0; hpYR = 0.0
-        envelope = 0.0; noiseGain = 1.0
-    }
-
     private fun buildTrack(own: Int) {
+        synchronized(rendererLock) { if (own == generation) resetRenderer() }
         synchronized(trackLock) {
             releaseTrack()
             val min = AudioTrack.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT)
@@ -584,7 +517,7 @@ class RadioPlayer(private val context: android.content.Context, private val prob
     private fun applyPitch(track: AudioTrack) {
         try {
             track.playbackParams = PlaybackParams().setSpeed(1.0f)
-                .setPitch(2.0.pow(semi / 12.0).toFloat())
+                .setPitch(1.0f)
             android.util.Log.i("8DRadio", "params speed=${track.playbackParams.speed} pitch=${track.playbackParams.pitch} semi=$semi")
         } catch (e: Exception) {
             main.post { onError?.invoke("${t("radio.pitch.failed")}: ${e.message}") }

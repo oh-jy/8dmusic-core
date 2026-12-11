@@ -20,11 +20,11 @@ internal object ProviderAudioCache {
             return item.copy(uri = android.net.Uri.fromFile(file).toString(), size = file.length(), album = cacheAlbum(item))
         }
         if (Build.VERSION.SDK_INT >= 29) {
-            val name = fileName(item)
+            val names = audioCacheExtensions.map { "${item.id}.$it" }
             context.contentResolver.query(MediaStore.Downloads.EXTERNAL_CONTENT_URI,
                 arrayOf(MediaStore.Downloads._ID, MediaStore.Downloads.SIZE),
-                "${MediaStore.Downloads.DISPLAY_NAME}=? AND ${MediaStore.Downloads.RELATIVE_PATH}=? AND ${MediaStore.Downloads.IS_PENDING}=0",
-                arrayOf(name, "Download/bili/"), null)?.use { cursor ->
+                "${MediaStore.Downloads.DISPLAY_NAME} IN (${names.joinToString(",") { "?" }}) AND ${MediaStore.Downloads.RELATIVE_PATH}=? AND ${MediaStore.Downloads.IS_PENDING}=0",
+                (names + "Download/bili/").toTypedArray(), null)?.use { cursor ->
                 if (cursor.moveToFirst() && cursor.getLong(1) > 1024) {
                     return item.copy(uri = ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI,
                         cursor.getLong(0)).toString(), size = cursor.getLong(1), album = cacheAlbum(item))
@@ -44,8 +44,9 @@ internal object ProviderAudioCache {
         val source = if (ProviderTrackRef.isOnline(item)) ProviderTrackRef.resolve(context, item) else item
         require(source.uri.startsWith("https://") || source.uri.startsWith("http://")) { "缓存只接受 HTTP(S) 音频" }
         val part = File(context.cacheDir, "provider-${item.id}.part")
-        val target = privateFile(context, item)
-        check(PlaybackCacheMetadata.tryBegin(target)) { AppLanguage.text(context, "cache.protected") }
+        val cacheKey = privateFile(context, item)
+        var target = cacheKey
+        check(PlaybackCacheMetadata.tryBegin(cacheKey)) { AppLanguage.text(context, "cache.protected") }
         try {
             val pluginId = source.album.substringAfter("plugin:https:", "")
             val entry = if (pluginId.isNotEmpty()) ProviderPluginStore(context).list().first { it.enabled && it.descriptor.id == pluginId } else null
@@ -66,17 +67,29 @@ internal object ProviderAudioCache {
             }
             check(part.length() > 1024) { "音频缓存内容为空" }
             val extractor = android.media.MediaExtractor()
+            val mime: String
+            val audioFormat: android.media.MediaFormat
             try {
                 extractor.setDataSource(part.absolutePath)
-                check((0 until extractor.trackCount).any {
+                val audioTrack = (0 until extractor.trackCount).firstOrNull {
                     extractor.getTrackFormat(it).getString(android.media.MediaFormat.KEY_MIME)?.startsWith("audio/") == true
-                }) { "缓存内容不是可识别的音频" }
+                } ?: error("缓存内容不是可识别的音频")
+                audioFormat = extractor.getTrackFormat(audioTrack)
+                mime = audioFormat.getString(android.media.MediaFormat.KEY_MIME).orEmpty()
             } finally { extractor.release() }
+            val (extension, containerMime) = providerAudioFileFormat(mime)
+            val quality = buildList {
+                add(extension.uppercase(java.util.Locale.ROOT))
+                if (audioFormat.containsKey(android.media.MediaFormat.KEY_SAMPLE_RATE))
+                    add("${audioFormat.getInteger(android.media.MediaFormat.KEY_SAMPLE_RATE)} Hz")
+                if (audioFormat.containsKey(android.media.MediaFormat.KEY_BIT_RATE))
+                    add("${audioFormat.getInteger(android.media.MediaFormat.KEY_BIT_RATE) / 1000} kbps")
+            }.joinToString(" · ")
             if (public && Build.VERSION.SDK_INT >= 29) {
                 val resolver = context.contentResolver
                 val values = ContentValues().apply {
-                    put(MediaStore.Downloads.DISPLAY_NAME, fileName(item))
-                    put(MediaStore.Downloads.MIME_TYPE, "audio/mp4")
+                    put(MediaStore.Downloads.DISPLAY_NAME, "${item.id}.$extension")
+                    put(MediaStore.Downloads.MIME_TYPE, containerMime)
                     put(MediaStore.Downloads.RELATIVE_PATH, "Download/bili/")
                     put(MediaStore.Downloads.IS_PENDING, 1)
                 }
@@ -87,11 +100,21 @@ internal object ProviderAudioCache {
                     return item.copy(uri = uri.toString(), size = part.length(), album = cacheAlbum(item))
                 } catch (e: Exception) { resolver.delete(uri, null, null); throw e }
             }
+            val actualTarget = File(cacheKey.parentFile, "${item.id}.$extension")
+            if (actualTarget != cacheKey) {
+                check(PlaybackCacheMetadata.tryBegin(actualTarget)) { AppLanguage.text(context, "cache.protected") }
+                target = actualTarget
+            }
             target.parentFile?.mkdirs()
             check(part.renameTo(target)) { "无法保存音频缓存" }
             remember(context, target, item)
+            PlaybackCacheMetadata.put(context, target, item.name, "", quality)
             return item.copy(uri = android.net.Uri.fromFile(target).toString(), size = target.length(), album = cacheAlbum(item))
-        } finally { part.delete(); PlaybackCacheMetadata.end(target) }
+        } finally {
+            part.delete()
+            PlaybackCacheMetadata.end(cacheKey)
+            if (target != cacheKey) PlaybackCacheMetadata.end(target)
+        }
     }
 
     @Synchronized
@@ -108,9 +131,10 @@ internal object ProviderAudioCache {
         return removed to failed
     }
 
+    @Synchronized
     fun deletePrivate(context: Context, id: Long): Boolean {
         val directory = File(context.filesDir, "provider-audio")
-        val file = File(directory, "$id.m4a")
+        val file = audioCacheExtensions.map { File(directory, "$id.$it") }.firstOrNull { it.isFile } ?: return false
         if (!PlaybackCacheMetadata.tryBegin(file)) return false
         try {
             return if (!file.isFile || file.canonicalFile.parentFile != directory.canonicalFile) false
@@ -127,7 +151,11 @@ internal object ProviderAudioCache {
         return deleted
     }
 
-    private fun privateFile(context: Context, item: MusicItem) = File(context.filesDir, "provider-audio/${fileName(item)}")
+    private fun privateFile(context: Context, item: MusicItem): File {
+        val directory = File(context.filesDir, "provider-audio")
+        return audioCacheExtensions.map { File(directory, "${item.id}.$it") }.firstOrNull { it.isFile }
+            ?: File(directory, "${item.id}.m4a")
+    }
     private fun remember(context: Context, file: File, item: MusicItem) {
         val source = runCatching { android.net.Uri.parse(item.uri).getQueryParameter("source").orEmpty() }.getOrDefault("")
             .ifEmpty { item.album.substringAfter("在线缓存:", "") }
@@ -135,10 +163,17 @@ internal object ProviderAudioCache {
     }
     private fun cacheAlbum(item: MusicItem): String = if (item.uri.contains("source=platform.bilibili"))
         "在线缓存:platform.bilibili" else "在线缓存"
-    private fun fileName(item: MusicItem): String {
-        return "${item.id}.m4a"
-    }
+}
+
+private val audioCacheExtensions = setOf("m4a", "mp3", "flac", "ogg", "aac", "wav")
+
+internal fun providerAudioFileFormat(mime: String): Pair<String, String> = when (mime) {
+    "audio/mpeg" -> "mp3" to "audio/mpeg"
+    "audio/flac", "audio/x-flac" -> "flac" to "audio/flac"
+    "audio/vorbis", "audio/opus", "audio/ogg" -> "ogg" to "audio/ogg"
+    "audio/raw" -> "wav" to "audio/wav"
+    else -> "m4a" to "audio/mp4"
 }
 
 internal fun audioCacheId(name: String): Long? =
-    if (name.endsWith(".m4a")) name.removeSuffix(".m4a").toLongOrNull() else null
+    if (name.substringAfterLast('.', "") in audioCacheExtensions) name.substringBeforeLast('.').toLongOrNull() else null

@@ -18,12 +18,12 @@ class OfflineAsr(context: Context, private val onText: (String) -> Unit, private
     private val executor = Executors.newSingleThreadExecutor { r -> Thread(r, "offline-asr") }
     private val started = AtomicBoolean(false)
     private var recognizer: OnlineRecognizer? = null
+    private var modelPath: String? = null
     private var stream: OnlineStream? = null
     private var pendingText = ""
-    private fun createRecognizer(): OnlineRecognizer {
-        val dir = "sherpa-onnx-streaming-zipformer-small-ctc-zh-int8-2025-04-01"
+    private fun createRecognizer(dir: String): OnlineRecognizer {
         return OnlineRecognizer(
-            assetManager = appContext.assets,
+            assetManager = null,
             config = OnlineRecognizerConfig(
                 featConfig = FeatureConfig(16_000, 80),
                 modelConfig = OnlineModelConfig(
@@ -43,14 +43,21 @@ class OfflineAsr(context: Context, private val onText: (String) -> Unit, private
         )
     }
 
-    fun start() {
+    @Synchronized fun start() {
+        if (executor.isShutdown) return
         if (started.compareAndSet(false, true)) executor.execute {
             try {
-                val model = recognizer ?: createRecognizer().also { recognizer = it }
                 stream?.release()
+                stream = null
+                val directory = requireNotNull(OfflineAsrModels.directory(appContext)).absolutePath
+                if (modelPath != directory) { recognizer?.release(); recognizer = null; modelPath = null }
+                val model = recognizer ?: createRecognizer(directory).also { recognizer = it; modelPath = directory }
                 stream = model.createStream()
                 pendingText = ""
             } catch (error: Exception) {
+                started.set(false)
+                onError(error.message ?: j5i.spatial8d.ui.AppLanguage.text(appContext, "asr.model_failed"))
+            } catch (error: LinkageError) {
                 started.set(false)
                 onError(error.message ?: j5i.spatial8d.ui.AppLanguage.text(appContext, "asr.model_failed"))
             }
@@ -58,24 +65,23 @@ class OfflineAsr(context: Context, private val onText: (String) -> Unit, private
     }
 
     /** Accept interleaved signed 16-bit PCM and downmix/resample to 16 kHz. */
-    fun acceptPcm(data: ByteArray, length: Int, sampleRate: Int, channels: Int) {
+    @Synchronized fun acceptPcm(data: ByteArray, length: Int, sampleRate: Int, channels: Int) {
         if (!started.get() || length < 2) return
         val copy = data.copyOf(length)
         executor.execute { feed(copy, sampleRate, channels) }
     }
 
-    fun stop() {
-        if (!started.compareAndSet(true, false)) return
+    @Synchronized fun stop() {
+        started.set(false)
+        if (executor.isShutdown) return
         executor.execute {
-            stream?.inputFinished()
-            stream?.let { decode(it) }
             stream?.release(); stream = null
+            recognizer?.release(); recognizer = null; modelPath = null
         }
     }
 
-    fun release() {
+    @Synchronized fun release() {
         stop()
-        executor.execute { recognizer?.release(); recognizer = null }
         executor.shutdown()
     }
 

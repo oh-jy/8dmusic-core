@@ -1,7 +1,6 @@
 package j5i.spatial8d.feature.ui
 
 import android.content.res.ColorStateList
-import android.os.SystemClock
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
@@ -26,13 +25,11 @@ import j5i.spatial8d.ui.ThemeUi
  * 首页底部迷你播放条：浮动卡片。
  */
 internal fun MainActivity.buildMiniPlayerBar(): LinearLayout {
-    val controlSize = ThemeUi.dp(this, 40f)
-    val rowHeight = ThemeUi.controlHeight(this)
+    val controlSize = ThemeUi.dp(this, minOf(44f, (resources.configuration.screenWidthDp - 36f) / 7f))
+    val rowHeight = ThemeUi.controlHeight(this, 48f)
     val lineHeight = rowHeight / 2
-    val coverSize = ThemeUi.dp(this, 36f)
+    val coverSize = ThemeUi.dp(this, 44f)
     val metaGap = ThemeUi.space(this, 8f)
-    val contentStartInset = coverSize + metaGap
-    val actionWidth = controlSize * 3
     val bar = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         background = ThemeUi.bgDrawable(this@buildMiniPlayerBar, palette.surface, 16f)
@@ -50,6 +47,7 @@ internal fun MainActivity.buildMiniPlayerBar(): LinearLayout {
     playerBar = bar
 
     val top = ThemeUi.row(this).apply {
+        tag = "miniHeader"
         gravity = Gravity.CENTER_VERTICAL
         layoutParams = LinearLayout.LayoutParams(-1, rowHeight)
     }
@@ -75,7 +73,7 @@ internal fun MainActivity.buildMiniPlayerBar(): LinearLayout {
             rightMargin = ThemeUi.dp(this@buildMiniPlayerBar, 4f)
         }
     }
-    songTitle = ThemeUi.text(this, t("ui.audio.unloaded"), 12f, palette, bold = true).apply {
+    songTitle = ThemeUi.text(this, t("ui.audio.unloaded"), 14f, palette, bold = true).apply {
         isSingleLine = true
         includeFontPadding = false
         layoutParams = LinearLayout.LayoutParams(-1, lineHeight)
@@ -113,7 +111,7 @@ internal fun MainActivity.buildMiniPlayerBar(): LinearLayout {
         maxLines = 1
     }
     subtitleRow.addView(artistView, LinearLayout.LayoutParams(-2, -2))
-    val statusTxt = ThemeUi.text(this, status.text.toString(), 9f, palette,
+    val statusTxt = ThemeUi.text(this, status.text.toString(), 11f, palette,
         role = ThemeUi.ROLE_FAINT).apply {
         tag = "playerStatus"
         includeFontPadding = false
@@ -143,19 +141,22 @@ internal fun MainActivity.buildMiniPlayerBar(): LinearLayout {
     top.addView(meta)
 
     val actions = ThemeUi.row(this).apply {
+        tag = "miniActions"
         gravity = Gravity.CENTER_VERTICAL
-        layoutParams = LinearLayout.LayoutParams(controlSize * 4, rowHeight)
+        layoutParams = LinearLayout.LayoutParams(-1, -2)
     }
     fun actionColumn(icon: ImageButton, description: String): LinearLayout = LinearLayout(this).apply {
-        orientation = LinearLayout.HORIZONTAL
+        orientation = LinearLayout.VERTICAL
         gravity = Gravity.CENTER
         layoutParams = LinearLayout.LayoutParams(
-            controlSize, controlSize
+            0, -2, 1f
         )
         icon.setPadding(ThemeUi.dp(this@buildMiniPlayerBar, 9f), ThemeUi.dp(this@buildMiniPlayerBar, 9f),
             ThemeUi.dp(this@buildMiniPlayerBar, 9f), ThemeUi.dp(this@buildMiniPlayerBar, 9f))
         icon.contentDescription = description
-        addView(icon, LinearLayout.LayoutParams(controlSize, controlSize))
+        addView(icon, LinearLayout.LayoutParams(-1, controlSize))
+        setOnClickListener { if (icon.isEnabled) icon.performClick() }
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
 
     favoriteButton = ImageButton(this).apply {
@@ -208,6 +209,7 @@ internal fun MainActivity.buildMiniPlayerBar(): LinearLayout {
         setOnClickListener { showMiniPlayerMoreSheet() }
     }
     val moreAction = actionColumn(moreIcon, t("player.more"))
+    moreAction.tag = "miniMoreAction"
 
     val listIcon = ImageButton(this).apply {
         setImageResource(R.drawable.ic_list)
@@ -241,52 +243,18 @@ internal fun MainActivity.buildMiniPlayerBar(): LinearLayout {
     actions.addView(favoriteAction)
     actions.addView(listAction)
     actions.addView(moreAction)
-    top.addView(actions)
     bar.addView(top)
 
-    val bottom = ThemeUi.row(this).apply {
-        gravity = Gravity.CENTER_VERTICAL
-        layoutParams = LinearLayout.LayoutParams(-1, rowHeight)
-    }
     seek = SeekBar(this).apply {
         max = 1000
         contentDescription = t("seek.position")
-        setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(seekBar: SeekBar, progress: Int, fromUser: Boolean) {
-                if (!fromUser || isLive) return
-                val target = (service?.player?.duration ?: 0.0) * progress / 1000.0
-                if (isRadioReplay) pendingSeekTarget = target
-                currentTime.text = time(target)
-                if (!seeking && SystemClock.elapsedRealtime() >= seekGuardUntil &&
-                    !isRadioReplay &&
-                    kotlin.math.abs(target - (service?.player?.position ?: 0.0)) >= 0.8) {
-                    service?.player?.seek(target, userInitiated = true)
-                }
-            }
-
-            override fun onStartTrackingTouch(seekBar: SeekBar) { seeking = true }
-
-            override fun onStopTrackingTouch(seekBar: SeekBar) {
-                if (isLive) { seeking = false; return }
-                val target = (service?.player?.duration ?: 0.0) * seekBar.progress / 1000.0
-                if (isRadioReplay) pendingSeekTarget = target
-                if (isRadioReplay) {
-                    service?.seekRadioReplay(target)
-                    seeking = false
-                    refreshPlayback()
-                    return
-                }
-                if (SystemClock.elapsedRealtime() >= seekGuardUntil &&
-                    kotlin.math.abs(target - (service?.player?.position ?: 0.0)) >= 0.8) {
-                    service?.player?.seek(target, userInitiated = true)
-                }
-                seeking = false
-                refreshPlayback()
-            }
-        })
+        bindPlaybackSeek(this) { target -> currentTime.text = time(target) }
     }
     ThemeUi.configureSeekBar(seek, palette, playback = true)
-    val timeline = FrameLayout(this).apply { clipChildren = false }
+    val timeline = FrameLayout(this).apply {
+        tag = "miniTimeline"
+        clipChildren = false
+    }
     timeline.addView(seek, FrameLayout.LayoutParams(-1, ThemeUi.dp(this@buildMiniPlayerBar, 28f), Gravity.CENTER_VERTICAL).apply {
         leftMargin = -seek.paddingLeft
         rightMargin = -seek.paddingRight
@@ -300,14 +268,12 @@ internal fun MainActivity.buildMiniPlayerBar(): LinearLayout {
         ellipsize = android.text.TextUtils.TruncateAt.END
         setOnClickListener { openPlayerPage() }
     }, FrameLayout.LayoutParams(-1, -1))
-    bottom.addView(timeline, LinearLayout.LayoutParams(0, rowHeight, 1f).apply {
-        leftMargin = contentStartInset
-        rightMargin = ThemeUi.dp(this@buildMiniPlayerBar, 4f)
-    })
+    bar.addView(timeline)
 
     transportRow = ThemeUi.row(this).apply {
+        tag = "miniTransport"
         gravity = Gravity.CENTER
-        layoutParams = LinearLayout.LayoutParams(actionWidth, rowHeight)
+        layoutParams = LinearLayout.LayoutParams(controlSize * 3, rowHeight)
     }
     fun transportButton(icon: Int, description: String, action: () -> Unit): ImageButton =
         ImageButton(this).apply {
@@ -318,9 +284,7 @@ internal fun MainActivity.buildMiniPlayerBar(): LinearLayout {
             contentDescription = description
             setPadding(ThemeUi.dp(this@buildMiniPlayerBar, 9f), ThemeUi.dp(this@buildMiniPlayerBar, 9f),
                 ThemeUi.dp(this@buildMiniPlayerBar, 9f), ThemeUi.dp(this@buildMiniPlayerBar, 9f))
-            layoutParams = LinearLayout.LayoutParams(
-                controlSize, controlSize
-            )
+            layoutParams = LinearLayout.LayoutParams(0, controlSize, 1f)
             setOnClickListener { action() }
         }
     transportRow.addView(transportButton(R.drawable.ic_prev, t("previous")) { previous() })
@@ -341,8 +305,9 @@ internal fun MainActivity.buildMiniPlayerBar(): LinearLayout {
     }
     transportRow.addView(playButton)
     transportRow.addView(transportButton(R.drawable.ic_next, t("next")) { next() })
-    bottom.addView(transportRow)
-    bar.addView(bottom)
+    bar.addView(transportRow)
+    bar.addView(actions)
+    updateMiniPlayerLayout()
 
     // 旧接口仍会读取这些视图；保留为不挂载的轻量状态容器，避免改变播放逻辑。
     position = ThemeUi.text(this, "", 9f, palette, role = ThemeUi.ROLE_SUB).apply { visibility = View.GONE }
@@ -350,4 +315,40 @@ internal fun MainActivity.buildMiniPlayerBar(): LinearLayout {
     durationTime = ThemeUi.text(this, "00:00", 9f, palette, role = ThemeUi.ROLE_SUB).apply { visibility = View.GONE }
     liveTimeline = LinearLayout(this).apply { visibility = View.GONE }
     return bar
+}
+
+internal fun MainActivity.updateMiniPlayerLayout() {
+    val focus = preferences.getInt("miniPlayerLayout", 0) == 1
+    val header = playerBar.findViewWithTag<LinearLayout>("miniHeader")
+    val timeline = playerBar.findViewWithTag<FrameLayout>("miniTimeline")
+    val actions = playerBar.findViewWithTag<LinearLayout>("miniActions")
+    val more = playerBar.findViewWithTag<LinearLayout>("miniMoreAction")
+    listOf(header, timeline, actions, more, transportRow).forEach {
+        (it.parent as? android.view.ViewGroup)?.removeView(it)
+    }
+    playerBar.removeAllViews()
+    playerBar.addView(header)
+    actions.background = null
+    val controlSize = ThemeUi.dp(this, minOf(44f, (resources.configuration.screenWidthDp - 36f) / 7f))
+    val actionHeight = if (focus) minOf(controlSize, ThemeUi.dp(this, 40f)) else controlSize
+    for (index in 0 until actions.childCount) {
+        val column = actions.getChildAt(index) as? LinearLayout ?: continue
+        val icon = column.getChildAt(0) as? ImageButton ?: continue
+        icon.layoutParams.height = actionHeight
+    }
+    if (focus) {
+        header.addView(more, LinearLayout.LayoutParams(controlSize, -2))
+        val playback = ThemeUi.row(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        playback.addView(timeline, LinearLayout.LayoutParams(0, ThemeUi.dp(this, 32f), 1f))
+        playButton.layoutParams = LinearLayout.LayoutParams(ThemeUi.dp(this, 48f), ThemeUi.dp(this, 48f))
+        playback.addView(transportRow, LinearLayout.LayoutParams(controlSize * 2 + ThemeUi.dp(this, 48f), -2))
+        playerBar.addView(playback)
+        playerBar.addView(actions)
+    } else {
+        playerBar.addView(timeline, LinearLayout.LayoutParams(-1, ThemeUi.dp(this, 28f)))
+        playButton.layoutParams = LinearLayout.LayoutParams(0, controlSize, 1f)
+        actions.addView(transportRow, 2, LinearLayout.LayoutParams(0, -2, 3f))
+        actions.addView(more, LinearLayout.LayoutParams(0, -2, 1f))
+        playerBar.addView(actions)
+    }
 }

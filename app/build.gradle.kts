@@ -29,7 +29,6 @@ if (releaseBuild) {
 val versionSequence = if (releaseBuild) buildNumber else
     if (sameHour) versionCounter.getProperty("count", "1").toInt().coerceIn(1, 9) else 1
 val hourlyVersionCode = (buildHour + versionSequence).toInt()
-val withAsr = providers.gradleProperty("withAsr").map { it.toBoolean() }.getOrElse(false)
 
 android {
     namespace = "j5i.spatial8d"
@@ -42,12 +41,12 @@ android {
         targetSdk = 34
         // yyMMddHH + 当小时发布序号，例如 261104101；九位数始终处于 Int 范围。
         versionCode = 1
-        versionName = "3.7.3"
-        buildConfigField("boolean", "WITH_ASR", withAsr.toString())
+        versionName = "3.8.1"
         ndk { abiFilters += listOf("arm64-v8a") }
     }
 
-    if (!withAsr) sourceSets.getByName("main").assets.setSrcDirs(emptyList<String>())
+    sourceSets.getByName("main").assets.setSrcDirs(emptyList<String>())
+    packaging.jniLibs.excludes += setOf("lib/x86/**", "lib/x86_64/**", "lib/armeabi-v7a/**")
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -70,12 +69,12 @@ val releaseStorePassword = providers.environmentVariable("SPATIAL8D_KEYSTORE_PAS
 dependencies {
     implementation(project(":core"))
     implementation(project(":provider-sdk"))
-    if (withAsr) implementation("com.github.k2-fsa.sherpa-onnx:sherpa-onnx:v1.13.8")
-    else compileOnly("com.github.k2-fsa.sherpa-onnx:sherpa-onnx:v1.13.8")
+    implementation(files("libs/sherpa-onnx-static-link-onnxruntime-1.13.8.aar"))
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("androidx.viewpager2:viewpager2:1.1.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.20.0")
     implementation("com.squareup:gifencoder:0.10.1")
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
     testImplementation("org.jetbrains.kotlin:kotlin-test-junit5:2.2.0")
