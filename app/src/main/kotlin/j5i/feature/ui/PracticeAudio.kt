@@ -7,7 +7,9 @@ import j5i.spatial8d.MainActivity
 import j5i.spatial8d.audio.AbLoopRange
 import j5i.spatial8d.audio.OfflineAsrModels
 import j5i.spatial8d.audio.OfflineSeparation
+import j5i.spatial8d.data.MusicItem
 import j5i.spatial8d.data.isOnlineAudio
+import j5i.spatial8d.feature.playback.load
 import j5i.spatial8d.ui.ThemeUi
 import java.util.Locale
 
@@ -47,8 +49,11 @@ internal fun MainActivity.showAbLoopSheet() {
     dialog.show()
 }
 
-internal fun MainActivity.showSeparationSheet() {
+internal fun MainActivity.showSeparationSheet(sourceItem: MusicItem? = null) {
     val source = service?.currentTrack?.takeUnless { it.isOnlineAudio() || isLive }
+    var selected = sourceItem?.takeUnless { it.isOnlineAudio() }
+        ?: currentItem?.takeUnless { it.isOnlineAudio() }
+        ?: source
     val modelStatus = ThemeUi.text(this, "", 13f, palette, role = ThemeUi.ROLE_SUB)
     val sourceStatus = ThemeUi.text(this, "", 13f, palette, role = ThemeUi.ROLE_SUB)
     val stage = ThemeUi.text(this, "", 12f, palette, role = ThemeUi.ROLE_SUB)
@@ -68,7 +73,11 @@ internal fun MainActivity.showSeparationSheet() {
         showSeparationModelSheet()
     }
     val start = ThemeUi.button(this, palette, t("practice.start_separation")) {
-        if (source != null) OfflineSeparation.start(this, source)
+        selected?.let { OfflineSeparation.start(this, it) }
+    }
+    val choose = ThemeUi.button(this, palette, t("practice.choose_song")) {
+        dialog.dismiss()
+        showSeparationSongPicker()
     }
     val cancel = ThemeUi.button(this, palette, t("practice.cancel_job")) { OfflineSeparation.cancel() }
     fun playStem(voice: Boolean) {
@@ -87,6 +96,7 @@ internal fun MainActivity.showSeparationSheet() {
         addView(sourceStatus)
         addView(progress)
         addView(stage)
+        addView(choose, LinearLayout.LayoutParams(-1, -2))
         addView(start, LinearLayout.LayoutParams(-1, -2))
         addView(cancel, LinearLayout.LayoutParams(-1, -2))
         addView(ThemeUi.text(this@showSeparationSheet, t("practice.result_section"), 12f, palette, bold = true))
@@ -104,7 +114,9 @@ internal fun MainActivity.showSeparationSheet() {
                 append(model?.name ?: t("practice.no_model"))
                 if (model != null) append(" · ").append(t(if (enabled) "model.enabled" else "model.disabled"))
             }
-            sourceStatus.text = source?.name ?: t("practice.local_only")
+            val serviceSource = service?.currentTrack?.takeUnless { it.isOnlineAudio() || isLive }
+            if (selected == null && serviceSource != null) selected = serviceSource
+            sourceStatus.text = selected?.name ?: t("practice.local_only")
             progress.progress = when {
                 busy -> OfflineSeparation.progress
                 OfflineSeparation.result != null -> 100
@@ -127,7 +139,8 @@ internal fun MainActivity.showSeparationSheet() {
                 else -> t("practice.stage_idle")
             }
             manage.isEnabled = !busy
-            start.isEnabled = !busy && enabled && model != null && source != null
+            start.isEnabled = !busy && enabled && model != null && selected != null
+            choose.isEnabled = !busy
             cancel.isEnabled = busy
             accompaniment.isEnabled = !busy && OfflineSeparation.result != null
             vocals.isEnabled = accompaniment.isEnabled
@@ -138,7 +151,27 @@ internal fun MainActivity.showSeparationSheet() {
     }
     dialog.setOnDismissListener { main.removeCallbacks(refresh) }
     dialog.show()
+    separationSheet = dialog
     main.post(refresh)
+}
+
+private fun MainActivity.showSeparationSongPicker() {
+    val songs = musicStore.cached().filterNot { it.isOnlineAudio() }
+    if (songs.isEmpty()) {
+        toast(t("practice.no_local_songs"))
+        openAudio.launch(arrayOf("audio/*"))
+        return
+    }
+    val labels = songs.map { it.name }
+    pickOption(t("practice.choose_song"), labels, -1) { index ->
+        if (index < 0) return@pickOption
+        val item = songs[index]
+        isLive = false
+        reverse = false
+        service?.player?.reverse = false
+        load(item)
+        showSeparationSheet(item)
+    }
 }
 
 internal fun MainActivity.showSeparationModelSheet() {

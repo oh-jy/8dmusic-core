@@ -268,6 +268,8 @@ object AppLanguage {
         "practice.job_section" to e("当前任务", "目前工作", "Current job"),
         "practice.result_section" to e("分离结果", "分離結果", "Results"),
         "practice.model_manage" to e("管理模型与功能开关", "管理模型與功能開關", "Manage model and feature"),
+        "practice.choose_song" to e("选择本地歌曲", "選擇本機歌曲", "Choose local song"),
+        "practice.no_local_songs" to e("没有本地歌曲，请先导入音频", "沒有本機歌曲，請先匯入音訊", "No local songs; import audio first"),
         "practice.stage_model" to e("准备模型", "準備模型", "Preparing model"),
         "practice.stage_decode" to e("解码音频", "解碼音訊", "Decoding audio"),
         "practice.stage_separate" to e("分离音轨", "分離音軌", "Separating stems"),

@@ -10,6 +10,7 @@ import j5i.spatial8d.feature.ui.AppPage
 import j5i.spatial8d.feature.ui.AppPageHost
 import j5i.spatial8d.feature.ui.HomeQueuePanel
 import j5i.spatial8d.feature.ui.PlayerPage
+import j5i.spatial8d.data.isOnlineAudio
 
 import android.Manifest
 import android.content.ComponentName
@@ -284,6 +285,7 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
     internal var lyricsDialog: Dialog? = null
     internal var sourceStatusView: TextView? = null
     internal var playlistDialog: PlaylistDialog? = null
+    internal var separationSheet: android.app.Dialog? = null
     internal var seekGuardUntil = 0L
     internal var sleepTimerTask: Runnable? = null
     internal var sleepTimerDeadline = 0L
@@ -388,7 +390,13 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
     }
 
     internal val openAudio = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) addAndPlay(uri)
+        if (uri == null) return@registerForActivityResult
+        addAndPlay(uri)
+        separationSheet?.let { dialog ->
+            if (dialog.isShowing) dialog.dismiss()
+            separationSheet = null
+            currentItem?.takeUnless { it.isOnlineAudio() || isLive }?.let(::showSeparationSheet)
+        }
     }
     internal val openSeparationModel = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
