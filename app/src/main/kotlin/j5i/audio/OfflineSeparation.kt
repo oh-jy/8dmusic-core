@@ -5,6 +5,7 @@ import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import android.content.Context
 import android.net.Uri
+import android.os.SystemClock
 import com.j5i.spatial8d.SeparationDsp
 import j5i.spatial8d.core.PcmBuffer
 import j5i.spatial8d.core.writeWavHeader
@@ -21,6 +22,12 @@ import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import java.security.MessageDigest
 import java.util.UUID
+import java.util.concurrent.Callable
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.PI
@@ -29,6 +36,8 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 internal object OfflineSeparation {
+    enum class Phase { IDLE, MODEL, DECODING, SEPARATING, SAVING }
+
     data class Result(val name: String, val accompaniment: File, val vocals: File, val sampleRate: Int, val frames: Int) {
         fun item(context: Context, voice: Boolean): MusicItem {
             val file = if (voice) vocals else accompaniment
@@ -46,9 +55,17 @@ internal object OfflineSeparation {
         private set
     @Volatile var result: Result? = null
         private set
+    @Volatile var phase = Phase.IDLE
+        private set
     private val cancelled = AtomicBoolean()
-    @Volatile private var runningOptions: OrtSession.RunOptions? = null
-    fun cancel() { cancelled.set(true); runCatching { runningOptions?.setTerminate(true) } }
+    @Volatile private var startedAt = 0L
+    private val runningOptions = ConcurrentHashMap.newKeySet<OrtSession.RunOptions>()
+    fun cancel() {
+        cancelled.set(true)
+        runningOptions.forEach { runCatching { it.setTerminate(true) } }
+    }
+    fun elapsedSeconds(): Int =
+        if (busy && startedAt > 0) ((SystemClock.elapsedRealtime() - startedAt) / 1000).toInt() else 0
     private fun checkActive() { check(!cancelled.get()) { "Cancelled" } }
     private fun root(context: Context) = File(context.filesDir, "separation").apply { mkdirs() }
     private fun preferences(context: Context) = context.getSharedPreferences("separation", 0)
@@ -62,24 +79,25 @@ internal object OfflineSeparation {
         SeparationModel.read(File(root(context), folder))
     }.getOrNull()
 
-    @Synchronized private fun launch(context: Context, action: (Context) -> Unit): Boolean {
+    @Synchronized private fun launch(context: Context, initial: Phase, action: (Context) -> Unit): Boolean {
         if (busy) return false
-        busy = true; progress = 0; message = ""; cancelled.set(false)
+        busy = true; progress = 0; message = ""; cancelled.set(false); phase = initial
+        startedAt = SystemClock.elapsedRealtime()
         val application = context.applicationContext
         Thread({
             try { action(application); progress = 100 }
             catch (error: Exception) { message = error.message ?: error.javaClass.simpleName }
             catch (error: LinkageError) { message = error.message ?: error.javaClass.simpleName }
-            finally { runningOptions = null; busy = false }
+            finally { runningOptions.clear(); phase = Phase.IDLE; startedAt = 0; busy = false }
         }, "offline-separation").start()
         return true
     }
 
-    fun importModel(context: Context, uri: Uri) = launch(context) { app ->
+    fun importModel(context: Context, uri: Uri) = launch(context, Phase.MODEL) { app ->
         requireNotNull(app.contentResolver.openInputStream(uri)).use { installModel(app, it) }
     }
 
-    fun downloadModel(context: Context) = launch(context) { app ->
+    fun downloadModel(context: Context) = launch(context, Phase.MODEL) { app ->
         downloadReleaseModel(app, AudioModelPackage.SEPARATION_ASSET, { !cancelled.get() }, { progress = it }) { file ->
             file.inputStream().use { installModel(app, it) }
         }
@@ -90,8 +108,10 @@ internal object OfflineSeparation {
         var installed = false
         try {
             val model = SeparationModel.unpack(input, folder) { !cancelled.get() }
+            progress = 80
             model.session().use { model.validateSession(it) }
             checkActive()
+            progress = 95
             check(preferences(app).edit().putString("model", folder.name).putBoolean("enabled", true).commit()) {
                 "Cannot save model selection"
             }
@@ -100,13 +120,14 @@ internal object OfflineSeparation {
         } finally { if (!installed) folder.deleteRecursively() }
     }
 
-    fun start(context: Context, item: MusicItem) = launch(context) { app ->
+    fun start(context: Context, item: MusicItem) = launch(context, Phase.DECODING) { app ->
         check(enabled(app)) { "Separation is disabled" }
         val model = requireNotNull(model(app)) { "Import a model package first" }
         val scratch = File.createTempFile("separation-", ".pcm", app.cacheDir)
         var outputDirectory: File? = null
         try {
             val rate = decode(app, item, scratch)
+            phase = Phase.SEPARATING
             checkActive()
             val digest = MessageDigest.getInstance("SHA-256")
             scratch.inputStream().use { input ->
@@ -140,6 +161,8 @@ internal object OfflineSeparation {
                 model.validateSession(session)
                 separate(model, session, scratch, rate, frames, stage)
             }
+            phase = Phase.SAVING
+            progress = 99
             checkActive()
             File(stage,"result.json").writeText(JSONObject().put("sampleRate",model.sampleRate).put("frames",frames).toString())
             if (destination.exists()) destination.deleteRecursively()
@@ -203,65 +226,103 @@ internal object OfflineSeparation {
         }
     }
 
+    private class Segment(val weighted: FloatArray, val original: FloatArray, val count: Int, val emit: Int)
+
     private fun separate(model: SeparationModel, session: OrtSession, scratch: File, sourceRate: Int, frames: Int, folder: File) {
         val usable = model.usableFrames
         val stride = usable/2
         val sums = FloatArray(usable*2)
         val weights = FloatArray(usable)
+        val window = FloatArray(usable) { index -> (.001 + .5 - .5*cos(2*PI*(index + .5)/usable)).toFloat() }
         val inputName = session.inputNames.single()
         val environment = OrtEnvironment.getEnvironment()
+        val parallelism = if (Runtime.getRuntime().availableProcessors() >= 4) 2 else 1
+        val workers = Executors.newFixedThreadPool(parallelism) { runnable ->
+            Thread(runnable, "separation-worker").apply { isDaemon = true }
+        }
         RandomAccessFile(File(folder,"instrumental.wav"),"rw").use { instrumental ->
             RandomAccessFile(File(folder,"vocals.wav"),"rw").use { vocals ->
                 val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)
                 writeWavHeader(header,frames,model.sampleRate)
                 instrumental.write(header.array()); vocals.write(header.array())
+                val pending = ArrayDeque<Future<Segment>>()
                 var position = 0
-                while (position < frames) {
-                    checkActive()
-                    val input = SeparationDsp.readSegment(scratch.absolutePath,sourceRate,model.sampleRate,
-                        position.toLong() - model.fftSize/2,model.segmentFrames)
-                    val spectrum = SeparationDsp.stft(input,model.fftSize,model.hopLength,model.bins,model.timeFrames,false)
-                    OnnxTensor.createTensor(environment,FloatBuffer.wrap(spectrum),model.shape).use { tensor ->
-                        OrtSession.RunOptions().use { options ->
-                            runningOptions = options
-                            try {
-                                session.run(mapOf(inputName to tensor),options).use { output ->
-                                    val estimated = (output[0] as OnnxTensor).floatBuffer
-                                    require(estimated.remaining() == spectrum.size) { "Unexpected model output" }
-                                    estimated.get(spectrum)
-                                }
-                            } finally { runningOptions = null }
+                var merged = 0
+                try {
+                    while (position < frames || pending.isNotEmpty()) {
+                        while (position < frames && pending.size < parallelism) {
+                            checkActive()
+                            val at = position
+                            pending.addLast(workers.submit(Callable {
+                                segment(model, session, environment, inputName, scratch, sourceRate, at, frames, window)
+                            }))
+                            position += min(stride, frames - at)
                         }
+                        val next = try { pending.removeFirst().get() } catch (error: ExecutionException) {
+                            throw (error.cause as? Exception ?: error)
+                        }
+                        for (index in 0 until next.count) {
+                            weights[index] += window[index]
+                            for (channel in 0..1) sums[index*2 + channel] += next.weighted[index*2 + channel]
+                        }
+                        val first = ByteBuffer.allocate(next.emit*4).order(ByteOrder.LITTLE_ENDIAN)
+                        val second = ByteBuffer.allocate(next.emit*4).order(ByteOrder.LITTLE_ENDIAN)
+                        for (index in 0 until next.emit) for (channel in 0..1) {
+                            val stem = sums[index*2 + channel]/weights[index].coerceAtLeast(1e-8f)
+                            val other = next.original[index*2 + channel] - stem
+                            require(stem.isFinite() && other.isFinite()) { "Model produced invalid audio" }
+                            val accompaniment = if (model.target == "instrumental") stem else other
+                            val voice = if (model.target == "vocals") stem else other
+                            first.putShort((accompaniment*32768).roundToInt().coerceIn(-32768,32767).toShort())
+                            second.putShort((voice*32768).roundToInt().coerceIn(-32768,32767).toShort())
+                        }
+                        instrumental.write(first.array()); vocals.write(second.array())
+                        sums.copyInto(sums,0,next.emit*2); sums.fill(0f,(usable - next.emit)*2)
+                        weights.copyInto(weights,0,next.emit); weights.fill(0f,usable - next.emit)
+                        merged += next.emit
+                        progress = 15 + (merged*84L/frames).toInt()
                     }
-                    checkActive()
-                    require(spectrum.all { it.isFinite() }) { "Model produced invalid samples" }
-                    val estimated = SeparationDsp.stft(spectrum,model.fftSize,model.hopLength,model.bins,model.timeFrames,true)
-                    val count = min(usable, frames - position)
-                    for (index in 0 until count) {
-                        val weight = (.001 + .5 - .5*cos(2*PI*(index+.5)/usable)).toFloat()
-                        weights[index] += weight
-                        for (channel in 0..1) sums[index*2 + channel] += estimated[(index + model.fftSize/2)*2 + channel]*model.compensation*weight
-                    }
-                    val emit = min(stride,frames - position)
-                    val original = SeparationDsp.readSegment(scratch.absolutePath,sourceRate,model.sampleRate,position.toLong(),emit)
-                    val first = ByteBuffer.allocate(emit*4).order(ByteOrder.LITTLE_ENDIAN)
-                    val second = ByteBuffer.allocate(emit*4).order(ByteOrder.LITTLE_ENDIAN)
-                    for (index in 0 until emit) for (channel in 0..1) {
-                        val stem = sums[index*2 + channel]/weights[index].coerceAtLeast(1e-8f)
-                        val other = original[index*2 + channel] - stem
-                        require(stem.isFinite() && other.isFinite()) { "Model produced invalid audio" }
-                        val accompaniment = if (model.target == "instrumental") stem else other
-                        val voice = if (model.target == "vocals") stem else other
-                        first.putShort((accompaniment*32768).roundToInt().coerceIn(-32768,32767).toShort())
-                        second.putShort((voice*32768).roundToInt().coerceIn(-32768,32767).toShort())
-                    }
-                    instrumental.write(first.array()); vocals.write(second.array())
-                    sums.copyInto(sums,0,emit*2); sums.fill(0f,(usable - emit)*2)
-                    weights.copyInto(weights,0,emit); weights.fill(0f,usable - emit)
-                    position += emit
-                    progress = 15 + (position*84L/frames).toInt()
+                } finally {
+                    workers.shutdownNow()
+                    workers.awaitTermination(10, TimeUnit.SECONDS)
                 }
             }
         }
+    }
+
+    private fun segment(model: SeparationModel, session: OrtSession, environment: OrtEnvironment, inputName: String,
+        scratch: File, sourceRate: Int, position: Int, frames: Int, window: FloatArray): Segment {
+        checkActive()
+        val input = SeparationDsp.readSegment(scratch.absolutePath,sourceRate,model.sampleRate,
+            position.toLong() - model.fftSize/2,model.segmentFrames)
+        val spectrum = SeparationDsp.stft(input,model.fftSize,model.hopLength,model.bins,model.timeFrames,false)
+        OnnxTensor.createTensor(environment,FloatBuffer.wrap(spectrum),model.shape).use { tensor ->
+            OrtSession.RunOptions().use { options ->
+                runningOptions.add(options)
+                try {
+                    session.run(mapOf(inputName to tensor),options).use { output ->
+                        val estimated = (output[0] as OnnxTensor).floatBuffer
+                        require(estimated.remaining() == spectrum.size) { "Unexpected model output" }
+                        estimated.get(spectrum)
+                    }
+                } finally { runningOptions.remove(options) }
+            }
+        }
+        checkActive()
+        require(spectrum.all { it.isFinite() }) { "Model produced invalid samples" }
+        val estimated = SeparationDsp.stft(spectrum,model.fftSize,model.hopLength,model.bins,model.timeFrames,true)
+        val count = min(model.usableFrames, frames - position)
+        val emit = min(model.usableFrames/2, frames - position)
+        val weighted = FloatArray(count*2)
+        for (index in 0 until count) {
+            val weight = window[index]
+            for (channel in 0..1) weighted[index*2 + channel] =
+                estimated[(index + model.fftSize/2)*2 + channel]*model.compensation*weight
+        }
+        val original = FloatArray(emit*2)
+        for (index in 0 until emit) for (channel in 0..1) {
+            original[index*2 + channel] = input[(index + model.fftSize/2)*2 + channel]
+        }
+        return Segment(weighted, original, count, emit)
     }
 }

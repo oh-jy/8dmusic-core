@@ -15,8 +15,11 @@ internal data class SeparationModel(val name: String, val sha256: String, val sa
     val usableFrames get() = segmentFrames - fftSize
     val shape get() = longArrayOf(1, 4, bins.toLong(), timeFrames.toLong())
     fun session(): OrtSession = OrtSession.SessionOptions().use { options ->
-        options.setIntraOpNumThreads(2)
+        // Four threads is the measured sweet spot on PKB110; cap it on smaller CPUs.
+        options.setIntraOpNumThreads(Runtime.getRuntime().availableProcessors().coerceIn(2, 4))
         options.setInterOpNumThreads(1)
+        options.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+        options.setMemoryPatternOptimization(true)
         OrtEnvironment.getEnvironment().createSession(File(directory, "model.onnx").absolutePath, options)
     }
     fun validateSession(session: OrtSession) {

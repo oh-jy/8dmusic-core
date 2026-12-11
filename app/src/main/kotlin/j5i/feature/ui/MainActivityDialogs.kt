@@ -176,6 +176,7 @@ internal fun MainActivity.showSettingsSheet() {
         category("settings.content") {
             buttons(entry("source.manager") { showProviderManager() }, entry("settings.modules") { showModuleManager() })
             buttons(entry("practice.separate") { showSeparationSheet() }, entry("model.asr") { showAsrModelSheet() })
+            buttons(entry("model.separation") { showSeparationModelSheet() })
         }
         category("settings.utilities") {
             buttons(entry("settings.transfer") { showTransferSheet() }, entry("tools") { showToolsSheet() })

@@ -1,6 +1,8 @@
 package j5i.spatial8d.feature.ui
 
+import android.content.res.ColorStateList
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import j5i.spatial8d.MainActivity
 import j5i.spatial8d.audio.AbLoopRange
 import j5i.spatial8d.audio.OfflineAsrModels
@@ -47,15 +49,23 @@ internal fun MainActivity.showAbLoopSheet() {
 
 internal fun MainActivity.showSeparationSheet() {
     val source = service?.currentTrack?.takeUnless { it.isOnlineAudio() || isLive }
-    val status = ThemeUi.text(this, "", 14f, palette)
-    lateinit var dialog: android.app.Dialog
-    val import = ThemeUi.button(this, palette, t("practice.import_model")) {
-        dialog.dismiss()
-        openSeparationModel.launch(arrayOf("application/zip", "application/octet-stream"))
+    val modelStatus = ThemeUi.text(this, "", 13f, palette, role = ThemeUi.ROLE_SUB)
+    val sourceStatus = ThemeUi.text(this, "", 13f, palette, role = ThemeUi.ROLE_SUB)
+    val stage = ThemeUi.text(this, "", 12f, palette, role = ThemeUi.ROLE_SUB)
+    val progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+        max = 100
+        isIndeterminate = false
+        progressTintList = ColorStateList.valueOf(palette.accent)
+        progressBackgroundTintList = ColorStateList.valueOf(palette.control)
+        layoutParams = LinearLayout.LayoutParams(-1, ThemeUi.dp(this@showSeparationSheet, 10f)).apply {
+            topMargin = ThemeUi.space(this@showSeparationSheet, 4f)
+            bottomMargin = ThemeUi.space(this@showSeparationSheet, 4f)
+        }
     }
-    val download = ThemeUi.button(this, palette, t("model.download")) { OfflineSeparation.downloadModel(this) }
-    val toggle = ThemeUi.button(this, palette, t("model.disable")) {
-        OfflineSeparation.setEnabled(this, !OfflineSeparation.enabled(this))
+    lateinit var dialog: android.app.Dialog
+    val manage = ThemeUi.button(this, palette, t("practice.model_manage")) {
+        dialog.dismiss()
+        showSeparationModelSheet()
     }
     val start = ThemeUi.button(this, palette, t("practice.start_separation")) {
         if (source != null) OfflineSeparation.start(this, source)
@@ -69,10 +79,19 @@ internal fun MainActivity.showSeparationSheet() {
     }
     val accompaniment = ThemeUi.button(this, palette, t("practice.play_instrumental")) { playStem(false) }
     val vocals = ThemeUi.button(this, palette, t("practice.play_vocals")) { playStem(true) }
-    dialog = ThemeUi.showSheet(this, palette, t("practice.separate")) {
-        addView(ThemeUi.text(this@showSeparationSheet, t("practice.model_hint"), 13f, palette))
-        addView(status)
-        listOf(download, import, toggle, start, cancel, accompaniment, vocals).forEach { addView(it, LinearLayout.LayoutParams(-1, -2)) }
+    dialog = ThemeUi.showSheet(this, palette, t("practice.separate"), subtitle = t("practice.separate_hint")) {
+        addView(ThemeUi.text(this@showSeparationSheet, t("practice.model_section"), 12f, palette, bold = true))
+        addView(modelStatus)
+        addView(manage, LinearLayout.LayoutParams(-1, -2))
+        addView(ThemeUi.text(this@showSeparationSheet, t("practice.job_section"), 12f, palette, bold = true))
+        addView(sourceStatus)
+        addView(progress)
+        addView(stage)
+        addView(start, LinearLayout.LayoutParams(-1, -2))
+        addView(cancel, LinearLayout.LayoutParams(-1, -2))
+        addView(ThemeUi.text(this@showSeparationSheet, t("practice.result_section"), 12f, palette, bold = true))
+        addView(accompaniment, LinearLayout.LayoutParams(-1, -2))
+        addView(vocals, LinearLayout.LayoutParams(-1, -2))
     }
     var wasBusy = OfflineSeparation.busy
     val refresh = object : Runnable {
@@ -81,25 +100,94 @@ internal fun MainActivity.showSeparationSheet() {
             val busy = OfflineSeparation.busy
             val model = OfflineSeparation.model(this@showSeparationSheet)
             val enabled = OfflineSeparation.enabled(this@showSeparationSheet)
-            status.text = buildString {
+            modelStatus.text = buildString {
                 append(model?.name ?: t("practice.no_model"))
                 if (model != null) append(" · ").append(t(if (enabled) "model.enabled" else "model.disabled"))
-                source?.let { append("\n").append(it.name) }
-                if (busy) append("\n").append(OfflineSeparation.progress).append("%")
-                if (OfflineSeparation.message.isNotBlank()) append("\n").append(OfflineSeparation.message)
-                OfflineSeparation.result?.let { append("\n").append(it.name) }
             }
-            import.isEnabled = !busy
-            download.isEnabled = !busy
-            toggle.isEnabled = !busy && model != null
-            toggle.text = t(if (enabled) "model.disable" else "model.enable")
+            sourceStatus.text = source?.name ?: t("practice.local_only")
+            progress.progress = when {
+                busy -> OfflineSeparation.progress
+                OfflineSeparation.result != null -> 100
+                else -> 0
+            }
+            stage.text = when {
+                busy -> buildString {
+                    append(t(when (OfflineSeparation.phase) {
+                        OfflineSeparation.Phase.MODEL -> "practice.stage_model"
+                        OfflineSeparation.Phase.DECODING -> "practice.stage_decode"
+                        OfflineSeparation.Phase.SEPARATING -> "practice.stage_separate"
+                        OfflineSeparation.Phase.SAVING -> "practice.stage_save"
+                        OfflineSeparation.Phase.IDLE -> "practice.stage_idle"
+                    }))
+                    append(" · ").append(OfflineSeparation.progress).append("%")
+                    append(" · ").append(t("practice.elapsed").format(OfflineSeparation.elapsedSeconds()))
+                }
+                OfflineSeparation.message.isNotBlank() -> OfflineSeparation.message
+                OfflineSeparation.result != null -> t("practice.stage_done")
+                else -> t("practice.stage_idle")
+            }
+            manage.isEnabled = !busy
             start.isEnabled = !busy && enabled && model != null && source != null
             cancel.isEnabled = busy
             accompaniment.isEnabled = !busy && OfflineSeparation.result != null
             vocals.isEnabled = accompaniment.isEnabled
             if (wasBusy && !busy && OfflineSeparation.message.isBlank()) refreshPlayback()
             wasBusy = busy
-            main.postDelayed(this, 400)
+            main.postDelayed(this, 300)
+        }
+    }
+    dialog.setOnDismissListener { main.removeCallbacks(refresh) }
+    dialog.show()
+    main.post(refresh)
+}
+
+internal fun MainActivity.showSeparationModelSheet() {
+    val status = ThemeUi.text(this, "", 13f, palette, role = ThemeUi.ROLE_SUB)
+    val progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+        max = 100
+        isIndeterminate = false
+        progressTintList = ColorStateList.valueOf(palette.accent)
+        progressBackgroundTintList = ColorStateList.valueOf(palette.control)
+        layoutParams = LinearLayout.LayoutParams(-1, ThemeUi.dp(this@showSeparationModelSheet, 10f)).apply {
+            topMargin = ThemeUi.space(this@showSeparationModelSheet, 4f)
+            bottomMargin = ThemeUi.space(this@showSeparationModelSheet, 4f)
+        }
+    }
+    lateinit var dialog: android.app.Dialog
+    val import = ThemeUi.button(this, palette, t("practice.import_model")) {
+        dialog.dismiss()
+        openSeparationModel.launch(arrayOf("application/zip", "application/octet-stream"))
+    }
+    val download = ThemeUi.button(this, palette, t("model.download")) { OfflineSeparation.downloadModel(this) }
+    val toggle = ThemeUi.button(this, palette, t("model.disable")) {
+        OfflineSeparation.setEnabled(this, !OfflineSeparation.enabled(this))
+    }
+    val cancel = ThemeUi.button(this, palette, t("practice.cancel_job")) { OfflineSeparation.cancel() }
+    dialog = ThemeUi.showSheet(this, palette, t("model.separation"), subtitle = t("practice.model_hint")) {
+        addView(status)
+        addView(progress)
+        listOf(download, import, toggle, cancel).forEach { addView(it, LinearLayout.LayoutParams(-1, -2)) }
+    }
+    val refresh = object : Runnable {
+        override fun run() {
+            if (isFinishing || isDestroyed || !dialog.isShowing) return
+            val busy = OfflineSeparation.busy
+            val model = OfflineSeparation.model(this@showSeparationModelSheet)
+            val enabled = OfflineSeparation.enabled(this@showSeparationModelSheet)
+            status.text = buildString {
+                append(model?.name ?: t("practice.no_model"))
+                if (model != null) append(" · ").append(t(if (enabled) "model.enabled" else "model.disabled"))
+                if (busy) append("\n").append(t("practice.stage_model")).append(" · ")
+                    .append(OfflineSeparation.progress).append("%")
+                if (OfflineSeparation.message.isNotBlank()) append("\n").append(OfflineSeparation.message)
+            }
+            progress.progress = if (busy) OfflineSeparation.progress else if (model != null) 100 else 0
+            download.isEnabled = !busy
+            import.isEnabled = !busy
+            toggle.isEnabled = !busy && model != null
+            toggle.text = t(if (enabled) "model.disable" else "model.enable")
+            cancel.isEnabled = busy
+            main.postDelayed(this, 300)
         }
     }
     dialog.setOnDismissListener { main.removeCallbacks(refresh) }

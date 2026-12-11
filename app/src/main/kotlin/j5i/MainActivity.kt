@@ -393,7 +393,7 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
     internal val openSeparationModel = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             j5i.spatial8d.audio.OfflineSeparation.importModel(this, uri)
-            showSeparationSheet()
+            showSeparationModelSheet()
         }
     }
     internal val openAsrModel = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
