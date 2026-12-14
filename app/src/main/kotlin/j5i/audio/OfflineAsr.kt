@@ -13,7 +13,8 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** Lightweight on-device Chinese streaming ASR. Audio work never runs on the playback thread. */
-class OfflineAsr(context: Context, private val onText: (String) -> Unit, private val onError: (String) -> Unit) {
+class OfflineAsr(context: Context, private val onText: (String) -> Unit, private val onError: (String) -> Unit,
+    private val onEndpoint: () -> Unit = {}) {
     private val appContext = context.applicationContext
     private val executor = Executors.newSingleThreadExecutor { r -> Thread(r, "offline-asr") }
     private val started = AtomicBoolean(false)
@@ -119,6 +120,7 @@ class OfflineAsr(context: Context, private val onText: (String) -> Unit, private
         if (model.isEndpoint(current)) {
             model.reset(current)
             pendingText = ""
+            onEndpoint()
         }
     }
 }

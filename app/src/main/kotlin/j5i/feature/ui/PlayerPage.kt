@@ -4,6 +4,7 @@ import android.animation.ValueAnimator
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import androidx.palette.graphics.Palette
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -83,9 +84,11 @@ internal class PlayerPage(private val activity: MainActivity) {
     private val artworkControls = LinearLayout(activity)
     private val artworkPosition = TextView(activity)
     private val artworkStyleButton = TextView(activity)
+    private val artworkMotionButton = ImageButton(activity)
     private val lyricsControls = LinearLayout(activity)
     private val visualTab = TextView(activity)
     private val lyricsTab = TextView(activity)
+    private val captionTab = TextView(activity)
     private val mediaHost = object : FrameLayout(activity) {
         override fun dispatchTouchEvent(event: MotionEvent): Boolean {
             val handled = super.dispatchTouchEvent(event)
@@ -105,6 +108,15 @@ internal class PlayerPage(private val activity: MainActivity) {
     private val artistPlaceholder: LinearLayout
     private val visualHost = FrameLayout(activity)
     private val lyricsHost = FrameLayout(activity)
+    private val captionScroll = android.widget.ScrollView(activity).apply {
+        background = null
+        visibility = View.GONE
+    }
+    private val captionTextSize = 15f
+    private val captionHost = LinearLayout(activity).apply {
+        orientation = LinearLayout.VERTICAL
+        background = null
+    }
     private val liveCaption = ThemeUi.text(activity, "", 16f, activity.palette).apply {
         gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
         maxLines = 4
@@ -136,7 +148,7 @@ internal class PlayerPage(private val activity: MainActivity) {
     private val styleButton: LinearLayout
     private val transformButton: LinearLayout
     private val equalizerButton: LinearLayout
-    private val motionButton: LinearLayout
+    private val stemMixButton: LinearLayout
     private val dualButton: LinearLayout
     private val exportButton: LinearLayout
     private val exportIcon: ImageView
@@ -204,10 +216,8 @@ internal class PlayerPage(private val activity: MainActivity) {
         equalizerButton = activity.audioControlDropdown(R.drawable.ic_equalizer, activity.t("player.equalizer")) {
             activity.showEqualizerPresetPicker()
         }
-        motionButton = shortcut(R.drawable.ic_orbit, activity.t("player.image.motion")) {
-            val enabled = !activity.preferences.getBoolean("playerImageMotion", false)
-            activity.preferences.edit().putBoolean("playerImageMotion", enabled).apply()
-            refresh()
+        stemMixButton = shortcut(R.drawable.ic_audio_lines, activity.t("player.stem_mix")) {
+            activity.showVocalBalanceSheet()
         }
         dualButton = shortcut(R.drawable.ic_headphones, activity.t("dual.title")) {
             if (!activity.isLive) activity.showDualMode()
@@ -354,7 +364,7 @@ internal class PlayerPage(private val activity: MainActivity) {
         ))
         root.addView(topBar)
 
-        listOf(albumTab, visualTab, lyricsTab).forEachIndexed { index, tab ->
+        listOf(albumTab, visualTab, lyricsTab, captionTab).forEachIndexed { index, tab ->
             tab.textSize = 9.5f
             tab.gravity = Gravity.CENTER
             tab.includeFontPadding = false
@@ -367,6 +377,7 @@ internal class PlayerPage(private val activity: MainActivity) {
         albumTab.text = activity.t("player.tab.images")
         visualTab.text = activity.t("visualizer")
         lyricsTab.text = activity.t("lyrics")
+        captionTab.text = activity.t("player.tab.caption")
 
         val content = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
@@ -408,6 +419,23 @@ internal class PlayerPage(private val activity: MainActivity) {
                 activity.pickOption(activity.t("player.artwork.style"), names, artworkStyle) { index ->
                     setArtworkStyle(index)
                 }
+            }
+        }
+        artworkMotionButton.apply {
+            setImageResource(R.drawable.ic_orbit)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            contentDescription = activity.t("player.image.motion")
+            background = ThemeUi.bgDrawable(activity, overlayPillColor(), 18f)
+            imageTintList = ColorStateList.valueOf(activity.palette.accent)
+            tag = "homeAccentIcon"
+            setPadding(ThemeUi.dp(activity, 8f), ThemeUi.dp(activity, 8f),
+                ThemeUi.dp(activity, 8f), ThemeUi.dp(activity, 8f))
+            alpha = 0f
+            visibility = View.INVISIBLE
+            setOnClickListener {
+                val enabled = !activity.preferences.getBoolean("playerImageMotion", true)
+                activity.preferences.edit().putBoolean("playerImageMotion", enabled).apply()
+                refresh()
             }
         }
         lyricsControls.gravity = Gravity.END
@@ -452,6 +480,8 @@ internal class PlayerPage(private val activity: MainActivity) {
 
         lyricsHost.background = null
         mediaHost.addView(lyricsHost, FrameLayout.LayoutParams(-1, -1))
+        captionScroll.addView(captionHost, FrameLayout.LayoutParams(-1, -2))
+        mediaHost.addView(captionScroll, FrameLayout.LayoutParams(-1, -1))
         mediaHost.addView(liveCaption, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
         mediaHost.addView(lyricsControls, FrameLayout.LayoutParams(-2, -2,
             Gravity.TOP or Gravity.END).apply {
@@ -467,7 +497,12 @@ internal class PlayerPage(private val activity: MainActivity) {
             topMargin = ThemeUi.dp(activity, 6f)
             rightMargin = ThemeUi.dp(activity, 6f)
         })
-        listOf(albumFrame, artistFrame, lyricsHost).forEach(::installMediaSwipe)
+        mediaHost.addView(artworkMotionButton, FrameLayout.LayoutParams(ThemeUi.dp(activity, 36f),
+            ThemeUi.dp(activity, 36f), Gravity.TOP or Gravity.START).apply {
+            topMargin = ThemeUi.dp(activity, 6f)
+            leftMargin = ThemeUi.dp(activity, 6f)
+        })
+        listOf(albumFrame, artistFrame, lyricsHost, captionScroll).forEach(::installMediaSwipe)
         content.addView(mediaHost)
 
         val shortcuts = LinearLayout(activity).apply {
@@ -484,7 +519,7 @@ internal class PlayerPage(private val activity: MainActivity) {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, ThemeUi.dp(activity, 5f), 0, 0)
         }
-        listOf(dualButton, motionButton, exportButton).forEachIndexed { index, view ->
+        listOf(dualButton, stemMixButton, exportButton).forEachIndexed { index, view ->
             secondary.addView(view, LinearLayout.LayoutParams(0, ThemeUi.controlHeight(activity, 32f), 1f).apply {
                 if (index > 0) leftMargin = ThemeUi.space(activity, 4f)
             })
@@ -547,7 +582,7 @@ internal class PlayerPage(private val activity: MainActivity) {
         seek.max = 1000
         seek.contentDescription = activity.t("seek.position")
         activity.bindPlaybackSeek(seek) { target -> currentTime.text = activity.time(target) }
-        ThemeUi.configureSeekBar(seek, activity.palette, playback = true)
+        ThemeUi.configurePlaybackSeekBar(seek, activity.palette)
         content.addView(seek, LinearLayout.LayoutParams(-1, ThemeUi.dp(activity, 28f)).apply {
             topMargin = ThemeUi.dp(activity, 1f)
         })
@@ -668,7 +703,7 @@ internal class PlayerPage(private val activity: MainActivity) {
     }
 
     private fun applyTabStyles() {
-        val tabs = listOf(albumTab, visualTab, lyricsTab)
+        val tabs = listOf(albumTab, visualTab, lyricsTab, captionTab)
         tabs.forEachIndexed { index, tab ->
             val active = index == mediaTab
             tab.background = if (active) {
@@ -682,17 +717,21 @@ internal class PlayerPage(private val activity: MainActivity) {
     }
 
     private fun selectTab(index: Int) {
-        mediaTab = ((index % 3) + 3) % 3
+        updateTabVisibility()
+        val tabCount = if (captionAvailable()) 4 else 3
+        mediaTab = ((index % tabCount) + tabCount) % tabCount
         applyTabStyles()
         hideArtworkOverlay()
         artworkStyleButton.text = artworkStyleNames()[artworkStyle] + " ↕"
         hideLyricsOverlay()
         albumFrame.appearance = artworkStyle
         artistFrame.appearance = artworkStyle
-        albumFrame.visibility = if (activity.isLive || mediaTab == 0 && !showArtist) View.VISIBLE else View.GONE
+        albumFrame.visibility = if (mediaTab == 0 && !showArtist) View.VISIBLE else View.GONE
         artistFrame.visibility = if (!activity.isLive && mediaTab == 0 && showArtist) View.VISIBLE else View.GONE
         visualHost.visibility = if (!activity.isLive && mediaTab == 1) View.VISIBLE else View.GONE
         lyricsHost.visibility = if (!activity.isLive && mediaTab == 2) View.VISIBLE else View.GONE
+        val showCaption = captionAvailable() && mediaTab == 3
+        captionScroll.visibility = if (showCaption) View.VISIBLE else View.GONE
         if (!activity.isLive && mediaTab == 1) activity.attachVisualizerView(visualHost)
         else activity.detachVisualizer()
         if (!activity.isLive && mediaTab == 2) {
@@ -704,6 +743,65 @@ internal class PlayerPage(private val activity: MainActivity) {
         }
         if (mediaTab == 0) scheduleArtistCarousel() else stopArtistCarousel()
         refreshImageMotion()
+    }
+
+    private fun captionAvailable(): Boolean = activity.isLive && activity.offlineAsrEnabled &&
+        j5i.spatial8d.audio.OfflineAsrModels.directory(activity) != null
+
+    private fun updateTabVisibility() {
+        val live = activity.isLive
+        tabHost.visibility = View.VISIBLE
+        val showCaption = captionAvailable()
+        albumTab.visibility = View.VISIBLE
+        visualTab.visibility = if (live) View.GONE else View.VISIBLE
+        lyricsTab.visibility = if (live) View.GONE else View.VISIBLE
+        captionTab.visibility = if (showCaption) View.VISIBLE else View.GONE
+    }
+
+    internal fun updateLiveCaption(text: String) {
+        val pending = text.trim()
+        if (pending.isBlank()) {
+            captionHost.removeAllViews()
+            return
+        }
+        val lines = pending.lines().map { it.trim() }.filter { it.isNotBlank() }
+        if (lines.isEmpty()) return
+        val existing = (0 until captionHost.childCount).mapNotNull {
+            captionHost.getChildAt(it) as? TextView
+        }.map { it.text.toString() }
+        if (existing == lines) return
+        captionHost.removeAllViews()
+        lines.forEach { line ->
+            captionHost.addView(ThemeUi.text(activity, line, captionTextSize, activity.palette).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                setPadding(ThemeUi.dp(activity, 16f), ThemeUi.dp(activity, 5f),
+                    ThemeUi.dp(activity, 16f), ThemeUi.dp(activity, 5f))
+                maxLines = Int.MAX_VALUE
+                ellipsize = null
+                setTextColor(activity.palette.accent)
+            })
+        }
+        captionScroll.post { captionScroll.fullScroll(View.FOCUS_DOWN) }
+    }
+
+    internal fun appendLiveCaption(text: String) {
+        val pending = text.trim()
+        if (pending.isBlank()) return
+        if (captionHost.childCount > 0) {
+            val previous = captionHost.getChildAt(captionHost.childCount - 1) as? TextView
+            if (previous?.text?.toString() == pending) return
+        }
+        val caption = ThemeUi.text(activity, pending, captionTextSize, activity.palette).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(ThemeUi.dp(activity, 16f), ThemeUi.dp(activity, 5f),
+                ThemeUi.dp(activity, 16f), ThemeUi.dp(activity, 5f))
+            maxLines = Int.MAX_VALUE
+            ellipsize = null
+        }
+        caption.setTextColor(activity.palette.accent)
+        captionHost.addView(caption)
+        while (captionHost.childCount > 200) captionHost.removeViewAt(0)
+        captionScroll.post { captionScroll.fullScroll(View.FOCUS_DOWN) }
     }
 
     internal fun selectLyricsTab() = selectTab(2)
@@ -728,12 +826,13 @@ internal class PlayerPage(private val activity: MainActivity) {
         activity.main.removeCallbacks(artworkHideTask)
         if (!activity.isLive) fadeInOverlay(artworkControls)
         fadeInOverlay(artworkStyleButton)
+        fadeInOverlay(artworkMotionButton)
         activity.main.postDelayed(artworkHideTask, OVERLAY_AUTO_HIDE_MS)
     }
 
     private fun hideArtworkOverlay() {
         activity.main.removeCallbacks(artworkHideTask)
-        listOf(artworkControls, artworkStyleButton).forEach {
+        listOf(artworkControls, artworkStyleButton, artworkMotionButton).forEach {
             it.animate().cancel()
             it.alpha = 0f
             it.visibility = View.INVISIBLE
@@ -846,18 +945,19 @@ internal class PlayerPage(private val activity: MainActivity) {
 
     fun refresh() {
         val live = activity.isLive
-        if (live && mediaTab != 0) selectTab(0)
-        tabHost.visibility = if (live) View.GONE else View.VISIBLE
+        if (live && mediaTab != 0 && !(captionAvailable() && mediaTab == 3)) selectTab(0)
+        if (!live && mediaTab == 3) selectTab(0)
+        updateTabVisibility()
         if (mediaTab != 0) hideArtworkOverlay()
         if (live) artworkControls.visibility = View.INVISIBLE
         if (live || mediaTab != 2) hideLyricsOverlay()
-        albumFrame.visibility = if (live || mediaTab == 0 && !showArtist) View.VISIBLE else View.GONE
+        albumFrame.visibility = if (mediaTab == 0 && !showArtist) View.VISIBLE else View.GONE
         artistFrame.visibility = if (!live && mediaTab == 0 && showArtist) View.VISIBLE else View.GONE
         visualHost.visibility = if (!live && mediaTab == 1) View.VISIBLE else View.GONE
         lyricsHost.visibility = if (!live && mediaTab == 2) View.VISIBLE else View.GONE
-        liveCaption.visibility = if (live) View.VISIBLE else View.GONE
+        liveCaption.visibility = if (live && mediaTab == 0) View.VISIBLE else View.GONE
         dualButton.visibility = if (live) View.GONE else View.VISIBLE
-        motionButton.visibility = View.VISIBLE
+        stemMixButton.visibility = if (live) View.GONE else View.VISIBLE
         if (live) {
             detachLyrics()
             activity.detachVisualizer()
@@ -1018,6 +1118,9 @@ internal class PlayerPage(private val activity: MainActivity) {
             }
             resetImagePresentation(albumImage)
             albumImage.setImageBitmap(bitmap)
+            ThemeUi.playbackAccent = bitmap?.let { dominantCoverColor(it, activity.dark) } ?: activity.palette.accent
+            ThemeUi.configurePlaybackSeekBar(activity.seek, activity.palette)
+            ThemeUi.configurePlaybackSeekBar(seek, activity.palette)
             activity.lyricsView.setArtwork(bitmap)
             albumPlaceholder.visibility = if (bitmap == null) View.VISIBLE else View.GONE
         }
@@ -1039,6 +1142,20 @@ internal class PlayerPage(private val activity: MainActivity) {
         refreshImageMotion()
     }
 
+    private fun dominantCoverColor(bitmap: Bitmap, darkBackground: Boolean): Int {
+        val swatches = Palette.from(bitmap).maximumColorCount(24).generate().swatches
+        val dominant = swatches.maxByOrNull { it.population }
+        val dominantColor = dominant?.rgb ?: activity.palette.accent
+        val hsv = FloatArray(3)
+        android.graphics.Color.colorToHSV(dominantColor, hsv)
+        if (darkBackground && hsv[2] < .22f) hsv[2] = .52f.coerceAtLeast(hsv[2] + .30f)
+        if (!darkBackground && (hsv[1] < .12f || hsv[2] > .82f)) {
+            hsv[1] = maxOf(hsv[1], .30f)
+            hsv[2] = hsv[2].coerceAtMost(.58f)
+        }
+        return android.graphics.Color.HSVToColor(hsv)
+    }
+
     fun refreshTheme() {
         ThemeUi.applyBackground(root, activity.palette)
         topBar.background = ThemeUi.bgDrawable(activity, activity.palette.surface, 0f)
@@ -1047,6 +1164,8 @@ internal class PlayerPage(private val activity: MainActivity) {
         ThemeUi.applyTheme(root, activity.palette)
         artworkStyleButton.background = ThemeUi.bgDrawable(activity, overlayPillColor(), 18f)
         artworkStyleButton.setTextColor(activity.palette.accent)
+        artworkMotionButton.background = ThemeUi.bgDrawable(activity, overlayPillColor(), 18f)
+        artworkMotionButton.imageTintList = ColorStateList.valueOf(activity.palette.accent)
         activity.tintHomeControlIcons(root)
         applyTabStyles()
         refresh()
@@ -1082,11 +1201,11 @@ internal class PlayerPage(private val activity: MainActivity) {
     }
 
     private fun refreshImageMotion() {
-        val enabled = activity.preferences.getBoolean("playerImageMotion", false)
-        motionButton.isSelected = enabled
-        (motionButton.getChildAt(1) as TextView).text = activity.t(
-            if (enabled) "player.image.motion.on" else "player.image.motion.off")
-        motionButton.contentDescription = activity.t("player.image.motion") + " · " + activity.t(
+        val enabled = activity.preferences.getBoolean("playerImageMotion", true)
+        artworkMotionButton.isSelected = enabled
+        artworkMotionButton.imageTintList = ColorStateList.valueOf(
+            if (enabled) activity.palette.accent else activity.palette.faint)
+        artworkMotionButton.contentDescription = activity.t("player.image.motion") + " · " + activity.t(
             if (enabled) "player.image.motion.on" else "player.image.motion.off")
         if (!enabled || root.visibility != View.VISIBLE || !activity.pageActive) {
             stopImageMotion()

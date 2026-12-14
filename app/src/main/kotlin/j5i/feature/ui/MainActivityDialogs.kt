@@ -50,11 +50,10 @@ internal fun MainActivity.showSettingsSheet() {
     fun entry(key: String, value: String = "", highlighted: Boolean = false, action: () -> Unit): View =
         ThemeUi.button(context, palette, listOf(t(key), value).filter { it.isNotBlank() }.joinToString(" · "),
             if (highlighted) ThemeUi.ROLE_CONTROL else ThemeUi.ROLE_SURFACE_ALT) {
-            dialog.dismiss()
             action()
         }.apply {
             tag = "settingsEntry.$key"
-            minHeight = ThemeUi.controlHeight(context, 48f)
+            minHeight = ThemeUi.controlHeight(context, 36f)
             maxLines = 2
             ellipsize = android.text.TextUtils.TruncateAt.END
             setPadding(ThemeUi.space(context, 8f), ThemeUi.space(context, 3f),
@@ -175,8 +174,7 @@ internal fun MainActivity.showSettingsSheet() {
         }
         category("settings.content") {
             buttons(entry("source.manager") { showProviderManager() }, entry("settings.modules") { showModuleManager() })
-            buttons(entry("practice.separate") { showSeparationSheet() }, entry("model.asr") { showAsrModelSheet() })
-            buttons(entry("model.separation") { showSeparationModelSheet() })
+            buttons(entry("practice.separate") { showSeparationSheet() })
         }
         category("settings.utilities") {
             buttons(entry("settings.transfer") { showTransferSheet() }, entry("tools") { showToolsSheet() })
@@ -352,6 +350,20 @@ internal fun MainActivity.showMetadataEditor() {
             val artist = ThemeUi.input(this@showMetadataEditor, palette, t("metadata.artist")).apply { setText(item.artist) }
             val album = ThemeUi.input(this@showMetadataEditor, palette, t("metadata.album")).apply { setText(item.album) }
             addView(title); addView(artist); addView(album)
+            val uri: android.net.Uri? = runCatching { musicStore.readableUri(item) }.getOrNull()
+            val file: java.io.File? = uri?.path?.let { path -> java.io.File(path) }
+            val info = listOf(
+                t("metadata.file_path") to (uri?.toString() ?: item.uri),
+                t("metadata.file_size") to android.text.format.Formatter.formatShortFileSize(this@showMetadataEditor,
+                    file?.takeIf { it.isFile }?.length() ?: item.size),
+                t("metadata.created") to readableTimestamp(item.addedAt),
+                t("metadata.modified") to readableTimestamp(item.modifiedAt),
+                t("metadata.duration") to readableDuration(item.duration)
+            )
+            addView(ThemeUi.text(this@showMetadataEditor, t("metadata.readonly_section"), 12f, palette, bold = true))
+            info.forEach { (label, value) ->
+                addView(ThemeUi.text(this@showMetadataEditor, "$label：$value", 12f, palette, role = ThemeUi.ROLE_SUB))
+            }
             addView(ThemeUi.button(this@showMetadataEditor, palette, t("metadata.save"), ThemeUi.ROLE_ACCENT_FILL) {
                 try {
                     val updated = musicStore.updateMetadata(item, title.text.toString(), artist.text.toString(), album.text.toString())
@@ -366,6 +378,14 @@ internal fun MainActivity.showMetadataEditor() {
         }
         dialog.show()
     }
+
+private fun readableTimestamp(value: Long): String = if (value <= 0) "—" else
+    java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date(value))
+
+private fun readableDuration(value: Long): String {
+    val seconds = value / 1000
+    return "%d:%02d".format(java.util.Locale.getDefault(), seconds / 60, seconds % 60)
+}
 
 internal fun MainActivity.unlockSource() {
         val now = SystemClock.elapsedRealtime()

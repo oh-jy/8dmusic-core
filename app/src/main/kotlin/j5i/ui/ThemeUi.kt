@@ -5,9 +5,14 @@ import android.content.Context
 import android.app.Dialog
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.ClipDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RadialGradient
+import android.graphics.Shader
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
@@ -27,6 +32,7 @@ import android.widget.SpinnerAdapter
 import android.content.res.ColorStateList
 import android.graphics.Color
 import androidx.appcompat.widget.SwitchCompat
+import androidx.core.graphics.ColorUtils
 
 object ThemeUi {
     const val TEXT_TITLE = 14f
@@ -68,6 +74,8 @@ object ThemeUi {
     )
 
     var colorTheme: Int = 0
+
+    var playbackAccent: Int = 0xff5b8def.toInt()
 
     /** 内置配色数量；设置页与新主题接入都以此为准。 */
     fun themeCount(): Int = 9
@@ -662,6 +670,84 @@ object ThemeUi {
         // SeekBar clips thumbs at its content bounds; preserve room at both ends.
         val horizontalInset = size + inset
         bar.setPadding(horizontalInset, bar.paddingTop, horizontalInset, bar.paddingBottom)
+    }
+
+    fun configurePlaybackSeekBar(bar: SeekBar, p: Palette) {
+        val progress = playbackAccent
+        val background = ColorUtils.setAlphaComponent(progress, 62)
+        val density = bar.context.resources.displayMetrics.density
+        val trackHeight = 2f * density
+        val tailWidth = 39f * density
+        val tailHalfMax = 6.5f * density
+        val headHalf = 1.6f * density
+        val bow = 4.5f * density
+        val headLen = 12f * density
+        val headHeight = 3.2f * density
+        val progressDrawable = object : android.graphics.drawable.Drawable() {
+            private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+            private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+            private var fraction = 0f
+            override fun draw(canvas: Canvas) {
+                val bounds = this.bounds
+                if (bounds.isEmpty) return
+                val centerY = bounds.exactCenterY()
+                paint.color = background
+                canvas.drawRoundRect(bounds.left.toFloat(), centerY - trackHeight / 2f,
+                    bounds.right.toFloat(), centerY + trackHeight / 2f, trackHeight / 2f, trackHeight / 2f, paint)
+                val end = bounds.left + (bounds.width() * fraction)
+                if (end > bounds.left) {
+                    paint.color = progress
+                    canvas.drawRoundRect(bounds.left.toFloat(), centerY - trackHeight / 2f,
+                        end, centerY + trackHeight / 2f, trackHeight / 2f, trackHeight / 2f, paint)
+                }
+                val tailStart = (end - tailWidth).coerceAtLeast(bounds.left.toFloat())
+                val span = end - tailStart
+                val comet = android.graphics.Path().apply {
+                    moveTo(end, centerY - headHalf)
+                    cubicTo(end - span * .33f, centerY - headHalf - bow,
+                        tailStart + span * .25f, centerY - tailHalfMax - bow * .4f,
+                        tailStart, centerY - tailHalfMax)
+                    lineTo(tailStart, centerY + tailHalfMax)
+                    cubicTo(tailStart + span * .25f, centerY + tailHalfMax + bow * .4f,
+                        end - span * .33f, centerY + headHalf + bow,
+                        end, centerY + headHalf)
+                    close()
+                }
+                fillPaint.shader = android.graphics.LinearGradient(end, centerY, tailStart, centerY,
+                    intArrayOf(Color.argb(220, 255, 255, 255),
+                        ColorUtils.setAlphaComponent(progress, 110), Color.TRANSPARENT),
+                    floatArrayOf(0f, .32f, 1f), Shader.TileMode.CLAMP)
+                val saveCount = canvas.save()
+                canvas.clipPath(comet)
+                canvas.drawRect(tailStart, centerY - tailHalfMax - bow,
+                    end + 2f * density, centerY + tailHalfMax + bow, fillPaint)
+                canvas.restoreToCount(saveCount)
+                fillPaint.shader = null
+                paint.color = Color.argb(235, 255, 255, 255)
+                canvas.drawRoundRect(end - headLen, centerY - headHeight / 2f,
+                    end + 1.5f * density, centerY + headHeight / 2f,
+                    headHeight / 2f, headHeight / 2f, paint)
+            }
+            override fun setAlpha(alpha: Int) { paint.alpha = alpha; fillPaint.alpha = alpha }
+            override fun setColorFilter(filter: android.graphics.ColorFilter?) {
+                paint.colorFilter = filter; fillPaint.colorFilter = filter
+            }
+            @Deprecated("Deprecated in Java")
+            override fun getOpacity(): Int = android.graphics.PixelFormat.TRANSLUCENT
+            override fun getIntrinsicHeight(): Int = ((tailHalfMax + bow) * 2f).toInt()
+            override fun getIntrinsicWidth(): Int = -1
+            override fun onBoundsChange(bounds: android.graphics.Rect) {
+                fraction = if (fraction > 0f) fraction else 0f
+            }
+            override fun onLevelChange(level: Int): Boolean {
+                fraction = (level.coerceIn(0, 10000) / 10000f)
+                invalidateSelf()
+                return true
+            }
+        }
+        bar.progressDrawable = progressDrawable
+        bar.thumb = null
+        bar.setPadding(0, bar.paddingTop, 0, bar.paddingBottom)
     }
 
     fun configureSpinner(spinner: Spinner, p: Palette) {

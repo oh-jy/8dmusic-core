@@ -25,6 +25,9 @@ class MusicStore(private val context: Context) {
     }
     var sort = preferences.getString("sort", "name")?.takeUnless { it == "album" } ?: "name"
         private set
+    var localGroup = preferences.getString("localGroup", "none")
+        ?.takeIf { it in setOf("none", "folder", "artist", "album") } ?: "none"
+        private set
     var ascending = preferences.getBoolean("ascending", true)
         private set
     var query = ""
@@ -292,6 +295,12 @@ class MusicStore(private val context: Context) {
 
     fun coverFor(item: MusicItem): String = preferences.getString("cover:${item.uri}", null) ?: item.coverUri
 
+    fun copySongAssociations(source: MusicItem, target: MusicItem) {
+        preferences.getString("cover:${source.uri}", null)?.let {
+            preferences.edit().putString("cover:${target.uri}", it).apply()
+        }
+    }
+
     /** 纯在线引用（online://）独立存储，不进入本地歌曲库；播放时再按需解析真实地址。 */
     fun onlineCached(): List<MusicItem> = jsonSongs(preferences.getString("onlineSongs", "[]"))
 
@@ -380,6 +389,12 @@ class MusicStore(private val context: Context) {
         sort = value
         saveOrder()
         preferences.edit().putString("sort", value).apply()
+    }
+
+    fun setLocalGroup(value: String) {
+        if (value !in setOf("none", "folder", "artist", "album")) return
+        localGroup = value
+        preferences.edit().putString("localGroup", value).apply()
     }
 
     fun toggleAscending() {

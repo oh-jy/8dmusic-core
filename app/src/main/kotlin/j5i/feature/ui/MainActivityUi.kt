@@ -365,7 +365,7 @@ internal fun MainActivity.refreshHomePickers() {
     }
 
 internal fun MainActivity.refreshControls() {
-        ThemeUi.configureSeekBar(seek, palette, playback = true)
+        ThemeUi.configurePlaybackSeekBar(seek, palette)
         sliderControls.values.forEach { ThemeUi.configureSeekBar(it, palette) }
         ThemeUi.configureSeekBar(speedSlider, palette)
         ThemeUi.configureSeekBar(pitchSlider, palette)
@@ -541,6 +541,7 @@ internal fun MainActivity.refreshPlayback() {
         if (isLive && isViewReady(this@refreshPlayback::lyricsView)) {
             lyricsView.setLiveCaption(asrTranscript)
         }
+        playerPage?.updateLiveCaption(asrTranscript)
         if (isViewReady(this@refreshPlayback::lyricsView)) {
             if (isViewReady(this@refreshPlayback::visualizerView)) {
                 lyricsView.visualClock = visualizerView.pcmClock

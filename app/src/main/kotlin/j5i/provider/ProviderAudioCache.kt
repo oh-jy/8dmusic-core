@@ -132,13 +132,13 @@ internal object ProviderAudioCache {
     }
 
     @Synchronized
-    fun deletePrivate(context: Context, id: Long): Boolean {
-        val directory = File(context.filesDir, "provider-audio")
-        val file = audioCacheExtensions.map { File(directory, "$id.$it") }.firstOrNull { it.isFile } ?: return false
+    fun deletePrivate(context: Context, file: File): Boolean {
+        val directory = runCatching { File(context.filesDir, "provider-audio").canonicalFile }.getOrNull() ?: return false
+        if (!file.isFile || runCatching { file.canonicalFile.parentFile != directory }.getOrDefault(true)) return false
         if (!PlaybackCacheMetadata.tryBegin(file)) return false
         try {
-            return if (!file.isFile || file.canonicalFile.parentFile != directory.canonicalFile) false
-            else file.delete().also { if (it) PlaybackCacheMetadata.remove(context, file) }
+            if (!file.isFile) return false
+            return file.delete().also { if (it) PlaybackCacheMetadata.remove(context, file) }
         } finally { PlaybackCacheMetadata.end(file) }
     }
 
@@ -165,7 +165,7 @@ internal object ProviderAudioCache {
         "在线缓存:platform.bilibili" else "在线缓存"
 }
 
-private val audioCacheExtensions = setOf("m4a", "mp3", "flac", "ogg", "aac", "wav")
+val audioCacheExtensions = setOf("m4a", "mp3", "flac", "ogg", "aac", "wav")
 
 internal fun providerAudioFileFormat(mime: String): Pair<String, String> = when (mime) {
     "audio/mpeg" -> "mp3" to "audio/mpeg"

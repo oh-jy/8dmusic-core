@@ -250,7 +250,7 @@ internal fun MainActivity.buildMiniPlayerBar(): LinearLayout {
         contentDescription = t("seek.position")
         bindPlaybackSeek(this) { target -> currentTime.text = time(target) }
     }
-    ThemeUi.configureSeekBar(seek, palette, playback = true)
+    ThemeUi.configurePlaybackSeekBar(seek, palette)
     val timeline = FrameLayout(this).apply {
         tag = "miniTimeline"
         clipChildren = false

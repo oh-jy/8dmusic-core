@@ -58,6 +58,7 @@ class PlaylistDialog(
     private lateinit var count: TextView
     private lateinit var status: TextView
     private lateinit var sortButton: TextView
+    private lateinit var groupButton: TextView
     private lateinit var orderButton: ImageView
     private lateinit var locate: ImageView
     private lateinit var rescan: ImageView
@@ -95,6 +96,8 @@ class PlaylistDialog(
     private var saveOpen = false
     private var reorderMode = false
     private var filtersExpanded = !embedded
+    private var folderPath = emptyList<String>()
+    private val rowViews = mutableMapOf<Long, View>()
     private fun t(key: String) = AppLanguage.text(context, key)
 
     fun isShowing(): Boolean = dialog?.isShowing == true
@@ -198,6 +201,7 @@ class PlaylistDialog(
             })
         }
         sortButton = textAction(t("sort.${store.sort}")) { showSortOptions() }
+        groupButton = textAction(t("local.group.none.short")) { showGroupOptions() }
         // 升降序对全部排序方式共用，固定在列表头部，不再作为排序菜单里的选项。
         orderButton = iconButton(
             if (store.ascending) HeaderGlyph.ARROW_UP else HeaderGlyph.ARROW_DOWN,
@@ -219,6 +223,7 @@ class PlaylistDialog(
         rescan = iconButton(HeaderGlyph.SCAN, t("scan")) { (context as? PlaylistHost)?.scanMusic() }
         root.addView(ThemeUi.row(c).apply {
             addView(sortButton, LinearLayout.LayoutParams(-2, dp(32)))
+            addView(groupButton, LinearLayout.LayoutParams(-2, dp(32)))
             addView(count, LinearLayout.LayoutParams(0, dp(32), 1f))
             addView(filterToggle, LinearLayout.LayoutParams(-2, dp(32)))
             addView(rescan, LinearLayout.LayoutParams(dp(32), dp(32)))
@@ -371,6 +376,18 @@ class PlaylistDialog(
             null
         )
         sortButton.compoundDrawablePadding = dp(4)
+        val groupMode = store.localGroup
+        val groupLabel = if (groupMode == "none") t("local.group.none.short") else t("local.group.$groupMode")
+        groupButton.text = groupLabel
+        groupButton.contentDescription = "${t("local.group.menu.title")}: $groupLabel"
+        groupButton.setTextColor(if (groupMode == "none") p.sub else p.accent)
+        groupButton.setCompoundDrawablesRelativeWithIntrinsicBounds(
+            null, null,
+            HeaderIconDrawable(HeaderGlyph.CHEVRON_DOWN, if (groupMode == "none") p.sub else p.accent,
+                dp(12), dp(1.6f)),
+            null
+        )
+        groupButton.compoundDrawablePadding = dp(4)
         orderButton.visibility = if (store.sort == "manual") View.GONE else View.VISIBLE
         orderButton.setImageDrawable(HeaderIconDrawable(
             if (store.ascending) HeaderGlyph.ARROW_UP else HeaderGlyph.ARROW_DOWN,
@@ -383,11 +400,25 @@ class PlaylistDialog(
         locate.setImageDrawable(HeaderIconDrawable(HeaderGlyph.LOCATE, p.accent, dp(16), dp(1.7f)))
         val localPlaying = (context as? PlaylistHost)?.isLocalMusicPlaying() == true
         locate.alpha = if (localPlaying) 1f else 0.4f
+        if (groupMode == "folder" && folderPath.isNotEmpty()) {
+            val prefix = folderPath.joinToString("/")
+            val exists = songs.any { song ->
+                val folder = folderOf(song)
+                folder == prefix || folder.startsWith("$prefix/")
+            }
+            if (!exists) folderPath = emptyList()
+        }
         list.removeAllViews()
         rowTops.clear()
-        songs.forEachIndexed { index, song -> list.addView(row(song, index)) }
-        val active = songs.indexOfFirst { it.id == currentId }
-        if (scrollToPlaying && active >= 0) scrollToCurrentRow(active)
+        rowViews.clear()
+        when (groupMode) {
+            "folder" -> renderFolderGroups()
+            "artist", "album" -> renderDimensionGroups(groupMode)
+            else -> songs.forEachIndexed { index, song ->
+                list.addView(row(song, index, index, draggable = true))
+            }
+        }
+        if (scrollToPlaying) scrollToCurrentRow(quiet = true)
         if (songs.isEmpty() && hasAudioPermission()) {
             list.addView(ThemeUi.text(context,
                 t(if (store.playlistIndex == FAVORITES_INDEX) "playlist.empty.favorites"
@@ -430,39 +461,193 @@ class PlaylistDialog(
         sheet.show()
     }
 
-    private fun scrollToCurrentRow(active: Int = songs.indexOfFirst { it.id == currentId }, quiet: Boolean = false) {
-        if (active < 0) {
+    private fun showGroupOptions() {
+        lateinit var sheet: Dialog
+        sheet = ThemeUi.showSheet(context, p, t("local.group.menu.title")) {
+            listOf("none", "folder", "artist", "album").forEach { key ->
+                addView(sheetButton(t("local.group.$key"),
+                    if (store.localGroup == key) ThemeUi.ROLE_ACCENT_FILL else ThemeUi.ROLE_CONTROL) {
+                    store.setLocalGroup(key)
+                    folderPath = emptyList()
+                    sheet.dismiss()
+                    refresh()
+                })
+            }
+        }
+        sheet.show()
+    }
+
+    private fun folderOf(song: MusicItem): String =
+        song.folder.replace('\\', '/').split('/').filter { it.isNotBlank() }.joinToString("/")
+
+    private fun groupCollator() = java.text.Collator.getInstance(java.util.Locale.CHINA)
+
+    /** 歌手 / 专辑：分组标题直接嵌在当前列表里，组内歌曲沿用现有排序。 */
+    private fun renderDimensionGroups(mode: String) {
+        val unknown = t(if (mode == "artist") "local.group.unknown_artist" else "local.group.unknown_album")
+        val grouped = songs.groupBy { song ->
+            if (mode == "artist") song.artist.ifBlank { unknown } else song.album.ifBlank { unknown }
+        }
+        val collator = groupCollator()
+        val entries = grouped.entries.sortedWith(compareBy(collator) { it.key })
+        val ordered = if (store.ascending) entries else entries.reversed()
+        ordered.forEach { (label, items) ->
+            list.addView(sectionHeader(label, items.size))
+            items.forEachIndexed { index, song ->
+                list.addView(row(song, -1, index, draggable = false))
+            }
+        }
+    }
+
+    /** 文件夹：当前层级只展示直接子目录与直属歌曲，点目录继续下钻。 */
+    private fun renderFolderGroups() {
+        val current = folderPath.joinToString("/")
+        if (folderPath.isNotEmpty()) list.addView(folderBackRow())
+        val children = linkedSetOf<String>()
+        songs.forEach { song ->
+            val folder = folderOf(song)
+            val rest = when {
+                current.isEmpty() -> folder
+                folder.startsWith("$current/") -> folder.removePrefix("$current/")
+                else -> ""
+            }
+            if (rest.isNotEmpty()) children.add(rest.substringBefore('/'))
+        }
+        val collator = groupCollator()
+        val ordered = children.sortedWith(collator)
+        val folders = if (store.ascending) ordered else ordered.reversed()
+        folders.forEach { name ->
+            val full = if (current.isEmpty()) name else "$current/$name"
+            val count = songs.count { song ->
+                val folder = folderOf(song)
+                folder == full || folder.startsWith("$full/")
+            }
+            list.addView(folderHeader(name, count) {
+                folderPath = folderPath + name
+                refresh(scrollToPlaying = false)
+                listScroll.post { listScroll.scrollTo(0, 0) }
+            })
+        }
+        songs.filter { folderOf(it) == current }.forEachIndexed { index, song ->
+            list.addView(row(song, -1, index, draggable = false))
+        }
+    }
+
+    private fun sectionHeader(label: String, count: Int): View {
+        val c = context
+        return ThemeUi.row(c).apply {
+            setPadding(dp(8), dp(5), dp(6), dp(5))
+            background = ThemeUi.bgDrawable(c, p.control, 8f)
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
+                topMargin = gap(3)
+                bottomMargin = gap(3)
+            }
+            addView(ThemeUi.text(c, label, if (compact) 12f else 13f, p, bold = true).apply {
+                ThemeUi.hideOverflow(this)
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(ThemeUi.text(c, t("local.group.song_count").format(count),
+                ThemeUi.TEXT_CAPTION, p, role = ThemeUi.ROLE_SUB))
+        }
+    }
+
+    private fun folderHeader(label: String, count: Int, action: () -> Unit): View {
+        val c = context
+        return ThemeUi.row(c).apply {
+            setPadding(dp(8), dp(5), dp(6), dp(5))
+            background = ThemeUi.bgDrawable(c, p.control, 8f)
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
+                topMargin = gap(3)
+                bottomMargin = gap(3)
+            }
+            contentDescription = "$label, ${t("local.group.song_count").format(count)}"
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { action() }
+            addView(ThemeUi.text(c, label, if (compact) 12f else 13f, p, bold = true).apply {
+                ThemeUi.hideOverflow(this)
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(ThemeUi.text(c, t("local.group.song_count").format(count),
+                ThemeUi.TEXT_CAPTION, p, role = ThemeUi.ROLE_SUB))
+            addView(ThemeUi.text(c, "›", 17f, p, role = ThemeUi.ROLE_FAINT).apply {
+                gravity = Gravity.CENTER
+                setPadding(dp(6), 0, 0, 0)
+            })
+        }
+    }
+
+    private fun folderBackRow(): View {
+        val c = context
+        return ThemeUi.row(c).apply {
+            setPadding(dp(8), dp(5), dp(8), dp(5))
+            background = ThemeUi.bgDrawable(c, p.surfaceAlt, 8f)
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
+                topMargin = gap(2)
+                bottomMargin = gap(3)
+            }
+            setOnClickListener {
+                folderPath = folderPath.dropLast(1)
+                refresh(scrollToPlaying = false)
+            }
+            addView(ThemeUi.text(c, "↑ ${t("local.group.back")}", ThemeUi.TEXT_META, p,
+                role = ThemeUi.ROLE_ACCENT))
+            addView(ThemeUi.text(c, folderPath.joinToString(" / "), ThemeUi.TEXT_CAPTION, p,
+                role = ThemeUi.ROLE_SUB).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(8), 0, 0, 0)
+                ThemeUi.hideOverflow(this)
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+        }
+    }
+
+    private fun scrollToCurrentRow(quiet: Boolean = false, revealFolder: Boolean = false) {
+        var target = rowViews[currentId]
+        if (target == null && revealFolder && store.localGroup == "folder") {
+            val song = source.firstOrNull { it.id == currentId }
+            if (song != null) {
+                val path = folderOf(song).split('/').filter { it.isNotBlank() }
+                if (path != folderPath) {
+                    folderPath = path
+                    refresh(scrollToPlaying = false)
+                    scrollToCurrentRow(quiet = quiet, revealFolder = false)
+                    return
+                }
+            }
+        }
+        if (target == null) {
             if (!quiet) Toast.makeText(context, t("playlist.locate.missing"), Toast.LENGTH_SHORT).show()
             return
         }
+        val rowView = target
         listScroll.post {
-            val target = list.getChildAt(active) ?: return@post
-            val center = target.top + target.height / 2
+            val center = rowView.top + rowView.height / 2
             listScroll.smoothScrollTo(0, (center - listScroll.height / 2).coerceAtLeast(0))
         }
     }
 
     private fun locateButton(): ImageView =
         iconButton(HeaderGlyph.LOCATE, t("playlist.locate")) {
-            if ((context as? PlaylistHost)?.isLocalMusicPlaying() == true) scrollToCurrentRow()
+            if ((context as? PlaylistHost)?.isLocalMusicPlaying() == true) scrollToCurrentRow(revealFolder = true)
             else Toast.makeText(context, t("playlist.locate.local"), Toast.LENGTH_SHORT).show()
         }
 
-    private fun row(song: MusicItem, index: Int): View {
+    private fun row(song: MusicItem, index: Int, zebraIndex: Int = index, draggable: Boolean = true): View {
         val c = context
         val active = song.id == currentId
         val height = ThemeUi.controlHeight(c)
         val row = ThemeUi.row(c).apply {
-            setPadding(dp(2), 0, 0, 0)
-            background = ThemeUi.alternatingRowBackground(this, p, index, active)
+            setPadding(dp(if (draggable) 2 else 8), 0, 0, 0)
+            background = ThemeUi.alternatingRowBackground(this, p, zebraIndex, active)
             layoutParams = LinearLayout.LayoutParams(-1, height).apply { bottomMargin = gap(2) }
             isSelected = active
         }
-        row.addView(ThemeUi.text(c, "☰", ThemeUi.TEXT_META, p, role = ThemeUi.ROLE_FAINT).apply {
-            tag = "dragHandle"
-            gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(dp(if (compact) 22 else 30), height)
-        })
+        rowViews[song.id] = row
+        if (draggable) {
+            row.addView(ThemeUi.text(c, "☰", ThemeUi.TEXT_META, p, role = ThemeUi.ROLE_FAINT).apply {
+                tag = "dragHandle"
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(dp(if (compact) 22 else 30), height)
+            })
+        }
         row.addView(LinearLayout(c).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL
@@ -510,19 +695,21 @@ class PlaylistDialog(
             setOnClickListener { showRowActions(song) }
         })
         row.setOnClickListener {
-            if (!reorderMode && dragging < 0) play(song)
+            if (dragging < 0 && (!reorderMode || !draggable)) play(song)
         }
-        row.findViewWithTag<TextView>("dragHandle")?.setOnTouchListener { view, event ->
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    beginDrag(index, row, event.rawY)
-                    view.parent.requestDisallowInterceptTouchEvent(true)
-                    true
+        if (draggable) {
+            row.findViewWithTag<TextView>("dragHandle")?.setOnTouchListener { view, event ->
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        beginDrag(index, row, event.rawY)
+                        view.parent.requestDisallowInterceptTouchEvent(true)
+                        true
+                    }
+                    MotionEvent.ACTION_MOVE -> { moveDrag(event.rawY); true }
+                    MotionEvent.ACTION_UP -> { finishDrag(cancel = false); true }
+                    MotionEvent.ACTION_CANCEL -> { finishDrag(cancel = true); true }
+                    else -> dragging >= 0
                 }
-                MotionEvent.ACTION_MOVE -> { moveDrag(event.rawY); true }
-                MotionEvent.ACTION_UP -> { finishDrag(cancel = false); true }
-                MotionEvent.ACTION_CANCEL -> { finishDrag(cancel = true); true }
-                else -> dragging >= 0
             }
         }
         return row
@@ -700,7 +887,7 @@ class PlaylistDialog(
         }
 
     private fun beginDrag(index: Int, row: View, rawY: Float) {
-        if (dragging >= 0) return
+        if (dragging >= 0 || store.localGroup != "none" || index !in songs.indices) return
         // 以用户当前看见的顺序为基准，不套用可能已过期的手动缓存。
         store.adoptManualOrder(songs.map { it.id })
         store.commitManualOrder()

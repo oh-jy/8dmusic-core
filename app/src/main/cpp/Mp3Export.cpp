@@ -11,7 +11,7 @@ uint32_t u32(const unsigned char *p) {
     return uint32_t(p[0]) | uint32_t(p[1]) << 8 | uint32_t(p[2]) << 16 | uint32_t(p[3]) << 24;
 }
 
-void encode(const char *wavPath, const char *mp3Path) {
+void encode(const char *wavPath, const char *mp3Path, int bitrate) {
     FILE *in = std::fopen(wavPath, "rb");
     FILE *out = std::fopen(mp3Path, "wb");
     lame_t lame = nullptr;
@@ -48,7 +48,7 @@ void encode(const char *wavPath, const char *mp3Path) {
         }
         lame = lame_init();
         if (!lame || lame_set_in_samplerate(lame, sampleRate) ||
-            lame_set_num_channels(lame, 2) || lame_set_brate(lame, 192) ||
+            lame_set_num_channels(lame, 2) || lame_set_brate(lame, bitrate) ||
             lame_set_quality(lame, 2) || lame_set_mode(lame, STEREO) ||
             lame_init_params(lame) < 0) throw std::string("MP3 编码器初始化失败");
         std::vector<short> pcm(8192 * 2);
@@ -87,7 +87,22 @@ Java_com_j5i_spatial8d_Mp3Export_nativeEncode(JNIEnv *env, jclass, jstring wav, 
     const char *wavPath = env->GetStringUTFChars(wav, nullptr);
     const char *mp3Path = env->GetStringUTFChars(mp3, nullptr);
     try {
-        encode(wavPath, mp3Path);
+        encode(wavPath, mp3Path, 192);
+    } catch (const std::string &message) {
+        env->ThrowNew(env->FindClass("java/io/IOException"), message.c_str());
+    } catch (...) {
+        env->ThrowNew(env->FindClass("java/io/IOException"), "MP3 编码失败");
+    }
+    env->ReleaseStringUTFChars(wav, wavPath);
+    env->ReleaseStringUTFChars(mp3, mp3Path);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_j5i_spatial8d_Mp3Export_nativeEncodeBitrate(JNIEnv *env, jclass, jstring wav, jstring mp3, jint bitrate) {
+    const char *wavPath = env->GetStringUTFChars(wav, nullptr);
+    const char *mp3Path = env->GetStringUTFChars(mp3, nullptr);
+    try {
+        encode(wavPath, mp3Path, bitrate > 0 ? bitrate : 192);
     } catch (const std::string &message) {
         env->ThrowNew(env->FindClass("java/io/IOException"), message.c_str());
     } catch (...) {

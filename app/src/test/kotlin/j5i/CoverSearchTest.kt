@@ -2,6 +2,7 @@ package j5i.spatial8d
 
 import j5i.spatial8d.feature.ui.coverMatchRank
 import j5i.spatial8d.feature.ui.parseQqCovers
+import j5i.spatial8d.feature.ui.parseQqSmartboxAlbums
 import j5i.spatial8d.feature.ui.parseKugouCovers
 import j5i.spatial8d.feature.ui.parseNeteaseCovers
 import j5i.spatial8d.feature.ui.rankCoverCandidates
@@ -63,5 +64,18 @@ class CoverSearchTest {
         assertEquals("原声带", merged.first().album)
         assertEquals("https://p1.music.126.net/album.jpg?param=800y800", merged.last().imageUrl)
         assertEquals("https://p1.music.126.net/album.jpg?param=300y300", merged.last().previewUrl)
+    }
+
+    @Test fun parsesQqSmartboxAlbumFallback() {
+        val albums = parseQqSmartboxAlbums(JSONArray("""[
+            {"mid":"003icACO1VQlkk","name":"日落","singer":"孙燕姿","pic":"http://y.gtimg.cn/music/photo_new/T002R180x180M000003icACO1VQlkk_1.jpg"},
+            {"mid":"../invalid","name":"Invalid","singer":"孙燕姿","pic":"javascript:invalid"}
+        ]"""))
+        assertEquals(1, albums.size)
+        assertEquals("日落", albums.single().title)
+        assertEquals("https://y.gtimg.cn/music/photo_new/T002R800x800M000003icACO1VQlkk_1.jpg",
+            albums.single().imageUrl)
+        assertEquals("https://y.gtimg.cn/music/photo_new/T002R300x300M000003icACO1VQlkk_1.jpg",
+            albums.single().previewUrl)
     }
 }

@@ -118,6 +118,7 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
     internal var pageActive = true
     internal var updateNetworkCallback: android.net.ConnectivityManager.NetworkCallback? = null
     internal var exporting = false
+    internal var onlineDownloading = false
     internal var exportProgressDialog: android.app.Dialog? = null
     internal var exportProgressText: android.widget.TextView? = null
     internal var exportStartedAt = 0L
@@ -286,23 +287,45 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
     internal var sourceStatusView: TextView? = null
     internal var playlistDialog: PlaylistDialog? = null
     internal var separationSheet: android.app.Dialog? = null
+    internal var vocalBalanceSheet: android.app.Dialog? = null
     internal var seekGuardUntil = 0L
     internal var sleepTimerTask: Runnable? = null
     internal var sleepTimerDeadline = 0L
     internal var micRecorder: MicWavRecorder? = null
     internal val offlineAsrLazy = lazy {
         OfflineAsr(this,
-            onText = { text -> main.post { if (offlineAsrEnabled) { asrTranscript = text; refreshPlayback() } } },
+            onText = { text -> main.post { if (offlineAsrEnabled) {
+                val current = text.trim()
+                if (current.isBlank()) return@post
+                val committed = asrHistory.joinToString("\n")
+                asrCurrentResult = current
+                asrTranscript = if (committed.isBlank()) current else "$committed\n$current"
+                if (asrHistory.size > 200) asrHistory.removeAt(0)
+                refreshPlayback()
+            } } },
             onError = { error -> main.post {
                 if (offlineAsrEnabled) {
                     setOfflineAsrPreference(false)
                     toast("${t("main.asr.failed")}: $error")
                 }
             } },
+            onEndpoint = {
+                main.post {
+                    if (offlineAsrEnabled && asrCurrentResult.isNotBlank()) {
+                        asrHistory.add(asrCurrentResult)
+                        if (asrHistory.size > 200) asrHistory.removeAt(0)
+                        asrCurrentResult = ""
+                        asrTranscript = asrHistory.joinToString("\n")
+                        refreshPlayback()
+                    }
+                }
+            },
         )
     }
     internal val offlineAsr get() = offlineAsrLazy.value
     internal var asrTranscript = ""
+    internal val asrHistory = mutableListOf<String>()
+    private var asrCurrentResult = ""
     @Volatile internal var offlineAsrEnabled = false
     internal val offlineAsrConfigured get() = preferences.getBoolean("offlineAsrEnabled", false)
     private var rhythmFlashCameraId: String? = null
@@ -323,6 +346,8 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
     internal fun syncOfflineAsr() {
         offlineAsrEnabled = isLive && offlineAsrConfigured && OfflineAsrModels.directory(this) != null
         asrTranscript = ""
+        asrCurrentResult = ""
+        asrHistory.clear()
         if (offlineAsrEnabled) offlineAsr.start() else if (offlineAsrLazy.isInitialized()) offlineAsr.stop()
     }
     internal lateinit var liveTimeline: LinearLayout
@@ -392,6 +417,7 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
     internal val openAudio = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@registerForActivityResult
         addAndPlay(uri)
+        vocalBalanceSheet?.takeIf { it.isShowing }?.dismiss()
         separationSheet?.let { dialog ->
             if (dialog.isShowing) dialog.dismiss()
             separationSheet = null

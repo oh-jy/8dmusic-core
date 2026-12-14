@@ -145,9 +145,22 @@ internal object ArtistImageSearch {
         }
         val sources = linkedMapOf<String, () -> List<ArtistImageCandidate>>(
             "QQ音乐" to {
-                val json = request("https://c.y.qq.com/soso/fcgi-bin/client_search_cp?w=${encode(name)}&format=json&t=9&n=15&p=1", "https://y.qq.com/")
-                require(json.optInt("code", -1) == 0)
-                parseQqArtistImages(json.optJSONObject("data")?.optJSONObject("singer")?.optJSONArray("list") ?: JSONArray())
+                val primary = runCatching {
+                    request("https://c.y.qq.com/soso/fcgi-bin/client_search_cp" +
+                        "?w=${encode(name)}&format=json&t=9&n=15&p=1", "https://y.qq.com/")
+                }.getOrNull()
+                val parsed = primary?.takeIf { it.optInt("code", -1) == 0 }?.let {
+                    parseQqArtistImages(it.optJSONObject("data")?.optJSONObject("singer")?.optJSONArray("list")
+                        ?: JSONArray())
+                }.orEmpty()
+                if (parsed.isNotEmpty()) parsed else {
+                    val json = request("https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg" +
+                        "?key=${encode(name)}&format=json", "https://y.qq.com/")
+                    require(json.optInt("code", -1) == 0)
+                    parseQqSmartboxArtistImages(
+                        json.optJSONObject("data")?.optJSONObject("singer")?.optJSONArray("itemlist") ?: JSONArray()
+                    )
+                }
             },
             "酷狗" to {
                 val json = request("https://mobileservice.kugou.com/api/v3/search/singer?keyword=${encode(name)}&page=1&pagesize=10", "https://www.kugou.com/")
@@ -225,6 +238,16 @@ internal fun parseQqArtistImages(rows: JSONArray): List<ArtistImageCandidate> =
             ?: mid.takeIf { it.matches(Regex("[A-Za-z0-9]+")) }
                 ?.let { "https://y.gtimg.cn/music/photo_new/T001R500x500M000$it.jpg" }
         image?.let { ArtistImageCandidate(row.optString("singerName").ifBlank { row.optString("name") }, "QQ音乐", it) }
+    } }
+
+internal fun parseQqSmartboxArtistImages(rows: JSONArray): List<ArtistImageCandidate> =
+    (0 until rows.length()).mapNotNull { index -> rows.optJSONObject(index)?.let { row ->
+        val name = row.optString("name").ifBlank { row.optString("singer") }
+        val mid = row.optString("mid")
+        val image = artistImageUrl(row.optString("pic"))?.replace("R150x150", "R500x500")
+            ?: mid.takeIf { it.matches(Regex("[A-Za-z0-9]+")) }
+                ?.let { "https://y.gtimg.cn/music/photo_new/T001R500x500M000$it.jpg" }
+        image?.let { ArtistImageCandidate(name, "QQ音乐", it) }
     } }
 
 internal fun parseKugouArtistImages(rows: JSONArray): List<ArtistImageCandidate> =

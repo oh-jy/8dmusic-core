@@ -12,6 +12,7 @@ import j5i.spatial8d.feature.playback.showPlaylist
 import j5i.spatial8d.feature.playback.togglePlaybackRecording
 import j5i.spatial8d.feature.source.openCurrentRadioSchedule
 import j5i.spatial8d.feature.source.openOnlineSearch
+import j5i.spatial8d.feature.source.showProviderManager
 import j5i.spatial8d.feature.source.showSourceSheet
 import j5i.spatial8d.feature.source.tryRadioSource
 import j5i.spatial8d.audio.PlaybackService
@@ -187,6 +188,72 @@ internal fun MainActivity.showEqualizerPresetPicker() {
     }
 }
 
+internal fun MainActivity.showVocalBalanceSheet() {
+    if (isLive) return
+    val playback = service ?: return
+    var instrumental = preferences.getInt("vocalBalanceInstrumental", 100).coerceIn(0, 200)
+    var vocals = preferences.getInt("vocalBalanceVocals", 100).coerceIn(0, 200)
+    lateinit var instrumentalLabel: TextView
+    lateinit var vocalsLabel: TextView
+    fun label(value: Int) = "$value%"
+    fun apply() {
+        preferences.edit()
+            .putInt("vocalBalanceInstrumental", instrumental)
+            .putInt("vocalBalanceVocals", vocals).apply()
+        instrumentalLabel.text = t("practice.instrumental") + " " + label(instrumental)
+        vocalsLabel.text = t("practice.vocals") + " " + label(vocals)
+        playback.setVocalBalance(instrumental.toFloat(), vocals.toFloat())
+        if (playback.isStemMix) playback.setStemMixGains(instrumental.toFloat(), vocals.toFloat())
+    }
+    val dialog = ThemeUi.showSheet(this, palette, t("player.vocal_balance"), subtitle = t("player.vocal_balance_hint")) {
+        instrumentalLabel = ThemeUi.text(this@showVocalBalanceSheet, "", 12f, palette)
+        addView(instrumentalLabel)
+        val instrumentalSlider = SeekBar(this@showVocalBalanceSheet).apply {
+            max = 200
+            progress = instrumental
+            ThemeUi.configureSeekBar(this, palette, playback = true)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
+                    if (!fromUser) return
+                    instrumental = value
+                    apply()
+                }
+                override fun onStartTrackingTouch(bar: SeekBar) = Unit
+                override fun onStopTrackingTouch(bar: SeekBar) = Unit
+            })
+        }
+        addView(instrumentalSlider, LinearLayout.LayoutParams(-1, -2))
+        vocalsLabel = ThemeUi.text(this@showVocalBalanceSheet, "", 12f, palette)
+        addView(vocalsLabel)
+        val vocalSlider = SeekBar(this@showVocalBalanceSheet).apply {
+            max = 200
+            progress = vocals
+            ThemeUi.configureSeekBar(this, palette, playback = true)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
+                    if (!fromUser) return
+                    vocals = value
+                    apply()
+                }
+                override fun onStartTrackingTouch(bar: SeekBar) = Unit
+                override fun onStopTrackingTouch(bar: SeekBar) = Unit
+            })
+        }
+        addView(vocalSlider, LinearLayout.LayoutParams(-1, -2))
+        addView(ThemeUi.button(this@showVocalBalanceSheet, palette, t("player.vocal_balance.reset")) {
+            instrumental = 100
+            vocals = 100
+            instrumentalSlider.progress = instrumental
+            vocalSlider.progress = vocals
+            apply()
+        }, LinearLayout.LayoutParams(-1, ThemeUi.dp(this@showVocalBalanceSheet, 40f)))
+        apply()
+    }
+    dialog.setOnDismissListener { vocalBalanceSheet = null }
+    vocalBalanceSheet = dialog
+    dialog.show()
+}
+
 internal fun MainActivity.showEqualizerSheet() {
     val sliders = mutableListOf<SeekBar>()
     val values = mutableListOf<TextView>()
@@ -284,7 +351,7 @@ internal fun MainActivity.showMiniPlayerMoreSheet() {
             (0 until storedPins.length()).any { storedPins.optString(it) == stationId }
         val actions = listOf<Pair<String, () -> Unit>>(
             t("source.radio.schedule") to { if (isLive) openCurrentRadioSchedule() },
-            t("model.asr") to { showAsrModelSheet() },
+            t("source.manager") to { showProviderManager() },
             t("live.lines") to { showRadioStreamPicker() },
             t(if (recordingKind == "playback") "playlist.record.stop" else "ui.record.radio") to {
                 if (isLive) togglePlaybackRecording(status)

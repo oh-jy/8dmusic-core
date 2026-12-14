@@ -53,13 +53,25 @@ class PlaybackService : Service() {
     }
 
     val player = SpatialPlayer(this)
+    @Volatile var stemTracks: Pair<MusicItem, MusicItem>? = null
+        private set
+    val isStemMix get() = stemTracks != null
+    @Volatile var stemGains: Pair<Float, Float> = 1f to 0.65f
+        private set
+    fun setStemMixGains(instrumental: Float, vocals: Float) {
+        stemGains = instrumental.coerceIn(0f, 2f) to vocals.coerceIn(0f, 2f)
+        player.setStemMixGains(stemGains.first, stemGains.second)
+    }
+    fun setVocalBalance(instrumental: Float, vocals: Float) {
+        player.setVocalBalance(instrumental, vocals)
+    }
     private val timeline = PlaybackTimeline()
     val playbackPosition: Double get() = timeline.position(player.position)
     val playbackDuration: Double get() = timeline.duration(player.duration)
     var abLoop: AbLoopRange? = null
         private set
     val supportsAbLoop get() = currentItem?.let { !it.isOnlineAudio() && it.album != "FM 回听" } == true &&
-        dualTracks == null && !player.reverse
+        stemTracks == null && dualTracks == null && !player.reverse
     private val abTicker = object : Runnable {
         override fun run() {
             val range = abLoop ?: return
@@ -215,7 +227,15 @@ class PlaybackService : Service() {
                     loadDual(pair.first, pair.second, position, desiredPlaying || player.isPlaying, preserveSwap = true)
                     return@post
                 }
+                val stems = stemTracks
+                if (stems != null) {
+                    loadStemMix(stems.first, stems.second, position, desiredPlaying || player.isPlaying,
+                        stemGains.first, stemGains.second)
+                    return@post
+                }
                 val item = currentItem ?: return@post
+                controlsPreset?.let { player.preset = it }
+                controlsTransform?.let { player.transform = it }
                 load(item, queue, autoplay = desiredPlaying || player.isPlaying, resumePosition = position)
             }
         }
@@ -259,6 +279,7 @@ class PlaybackService : Service() {
         }
         val own = ++loadGeneration
         dualTracks = null
+        stemTracks = null
         desiredPlaying = autoplay
         pausedByFocus = false
         if (!autoplay || currentItem?.uri != item.uri) autoplayFailures = 0
@@ -329,6 +350,75 @@ class PlaybackService : Service() {
         }
     }
 
+    fun loadStemMix(instrumental: MusicItem, vocals: MusicItem, resumePosition: Double = 0.0,
+        autoplay: Boolean = true, instrumentalGain: Float = 1f, vocalGain: Float = 0.65f) {
+        clearAbLoop()
+        require(!instrumental.isOnlineAudio() && !vocals.isOnlineAudio())
+        controlsPreset?.let { player.preset = it }
+        controlsTransform?.let { player.transform = it }
+        controlsReverse?.let { player.reverse = it }
+        timeline.begin(resumePosition, maxOf(instrumental.duration, vocals.duration) / 1000.0)
+        isLoading = true
+        val own = ++loadGeneration
+        dualTracks = null
+        stemTracks = instrumental to vocals
+        setStemMixGains(instrumentalGain, vocalGain)
+        currentItem = instrumental
+        queue = listOf(instrumental, vocals)
+        desiredPlaying = autoplay
+        pausedByFocus = false
+        transitioning = false
+        radio.stop()
+        player.stop()
+        player.seekRestartSupported = true
+        updateMedia("${instrumental.name} + ${vocals.name}", "", false, playbackPosition, playbackDuration)
+        val heads = arrayOfNulls<j5i.spatial8d.core.PcmBuffer>(2)
+        fun prepareIfReady() {
+            val first = heads[0]
+            val second = heads[1]
+            if (first != null && second != null) {
+                player.prepareStemMix(first, second, instrumental.duration / 1000.0, vocals.duration / 1000.0)
+                setStemMixGains(stemGains.first, stemGains.second)
+                timeline.finish()
+                isLoading = false
+                if (desiredPlaying && requestPlaybackFocus()) player.play()
+                updateMedia("${instrumental.name} + ${vocals.name}", "", player.isPlaying, player.position, player.duration)
+                onPlaybackChanged?.invoke()
+            }
+        }
+        listOf(instrumental, vocals).forEachIndexed { index, item ->
+            dualDecodeExecutor.execute {
+                try {
+                    var published = false
+                    val result = AudioDecoder(this).decode(store.readableUri(item), {}, { own == loadGeneration }, onHead = { head, _ ->
+                        published = true
+                        main.post {
+                            if (own != loadGeneration) return@post
+                            heads[index] = head
+                            prepareIfReady()
+                        }
+                    }, startPositionSec = resumePosition)
+                    if (!published) {
+                        result.close()
+                        check(resumePosition > 0) { t("playback.load_failed") }
+                    }
+                } catch (exception: Exception) {
+                    main.post {
+                        if (own == loadGeneration) {
+                            player.stop()
+                            timeline.finish()
+                            isLoading = false
+                            stemTracks = null
+                            desiredPlaying = false
+                            onPlaybackError?.invoke(exception.message ?: t("playback.load_failed"))
+                            onPlaybackChanged?.invoke()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     fun seekRadioReplay(position: Double) {
         val item = currentItem?.takeIf { it.album == "FM 回听" } ?: return
         load(item, queue, autoplay = desiredPlaying || player.isPlaying, resumePosition = position)
@@ -338,9 +428,12 @@ class PlaybackService : Service() {
         if (!looping && abLoop?.let { position < it.start || position >= it.end } == true) clearAbLoop()
         val item = currentItem
         val pair = dualTracks
+        val stemPair = stemTracks
         val autoplay = desiredPlaying || player.isPlaying
         when {
             item?.album == "FM 回听" -> seekRadioReplay(position)
+            isLoading && stemPair != null -> loadStemMix(stemPair.first, stemPair.second, position, autoplay,
+                stemGains.first, stemGains.second)
             isLoading && pair != null -> loadDual(pair.first, pair.second, position, autoplay, preserveSwap = true)
             isLoading && item != null && !item.isOnlineAudio() -> load(item, queue, autoplay, position)
             else -> player.seek(position, userInitiated = true)
@@ -355,6 +448,7 @@ class PlaybackService : Service() {
         isLoading = true
         val own = ++loadGeneration
         dualTracks = left to right
+        stemTracks = null
         currentItem = left
         queue = listOf(left, right)
         desiredPlaying = autoplay

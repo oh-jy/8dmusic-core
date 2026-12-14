@@ -5,4 +5,6 @@ public final class SeparationDsp {
     private SeparationDsp() {}
     public static native float[] stft(float[] input, int fft, int hop, int bins, int times, boolean inverse);
     public static native float[] readSegment(String path, int sourceRate, int targetRate, long start, int frames);
+    public static native void resampleFile(String sourcePath, String targetPath,
+        int sourceRate, int targetRate, long sourceFrames);
 }

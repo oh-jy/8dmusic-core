@@ -13,8 +13,13 @@ extern "C" JNIEXPORT jfloatArray JNICALL Java_com_j5i_spatial8d_SeparationDsp_st
         if (!input || env->GetArrayLength(input) != expected) throw std::invalid_argument("Invalid STFT input");
         std::vector<float> data(expected);
         env->GetFloatArrayRegion(input,0,expected,data.data());
-        SeparationStft transform(size,hop,bins,times);
-        auto output = inverse ? transform.decode(data) : transform.encode(data);
+        thread_local std::unique_ptr<SeparationStft> transform;
+        thread_local int cachedSize = 0, cachedHop = 0, cachedBins = 0, cachedTimes = 0;
+        if (!transform || cachedSize != size || cachedHop != hop || cachedBins != bins || cachedTimes != times) {
+            transform = std::make_unique<SeparationStft>(size, hop, bins, times);
+            cachedSize = size; cachedHop = hop; cachedBins = bins; cachedTimes = times;
+        }
+        auto output = inverse ? transform->decode(data) : transform->encode(data);
         auto result = env->NewFloatArray(output.size());
         if (result) env->SetFloatArrayRegion(result,0,output.size(),output.data());
         return result;
@@ -69,5 +74,81 @@ extern "C" JNIEXPORT jfloatArray JNICALL Java_com_j5i_spatial8d_SeparationDsp_re
     return result;
     } catch (const std::exception& error) {
         env->ThrowNew(env->FindClass("java/io/IOException"),error.what()); return nullptr;
+    }
+}
+
+extern "C" JNIEXPORT void JNICALL Java_com_j5i_spatial8d_SeparationDsp_resampleFile(JNIEnv* env, jclass,
+    jstring sourcePath, jstring targetPath, jint sourceRate, jint targetRate, jlong sourceFrames) {
+    if (!sourcePath || !targetPath || sourceRate < 8000 || sourceRate > 192000 ||
+        targetRate < 8000 || targetRate > 192000 || sourceFrames < 0 || sourceFrames > 2000000000LL) {
+        env->ThrowNew(env->FindClass("java/lang/IllegalArgumentException"), "Invalid resampling input");
+        return;
+    }
+    try {
+        const char* sourceName = env->GetStringUTFChars(sourcePath, nullptr);
+        if (!sourceName) return;
+        const char* targetName = env->GetStringUTFChars(targetPath, nullptr);
+        if (!targetName) {
+            env->ReleaseStringUTFChars(sourcePath, sourceName);
+            return;
+        }
+        std::unique_ptr<FILE, decltype(&std::fclose)> source(std::fopen(sourceName, "rb"), std::fclose);
+        std::unique_ptr<FILE, decltype(&std::fclose)> target(std::fopen(targetName, "wb"), std::fclose);
+        env->ReleaseStringUTFChars(sourcePath, sourceName);
+        env->ReleaseStringUTFChars(targetPath, targetName);
+        if (!source || !target) throw std::runtime_error("Cannot open resampling files");
+        if (sourceRate == targetRate) {
+            std::vector<float> buffer(16384 * 2);
+            int64_t remaining = sourceFrames;
+            while (remaining > 0) {
+                size_t count = size_t(std::min<int64_t>(remaining, 16384));
+                if (std::fread(buffer.data(), 8, count, source.get()) != count ||
+                    std::fwrite(buffer.data(), 8, count, target.get()) != count) {
+                    throw std::runtime_error("Cannot copy decoded audio");
+                }
+                remaining -= int64_t(count);
+            }
+            return;
+        }
+        double ratio = double(sourceRate) / targetRate;
+        int64_t outputFrames = int64_t(std::llround(double(sourceFrames) * targetRate / sourceRate));
+        double cutoff = std::min(1.0, 1 / ratio) * .94;
+        const int64_t chunk = 32768;
+        std::vector<float> input, output(size_t(chunk) * 2);
+        for (int64_t start = 0; start < outputFrames; start += chunk) {
+            int64_t count = std::min<int64_t>(chunk, outputFrames - start);
+            int64_t first = int64_t(std::floor(start * ratio)) - 32;
+            int64_t last = int64_t(std::ceil((start + count) * ratio)) + 32;
+            input.assign(size_t(last - first) * 2, 0);
+            int64_t begin = std::max<int64_t>(0, first);
+            int64_t end = std::min<int64_t>(sourceFrames, last);
+            int64_t available = std::max<int64_t>(0, end - begin);
+            if (available && (std::fseek(source.get(), begin * 8, SEEK_SET) != 0 ||
+                std::fread(input.data() + (begin - first) * 2, 8, size_t(available), source.get()) != size_t(available))) {
+                throw std::runtime_error("Cannot read decoded audio");
+            }
+            for (int64_t frame = 0; frame < count; ++frame) {
+                double position = (start + frame) * ratio;
+                int64_t center = int64_t(std::floor(position));
+                double weight = 0, left = 0, right = 0;
+                for (int offset = -31; offset <= 32; ++offset) {
+                    double distance = center + offset - position;
+                    double phase = M_PI * distance * cutoff;
+                    double value = (std::abs(phase) < 1e-9 ? cutoff : std::sin(phase) / (M_PI * distance)) *
+                        (.5 + .5 * std::cos(M_PI * distance / 32));
+                    int64_t index = center + offset - first;
+                    left += input[index * 2] * value;
+                    right += input[index * 2 + 1] * value;
+                    weight += value;
+                }
+                output[frame * 2] = left / weight;
+                output[frame * 2 + 1] = right / weight;
+            }
+            if (std::fwrite(output.data(), 8, size_t(count), target.get()) != size_t(count)) {
+                throw std::runtime_error("Cannot write resampled audio");
+            }
+        }
+    } catch (const std::exception& error) {
+        env->ThrowNew(env->FindClass("java/io/IOException"), error.what());
     }
 }

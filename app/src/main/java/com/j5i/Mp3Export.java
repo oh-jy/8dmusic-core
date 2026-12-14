@@ -12,4 +12,5 @@ public final class Mp3Export {
     private Mp3Export() {}
 
     public static native void nativeEncode(String wavPath, String mp3Path) throws IOException;
+    public static native void nativeEncodeBitrate(String wavPath, String mp3Path, int bitrate) throws IOException;
 }

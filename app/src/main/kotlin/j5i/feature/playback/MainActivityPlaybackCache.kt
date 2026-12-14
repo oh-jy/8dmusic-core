@@ -4,6 +4,8 @@ import j5i.spatial8d.feature.source.*
 import j5i.spatial8d.feature.video.*
 import j5i.spatial8d.feature.update.*
 import j5i.spatial8d.feature.cache.*
+import j5i.spatial8d.audio.OfflineAsrModels
+import j5i.spatial8d.audio.OfflineSeparation
 import j5i.spatial8d.MainActivity
 import android.app.Dialog
 import android.net.Uri
@@ -22,8 +24,14 @@ internal fun MainActivity.showPlaybackCacheManager() {
         addView(ThemeUi.text(this@showPlaybackCacheManager,
             t("cache.hint"),
             12f, palette, role = ThemeUi.ROLE_SUB))
-        listOf("audio", "video", "lyrics", "live", "picked", "provider_plugins", "covers", "other").forEach { type ->
-            val files = managedCacheFiles(type)
+        val types = listOf("audio", "video", "lyrics", "live", "picked", "provider_plugins", "covers", "models", "other")
+        val filesByType = types.associateWith { managedCacheFiles(it) }
+        val total = filesByType.values.flatten().sumOf { it.length() }
+        addView(ThemeUi.text(this@showPlaybackCacheManager,
+            t("cache.total").format(Formatter.formatShortFileSize(this@showPlaybackCacheManager, total)),
+            12f, palette, role = ThemeUi.ROLE_ACCENT))
+        types.forEach { type ->
+            val files = filesByType.getValue(type)
             val size = Formatter.formatShortFileSize(this@showPlaybackCacheManager, files.sumOf { it.length() })
             addView(ThemeUi.button(this@showPlaybackCacheManager, palette,
                 "${categoryLabel(type)} · ${files.size} · $size") {
@@ -37,9 +45,14 @@ internal fun MainActivity.showPlaybackCacheManager() {
 }
 
 private fun MainActivity.audioCacheProtected(id: Long): Boolean =
-    PlaybackCacheMetadata.isActive(File(filesDir, "provider-audio/$id.m4a")) || musicStore.isFavorite(id) ||
+    audioCacheFile(id)?.let(PlaybackCacheMetadata::isActive) == true || musicStore.isFavorite(id) ||
         id in favoriteDownloads || currentQueue.any { it.id == id } || service?.queueSnapshot.orEmpty().any { it.id == id } ||
         currentItem?.id == id || service?.currentTrack?.id == id
+
+private fun MainActivity.audioCacheFile(id: Long): File? =
+    j5i.spatial8d.provider.audioCacheExtensions.firstNotNullOfOrNull { extension ->
+        File(filesDir, "provider-audio/$id.$extension").takeIf { it.isFile }
+    }
 
 private fun MainActivity.videoCacheProtected(file: File): Boolean {
     if (PlaybackCacheMetadata.isActive(file) || externalVideoDialog?.isShowing == true) return true
@@ -87,10 +100,8 @@ private fun MainActivity.managedCacheFiles(type: String): List<File> {
         "picked" -> listOf(File(filesDir, "picked"), File(filesDir, "online-favorites"))
         "provider_plugins" -> listOf(File(filesDir, "provider-plugins"))
         "covers" -> listOf(File(filesDir, "covers"))
-        "other" -> listOf(
-            File(filesDir, "provider-audio/.part"), File(cacheDir, "updates"),
-            File(cacheDir, "decoded-pcm"), File(cacheDir, "code_cache")
-        )
+        "models" -> listOf(File(filesDir, "separation"), File(filesDir, "offline-asr"))
+        "other" -> otherManagedFiles()
         else -> emptyList()
     }
     return directories.flatMap { it.walkTopDown().filter { it.isFile }.asSequence() }.toList()
@@ -100,11 +111,24 @@ private fun MainActivity.managedCacheFiles(type: String): List<File> {
 private fun MainActivity.managedFileProtected(type: String, file: File): Boolean {
     return when (type) {
         "picked", "provider_plugins", "covers" -> true
-        "other" -> file.name == "lyrics-edited" || file.path.contains("${File.separator}lyrics-edited${File.separator}") ||
-            file.path.contains("${File.separator}shared_prefs${File.separator}") ||
-            file.path.contains("${File.separator}databases${File.separator}")
+        "models" -> OfflineSeparation.busy || OfflineAsrModels.busy || file.isDirectory &&
+            (file.name == OfflineSeparation.model(this)?.directory?.name || file.name == OfflineAsrModels.directory(this)?.name)
+        "other" -> true
         else -> true
     }
+}
+
+private fun MainActivity.otherManagedFiles(): List<File> {
+    val categorized = listOf(
+        File(filesDir, "provider-audio"), File(filesDir, "video-cache"), File(filesDir, "lyrics"),
+        File(cacheDir, "lyrics"), File(filesDir, "live-catalog"), File(filesDir, "picked"),
+        File(filesDir, "online-favorites"), File(filesDir, "provider-plugins"), File(filesDir, "covers"),
+        File(filesDir, "separation"), File(filesDir, "offline-asr"))
+        .map { it.canonicalPath + File.separator }
+    return dataDir.walkTopDown().filter { it.isFile }
+        .filter { file -> categorized.none { prefix -> file.canonicalPath.startsWith(prefix) } }
+        .sortedByDescending { it.length() }
+        .toList()
 }
 
 private fun MainActivity.showManagedFiles(type: String) {
@@ -133,7 +157,7 @@ private fun MainActivity.showManagedFiles(type: String) {
                     addView(ThemeUi.text(this@showManagedFiles, displayName, 13f, palette))
                     addView(ThemeUi.text(this@showManagedFiles, details, 11f, palette, role = ThemeUi.ROLE_SUB))
                 }, LinearLayout.LayoutParams(0, -2, 1f))
-                addView(ThemeUi.button(this@showManagedFiles, palette, t("delete"), ThemeUi.ROLE_CONTROL) {
+                if (type != "other") addView(ThemeUi.button(this@showManagedFiles, palette, t("delete"), ThemeUi.ROLE_CONTROL) {
                     if (managedFileProtected(type, file)) {
                         toast(t("cache.protected"))
                     } else {
@@ -206,7 +230,9 @@ private fun MainActivity.showCacheItems(type: String) {
                                     toast(t("cache.protected"))
                                 } else {
                                     val deleted = runCatching {
-                                        if (isAudio && id != null) ProviderAudioCache.deletePrivate(applicationContext, id)
+                                        if (isAudio && id != null && audioCacheFile(id)?.let {
+                                                ProviderAudioCache.deletePrivate(applicationContext, it)
+                                            } == true) true
                                         else if (isVideo) runCatching { ProviderMvCache.delete(applicationContext, file) }.getOrDefault(false)
                                             .takeIf { it } ?: file.delete()
                                         else file.delete()

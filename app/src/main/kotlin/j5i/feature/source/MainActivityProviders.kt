@@ -7,13 +7,17 @@ import j5i.spatial8d.feature.cache.*
 import j5i.spatial8d.MainActivity
 import android.app.AlertDialog
 import android.net.Uri
+import android.content.res.ColorStateList
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.HorizontalScrollView
+import androidx.appcompat.widget.SwitchCompat
 import j5i.spatial8d.data.MusicItem
 import j5i.spatial8d.core.RadioStation
 import j5i.spatial8d.core.RadioSource
 import j5i.spatial8d.ui.ThemeUi
+import j5i.spatial8d.audio.OfflineAsrModels
+import j5i.spatial8d.audio.OfflineSeparation
 import j5i.spatial8d.provider.ProviderSearch
 import com.journeyapps.barcodescanner.ScanOptions
 import j5i.spatial8d.provider.ProviderDefinition
@@ -148,6 +152,7 @@ internal fun MainActivity.showProviderManager() {
         return
     }
     lateinit var dialog: android.app.Dialog
+    val refreshers = mutableListOf<() -> Unit>()
     dialog = ThemeUi.showSheet(this, palette, t("source.manager"), t("source.manager.hint"),
         cancelLabel = t("close"), fullHeight = true) {
         addView(LinearLayout(this@showProviderManager).apply {
@@ -187,6 +192,51 @@ internal fun MainActivity.showProviderManager() {
                     setOnClickListener { dialog.dismiss(); run() }
                 }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ThemeUi.space(this@showProviderManager, ThemeUi.ITEM_GAP) })
             }
+            fun capability(key: String, label: String, status: () -> String, checked: () -> Boolean,
+                canToggle: () -> Boolean, onToggle: (Boolean) -> Unit, manage: () -> Unit): () -> Unit {
+                val detail = ThemeUi.text(this@showProviderManager, status(), ThemeUi.TEXT_META, palette, role = ThemeUi.ROLE_SUB)
+                val toggle = SwitchCompat(this@showProviderManager).apply {
+                    isChecked = checked()
+                    isEnabled = canToggle()
+                    val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
+                    thumbTintList = ColorStateList(states, intArrayOf(palette.accent, palette.sub))
+                    trackTintList = ColorStateList(states, intArrayOf(palette.accent, palette.control))
+                    setOnCheckedChangeListener { _, value -> if (value != checked()) onToggle(value) }
+                }
+                addView(ThemeUi.row(this@showProviderManager).apply {
+                    tag = "sourceCapability.$key"
+                    minimumHeight = ThemeUi.controlHeight(this@showProviderManager, 56f)
+                    setPadding(ThemeUi.space(this@showProviderManager, ThemeUi.PAGE_INSET), ThemeUi.space(this@showProviderManager, 8f),
+                        ThemeUi.space(this@showProviderManager, ThemeUi.PAGE_INSET), ThemeUi.space(this@showProviderManager, 8f))
+                    background = ThemeUi.bgDrawable(this@showProviderManager, palette.surfaceAlt, 12f)
+                    foreground = android.graphics.drawable.RippleDrawable(
+                        ColorStateList.valueOf(palette.control), null,
+                        ThemeUi.bgDrawable(this@showProviderManager, palette.surface, 12f))
+                    addView(LinearLayout(this@showProviderManager).apply {
+                        orientation = LinearLayout.VERTICAL
+                        addView(ThemeUi.text(this@showProviderManager, label, ThemeUi.TEXT_SECTION, palette, bold = true))
+                        addView(detail)
+                    }, LinearLayout.LayoutParams(0, -2, 1f))
+                    addView(toggle, LinearLayout.LayoutParams(-2, -2).apply {
+                        marginStart = ThemeUi.dp(this@showProviderManager, 8f)
+                    })
+                    addView(ThemeUi.text(this@showProviderManager, "›", 22f, palette, role = ThemeUi.ROLE_SUB).apply {
+                        gravity = android.view.Gravity.CENTER
+                        importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                        layoutParams = LinearLayout.LayoutParams(ThemeUi.dp(this@showProviderManager, 28f), -2).apply {
+                            marginStart = ThemeUi.dp(this@showProviderManager, 4f)
+                        }
+                    })
+                    contentDescription = "$label. ${status()}"
+                    isFocusable = true
+                    setOnClickListener { manage() }
+                }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ThemeUi.space(this@showProviderManager, ThemeUi.ITEM_GAP) })
+                return {
+                    detail.text = status()
+                    toggle.isChecked = checked()
+                    toggle.isEnabled = canToggle()
+                }
+            }
             heading(t("source.import"))
             action("import.online", t("source.import.online"), t("source.import.online.hint")) {
                 importLatestOnlineSources()
@@ -198,6 +248,33 @@ internal fun MainActivity.showProviderManager() {
                 scanProvider.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
                     .setPrompt(t("source.qr.prompt")).setBeepEnabled(false))
             }
+            heading(t("source.offline"))
+            addView(ThemeUi.text(this@showProviderManager, t("source.offline.hint"), 12f, palette, role = ThemeUi.ROLE_SUB))
+            refreshers += capability("separation", t("practice.separate"),
+                status = {
+                    val model = OfflineSeparation.model(this@showProviderManager)
+                    buildString {
+                        append(model?.name ?: t("practice.no_model"))
+                        if (model != null) append(" · ").append(t(if (OfflineSeparation.enabled(this@showProviderManager)) "model.enabled" else "model.disabled"))
+                        if (OfflineSeparation.busy) append(" · ").append(OfflineSeparation.progress).append("%")
+                    }
+                },
+                checked = { OfflineSeparation.enabled(this@showProviderManager) },
+                canToggle = { !OfflineSeparation.busy && OfflineSeparation.model(this@showProviderManager) != null },
+                onToggle = { OfflineSeparation.setEnabled(this@showProviderManager, it) },
+                manage = { showSeparationModelSheet() })
+            refreshers += capability("asr", t("model.asr"),
+                status = {
+                    val installed = OfflineAsrModels.directory(this@showProviderManager) != null
+                    buildString {
+                        append(t(if (!installed) "practice.no_model" else if (offlineAsrConfigured) "model.enabled" else "model.disabled"))
+                        if (OfflineAsrModels.busy) append(" · ").append(OfflineAsrModels.progress).append("%")
+                    }
+                },
+                checked = { offlineAsrConfigured },
+                canToggle = { !OfflineAsrModels.busy && OfflineAsrModels.directory(this@showProviderManager) != null },
+                onToggle = { setOfflineAsrPreference(it) },
+                manage = { showAsrModelSheet() })
             listOf(ProviderDefinition.Type.FM, ProviderDefinition.Type.MUSIC).forEach { type ->
                 val grouped = entries.filter { it.definition.type == type }
                 heading("${t(if (type == ProviderDefinition.Type.FM) "source.radio.title" else "source.music.title")} · ${grouped.size}")
@@ -241,7 +318,16 @@ internal fun MainActivity.showProviderManager() {
             action("plugins", t("source.plugins"), t("plugin.manager.hint")) { showPluginManager() }
         }, LinearLayout.LayoutParams(-1, -2))
     }
+    val refresh = object : Runnable {
+        override fun run() {
+            if (isFinishing || isDestroyed || !dialog.isShowing) return
+            refreshers.forEach { it() }
+            main.postDelayed(this, 500)
+        }
+    }
+    dialog.setOnDismissListener { main.removeCallbacks(refresh) }
     dialog.show()
+    main.post(refresh)
 }
 
 private fun MainActivity.stopRemovedProvider(id: String) {
@@ -868,6 +954,9 @@ internal fun MainActivity.showOnlineTrackActions(item: MusicItem) {
         })
         addView(ThemeUi.button(this@showOnlineTrackActions, palette, t("source.playlist.add")) {
             sheet.dismiss(); showOnlinePlaylistPicker(listOf(item))
+        })
+        addView(ThemeUi.button(this@showOnlineTrackActions, palette, t("download.title")) {
+            sheet.dismiss(); downloadOnlineTrack(item)
         })
         if (item.uri.startsWith("online://plugin/")) {
             val mv = Uri.parse(item.uri).getQueryParameter("mv").orEmpty()

@@ -12,7 +12,9 @@ internal object ProviderTrackRef {
     fun plugin(id: String, track: JSONObject) = MusicItem(
         (id + ":" + track.getString("id")).hashCode().toLong(), track.getString("title"),
         uri("plugin", id, track.getString("id"), track.optString("duration"), mv = track.optString("mvUrl")),
-        duration = track.optLong("duration") * 1000, artist = track.optString("artist").ifEmpty { "未知歌手" },
+        duration = track.optLong("duration") * 1000,
+        // B 站没有真正的歌手字段，UP 主不应被当成歌手；置空后统一回退为“未知歌手”。
+        artist = track.optString("artist").takeUnless { id == "platform.bilibili" }.orEmpty().ifEmpty { "未知歌手" },
         album = "plugin:https:$id")
 
     fun declarative(id: String, track: ProviderSearch.Track) = MusicItem(

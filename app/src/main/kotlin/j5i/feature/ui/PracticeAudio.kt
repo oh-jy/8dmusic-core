@@ -1,6 +1,8 @@
 package j5i.spatial8d.feature.ui
 
 import android.content.res.ColorStateList
+import android.text.format.Formatter
+import android.widget.SeekBar
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import j5i.spatial8d.MainActivity
@@ -8,37 +10,63 @@ import j5i.spatial8d.audio.AbLoopRange
 import j5i.spatial8d.audio.OfflineAsrModels
 import j5i.spatial8d.audio.OfflineSeparation
 import j5i.spatial8d.data.MusicItem
-import j5i.spatial8d.data.isOnlineAudio
 import j5i.spatial8d.feature.playback.load
 import j5i.spatial8d.ui.ThemeUi
-import java.util.Locale
 
 internal fun MainActivity.showAbLoopSheet() {
     val playback = service ?: return
     if (!playback.supportsAbLoop) { toast(t("practice.local_only")); return }
     val range = playback.abLoop
-    val start = ThemeUi.input(this, palette, t("practice.time_hint")).apply {
-        setText(String.format(Locale.ROOT, "%.3f", range?.start ?: playback.playbackPosition))
-    }
-    val end = ThemeUi.input(this, palette, t("practice.time_hint")).apply {
-        setText(String.format(Locale.ROOT, "%.3f", range?.end ?: playback.playbackDuration))
-    }
+    val duration = playback.playbackDuration.coerceAtLeast(0.25)
+    var start = (range?.start ?: playback.playbackPosition).coerceIn(0.0, duration)
+    var end = (range?.end ?: duration).coerceIn(start + 0.25, duration)
     val itemUri = playback.currentTrack?.uri
     lateinit var dialog: android.app.Dialog
+
+    fun seekBar(initial: Double, label: (Double) -> String): Pair<SeekBar, android.widget.TextView> {
+        val text = ThemeUi.text(this, label(initial), 12f, palette, role = ThemeUi.ROLE_SUB)
+        val bar = SeekBar(this).apply {
+            max = (duration * 100).toInt().coerceAtLeast(25)
+            progress = (initial * 100).toInt().coerceIn(0, max)
+            ThemeUi.configureSeekBar(this, palette, playback = true)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
+                    if (!fromUser) return
+                    val seconds = value / 100.0
+                    text.text = label(seconds)
+                    playback.seekPlayback(seconds)
+                }
+                override fun onStartTrackingTouch(bar: SeekBar) = Unit
+                override fun onStopTrackingTouch(bar: SeekBar) = Unit
+            })
+        }
+        return bar to text
+    }
+
+    val (startBar, startText) = seekBar(start) { t("practice.ab_a_position").format(it) }
+    val (endBar, endText) = seekBar(end) { t("practice.ab_b_position").format(it) }
     dialog = ThemeUi.showSheet(this, palette, t("practice.ab")) {
         addView(ThemeUi.text(this@showAbLoopSheet, t("practice.ab_hint"), 13f, palette))
-        addView(ThemeUi.text(this@showAbLoopSheet, "A", 14f, palette)); addView(start)
+        addView(startText)
+        addView(startBar, LinearLayout.LayoutParams(-1, -2))
         addView(ThemeUi.button(this@showAbLoopSheet, palette, t("practice.mark_a")) {
-            start.setText(String.format(Locale.ROOT, "%.3f", playback.playbackPosition))
+            start = playback.playbackPosition.coerceIn(0.0, end - 0.25)
+            startBar.progress = (start * 100).toInt().coerceIn(0, startBar.max)
+            startText.text = t("practice.ab_a_position").format(start)
+            playback.seekPlayback(start)
         })
-        addView(ThemeUi.text(this@showAbLoopSheet, "B", 14f, palette)); addView(end)
+        addView(endText)
+        addView(endBar, LinearLayout.LayoutParams(-1, -2))
         addView(ThemeUi.button(this@showAbLoopSheet, palette, t("practice.mark_b")) {
-            end.setText(String.format(Locale.ROOT, "%.3f", playback.playbackPosition))
+            end = playback.playbackPosition.coerceIn(start + 0.25, duration)
+            endBar.progress = (end * 100).toInt().coerceIn(0, endBar.max)
+            endText.text = t("practice.ab_b_position").format(end)
+            playback.seekPlayback(end)
         })
         addView(ThemeUi.button(this@showAbLoopSheet, palette, t("practice.enable")) {
-            val first = AbLoopRange.parse(start.text.toString())
-            val last = AbLoopRange.parse(end.text.toString())
-            if (itemUri != playback.currentTrack?.uri || first == null || last == null ||
+            val first = startBar.progress / 100.0
+            val last = endBar.progress / 100.0
+            if (itemUri != playback.currentTrack?.uri || last - first < 0.25 ||
                 !playback.setAbLoop(AbLoopRange(first, last))) toast(t("practice.invalid_range"))
             else { dialog.dismiss(); toast(t("practice.enabled")) }
         }, LinearLayout.LayoutParams(-1, -2))
@@ -50,10 +78,15 @@ internal fun MainActivity.showAbLoopSheet() {
 }
 
 internal fun MainActivity.showSeparationSheet(sourceItem: MusicItem? = null) {
-    val source = service?.currentTrack?.takeUnless { it.isOnlineAudio() || isLive }
-    var selected = sourceItem?.takeUnless { it.isOnlineAudio() }
-        ?: currentItem?.takeUnless { it.isOnlineAudio() }
-        ?: source
+    val playing = service?.currentTrack?.takeUnless { it.uri.startsWith("online://") || it.uri.startsWith("http") }
+    var selected: MusicItem? = when {
+        isLive -> null
+        sourceItem != null -> sourceItem.takeUnless { it.uri.startsWith("online://") || it.uri.startsWith("http") }
+        playing != null -> playing
+        else -> currentItem?.takeUnless { it.uri.startsWith("online://") || it.uri.startsWith("http") }
+    }
+    val initialExisting = selected?.let { OfflineSeparation.findExisting(this, it) }
+    initialExisting?.let(OfflineSeparation::restoreResult)
     val modelStatus = ThemeUi.text(this, "", 13f, palette, role = ThemeUi.ROLE_SUB)
     val sourceStatus = ThemeUi.text(this, "", 13f, palette, role = ThemeUi.ROLE_SUB)
     val stage = ThemeUi.text(this, "", 12f, palette, role = ThemeUi.ROLE_SUB)
@@ -68,30 +101,109 @@ internal fun MainActivity.showSeparationSheet(sourceItem: MusicItem? = null) {
         }
     }
     lateinit var dialog: android.app.Dialog
-    val manage = ThemeUi.button(this, palette, t("practice.model_manage")) {
-        dialog.dismiss()
-        showSeparationModelSheet()
-    }
-    val start = ThemeUi.button(this, palette, t("practice.start_separation")) {
-        selected?.let { OfflineSeparation.start(this, it) }
+    lateinit var start: android.widget.Button
+    start = ThemeUi.button(this, palette, t("practice.start_separation")) {
+        selected?.let { item ->
+            val existing = OfflineSeparation.findExisting(this, item)
+            if (existing != null) OfflineSeparation.restoreResult(existing)
+            else OfflineSeparation.start(this, item)
+        }
     }
     val choose = ThemeUi.button(this, palette, t("practice.choose_song")) {
         dialog.dismiss()
         showSeparationSongPicker()
     }
     val cancel = ThemeUi.button(this, palette, t("practice.cancel_job")) { OfflineSeparation.cancel() }
+    var history = OfflineSeparation.history(this).toMutableList()
+    var result: OfflineSeparation.Result? = initialExisting ?: OfflineSeparation.result
+    if (initialExisting == null && OfflineSeparation.result == null) result = history.firstOrNull()
     fun playStem(voice: Boolean) {
-        val result = OfflineSeparation.result ?: return
-        val item = result.item(this, voice)
+        val stem = result ?: return
+        val item = stem.item(this, voice)
         service?.load(item, queue = listOf(item))
         dialog.dismiss()
     }
+    fun playStemMix(instrumental: Float, vocals: Float) {
+        val stem = result ?: return
+        val instrumentalItem = stem.item(this, false)
+        val vocalItem = stem.item(this, true)
+        dialog.dismiss()
+        service?.loadStemMix(instrumentalItem, vocalItem, autoplay = true,
+            instrumentalGain = instrumental, vocalGain = vocals)
+    }
     val accompaniment = ThemeUi.button(this, palette, t("practice.play_instrumental")) { playStem(false) }
     val vocals = ThemeUi.button(this, palette, t("practice.play_vocals")) { playStem(true) }
+    var instrumentalGain = 1f
+    var vocalGain = 0.65f
+    fun gainLabel(value: Float) = "${Math.round(value * 100)}%"
+    val instrumentalLabel = ThemeUi.text(this, "${t("practice.instrumental")} ${gainLabel(instrumentalGain)}", 12f, palette)
+    val instrumentalSlider = SeekBar(this).apply {
+        max = 200
+        setProgress(100)
+        ThemeUi.configureSeekBar(this, palette, playback = true)
+        setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
+                if (!fromUser) return
+                instrumentalGain = value / 100f
+                instrumentalLabel.text = "${t("practice.instrumental")} ${gainLabel(instrumentalGain)}"
+                service?.takeIf { it.isStemMix }?.setStemMixGains(instrumentalGain, vocalGain)
+            }
+            override fun onStartTrackingTouch(bar: SeekBar) = Unit
+            override fun onStopTrackingTouch(bar: SeekBar) = Unit
+        })
+    }
+    val vocalLabel = ThemeUi.text(this, "${t("practice.vocals")} ${gainLabel(vocalGain)}", 12f, palette)
+    val vocalSlider = SeekBar(this).apply {
+        max = 200
+        setProgress(65)
+        ThemeUi.configureSeekBar(this, palette, playback = true)
+        setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
+                if (!fromUser) return
+                vocalGain = value / 100f
+                vocalLabel.text = "${t("practice.vocals")} ${gainLabel(vocalGain)}"
+                service?.takeIf { it.isStemMix }?.setStemMixGains(instrumentalGain, vocalGain)
+            }
+            override fun onStartTrackingTouch(bar: SeekBar) = Unit
+            override fun onStopTrackingTouch(bar: SeekBar) = Unit
+        })
+    }
+    val mixInstrumental = ThemeUi.button(this, palette, t("practice.play_mix_instrumental")) {
+        playStemMix(instrumentalGain, vocalGain)
+    }
+    val mixVocals = ThemeUi.button(this, palette, t("practice.play_mix_vocals")) {
+        instrumentalGain = 0.65f
+        vocalGain = 1f
+        instrumentalSlider.progress = 65
+        vocalSlider.progress = 100
+        instrumentalLabel.text = "${t("practice.instrumental")} ${gainLabel(instrumentalGain)}"
+        vocalLabel.text = "${t("practice.vocals")} ${gainLabel(vocalGain)}"
+        playStemMix(instrumentalGain, vocalGain)
+    }
+    var selectedName = ""
+    val historyList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+    fun renderHistory() {
+        historyList.removeAllViews()
+        if (history.isEmpty()) {
+            historyList.addView(ThemeUi.text(this, t("practice.history_empty"), 12f, palette, role = ThemeUi.ROLE_SUB))
+            return
+        }
+        history.forEach { entry ->
+            val active = result?.sourceKey == entry.sourceKey
+            val button = ThemeUi.button(this, palette, "${entry.name} · ${entry.accompanimentName}",
+                if (active) ThemeUi.ROLE_CONTROL else ThemeUi.ROLE_SURFACE_ALT, 36f)
+            button.setOnClickListener {
+                result = entry
+                playStem(false)
+            }
+            historyList.addView(button, LinearLayout.LayoutParams(-1, -2))
+        }
+    }
+    val resultInfo = ThemeUi.text(this, "", 11f, palette, role = ThemeUi.ROLE_FAINT)
     dialog = ThemeUi.showSheet(this, palette, t("practice.separate"), subtitle = t("practice.separate_hint")) {
         addView(ThemeUi.text(this@showSeparationSheet, t("practice.model_section"), 12f, palette, bold = true))
         addView(modelStatus)
-        addView(manage, LinearLayout.LayoutParams(-1, -2))
+        addView(ThemeUi.text(this@showSeparationSheet, t("practice.model_in_source"), 12f, palette, role = ThemeUi.ROLE_SUB))
         addView(ThemeUi.text(this@showSeparationSheet, t("practice.job_section"), 12f, palette, bold = true))
         addView(sourceStatus)
         addView(progress)
@@ -100,8 +212,19 @@ internal fun MainActivity.showSeparationSheet(sourceItem: MusicItem? = null) {
         addView(start, LinearLayout.LayoutParams(-1, -2))
         addView(cancel, LinearLayout.LayoutParams(-1, -2))
         addView(ThemeUi.text(this@showSeparationSheet, t("practice.result_section"), 12f, palette, bold = true))
+        addView(resultInfo)
         addView(accompaniment, LinearLayout.LayoutParams(-1, -2))
         addView(vocals, LinearLayout.LayoutParams(-1, -2))
+        addView(ThemeUi.text(this@showSeparationSheet, t("practice.stem_gain"), 12f, palette, bold = true))
+        addView(instrumentalLabel)
+        addView(instrumentalSlider, LinearLayout.LayoutParams(-1, -2))
+        addView(vocalLabel)
+        addView(vocalSlider, LinearLayout.LayoutParams(-1, -2))
+        addView(ThemeUi.text(this@showSeparationSheet, t("practice.stem_gain_hint"), 12f, palette, role = ThemeUi.ROLE_SUB))
+        addView(mixInstrumental, LinearLayout.LayoutParams(-1, -2))
+        addView(mixVocals, LinearLayout.LayoutParams(-1, -2))
+        addView(ThemeUi.text(this@showSeparationSheet, t("practice.history_hint"), 12f, palette, bold = true))
+        addView(historyList)
     }
     var wasBusy = OfflineSeparation.busy
     val refresh = object : Runnable {
@@ -114,9 +237,13 @@ internal fun MainActivity.showSeparationSheet(sourceItem: MusicItem? = null) {
                 append(model?.name ?: t("practice.no_model"))
                 if (model != null) append(" · ").append(t(if (enabled) "model.enabled" else "model.disabled"))
             }
-            val serviceSource = service?.currentTrack?.takeUnless { it.isOnlineAudio() || isLive }
+            val serviceSource = service?.currentTrack?.takeUnless { it.uri.startsWith("online://") || it.uri.startsWith("http") }
             if (selected == null && serviceSource != null) selected = serviceSource
-            sourceStatus.text = selected?.name ?: t("practice.local_only")
+            sourceStatus.text = when {
+                isLive -> t("practice.local_only")
+                selected != null -> selected?.name
+                else -> t("practice.local_only")
+            }
             progress.progress = when {
                 busy -> OfflineSeparation.progress
                 OfflineSeparation.result != null -> 100
@@ -133,18 +260,43 @@ internal fun MainActivity.showSeparationSheet(sourceItem: MusicItem? = null) {
                     }))
                     append(" · ").append(OfflineSeparation.progress).append("%")
                     append(" · ").append(t("practice.elapsed").format(OfflineSeparation.elapsedSeconds()))
+                    if (OfflineSeparation.stageDetail.isNotBlank()) append(" · ").append(OfflineSeparation.stageDetail)
                 }
                 OfflineSeparation.message.isNotBlank() -> OfflineSeparation.message
                 OfflineSeparation.result != null -> t("practice.stage_done")
                 else -> t("practice.stage_idle")
             }
-            manage.isEnabled = !busy
-            start.isEnabled = !busy && enabled && model != null && selected != null
+            start.isEnabled = !busy && enabled && model != null && selected != null && !isLive
             choose.isEnabled = !busy
             cancel.isEnabled = busy
-            accompaniment.isEnabled = !busy && OfflineSeparation.result != null
+            if (selected?.name != selectedName) {
+                selectedName = selected?.name.orEmpty()
+                if (!OfflineSeparation.busy && OfflineSeparation.result == null) {
+                    result = selected?.let { OfflineSeparation.findExisting(this@showSeparationSheet, it) }
+                        ?: history.firstOrNull()
+                    renderHistory()
+                }
+            }
+            accompaniment.isEnabled = !busy && result != null
             vocals.isEnabled = accompaniment.isEnabled
-            if (wasBusy && !busy && OfflineSeparation.message.isBlank()) refreshPlayback()
+            mixInstrumental.isEnabled = accompaniment.isEnabled
+            mixVocals.isEnabled = accompaniment.isEnabled
+            val stem = result
+            resultInfo.text = if (stem == null) "" else buildString {
+                append(t("practice.result_files").format(
+                    stem.accompanimentName,
+                    Formatter.formatShortFileSize(this@showSeparationSheet, stem.accompanimentSize),
+                    stem.vocalsName,
+                    Formatter.formatShortFileSize(this@showSeparationSheet, stem.vocalsSize)))
+                if (stem.folder.isNotBlank()) append("\n").append(t("practice.result_folder").format(stem.folder))
+            }
+            if (wasBusy && !busy) {
+                history = OfflineSeparation.history(this@showSeparationSheet).toMutableList()
+                result = OfflineSeparation.result ?: history.firstOrNull()
+                renderHistory()
+                if (OfflineSeparation.message.isBlank()) refreshPlayback()
+                else toast(OfflineSeparation.message)
+            }
             wasBusy = busy
             main.postDelayed(this, 300)
         }
@@ -156,7 +308,7 @@ internal fun MainActivity.showSeparationSheet(sourceItem: MusicItem? = null) {
 }
 
 private fun MainActivity.showSeparationSongPicker() {
-    val songs = musicStore.cached().filterNot { it.isOnlineAudio() }
+    val songs = musicStore.cached().filterNot { it.uri.startsWith("online://") || it.uri.startsWith("http") }
     if (songs.isEmpty()) {
         toast(t("practice.no_local_songs"))
         openAudio.launch(arrayOf("audio/*"))

@@ -70,10 +70,37 @@ internal object CoverSearch {
     }
 
     private fun qq(query: String): List<CoverCandidate> {
-        val json = request("https://c.y.qq.com/soso/fcgi-bin/client_search_cp?w=${encode(query)}&format=json&n=30&p=1", "https://y.qq.com/")
-        require(json.optInt("code", -1) == 0) { "QQ搜索失败" }
-        val songs = json.optJSONObject("data")?.optJSONObject("song")?.optJSONArray("list") ?: JSONArray()
-        return parseQqCovers(songs)
+        val primary = runCatching {
+            request("https://c.y.qq.com/soso/fcgi-bin/client_search_cp?w=${encode(query)}&format=json&n=30&p=1",
+                "https://y.qq.com/")
+        }.getOrNull()
+        if (primary != null && primary.optInt("code", -1) == 0) {
+            val songs = primary.optJSONObject("data")?.optJSONObject("song")?.optJSONArray("list") ?: JSONArray()
+            val parsed = parseQqCovers(songs)
+            if (parsed.isNotEmpty()) return parsed
+        }
+        return qqSmartbox(query)
+    }
+
+    /** QQ 主搜索接口偶发 500，联想接口提供 songmid / 专辑封面，再补歌曲详情。 */
+    private fun qqSmartbox(query: String): List<CoverCandidate> {
+        val json = request("https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg" +
+            "?key=${encode(query)}&format=json", "https://y.qq.com/")
+        val data = json.optJSONObject("data") ?: return emptyList()
+        val rows = mutableListOf<CoverCandidate>()
+        val albums = data.optJSONObject("album")?.optJSONArray("itemlist") ?: JSONArray()
+        rows += parseQqSmartboxAlbums(albums)
+        val songs = data.optJSONObject("song")?.optJSONArray("itemlist") ?: JSONArray()
+        for (index in 0 until minOf(songs.length(), 6)) {
+            val mid = songs.optJSONObject(index)?.optString("mid").orEmpty()
+            if (mid.isBlank()) continue
+            val detail = runCatching {
+                request("https://c.y.qq.com/v8/fcg-bin/fcg_play_single_song.fcg" +
+                    "?songmid=${encode(mid)}&format=json", "https://y.qq.com/")
+            }.getOrNull() ?: continue
+            rows += parseQqCovers(detail.optJSONArray("data") ?: JSONArray())
+        }
+        return rows
     }
 
     private fun kugou(query: String): List<CoverCandidate> {
@@ -159,6 +186,24 @@ internal fun parseQqCovers(songs: JSONArray): List<CoverCandidate> =
                 artistNames(song.optJSONArray("singer")), album?.optString("name").orEmpty().ifBlank { song.optString("albumname") },
                 "QQ音乐", "https://y.gtimg.cn/music/photo_new/T002R800x800M000$mid.jpg",
                 "https://y.gtimg.cn/music/photo_new/T002R300x300M000$mid.jpg")
+        }
+    }
+
+internal fun parseQqSmartboxAlbums(albums: JSONArray): List<CoverCandidate> =
+    (0 until albums.length()).mapNotNull { index ->
+        albums.optJSONObject(index)?.let { album ->
+            val mid = album.optString("mid")
+            val image = album.optString("pic").replace("http://", "https://")
+                .replace("R180x180", "R800x800")
+            if (!mid.matches(Regex("[A-Za-z0-9]+")) || !image.startsWith("https://")) return@let null
+            CoverCandidate(
+                title = album.optString("name"),
+                artist = album.optString("singer"),
+                album = album.optString("name"),
+                source = "QQ音乐",
+                imageUrl = image,
+                previewUrl = image.replace("R800x800", "R300x300")
+            )
         }
     }
 

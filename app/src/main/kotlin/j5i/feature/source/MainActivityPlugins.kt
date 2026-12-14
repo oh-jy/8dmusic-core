@@ -177,6 +177,7 @@ internal fun MainActivity.expandPluginTrack(id: String, track: JSONObject) {
         runOnUiThread {
             result.onFailure { toast("${t("plugin.parts.failed")}: ${errorDetail(it)}") }.onSuccess { parts ->
                 if (parts.isEmpty()) { toast(t("plugin.parts.empty")); return@onSuccess }
+                normalizeBilibiliPartTitles(id, track, parts)
                 // Search metadata may be stale; the authoritative pagelist decides
                 // whether this Bilibili result is a single video or a compilation.
                 pluginResults = pluginResults.map { (source, value) ->
@@ -185,11 +186,35 @@ internal fun MainActivity.expandPluginTrack(id: String, track: JSONObject) {
                     else source to value
                 }
                 if (parts.size == 1) { playPluginTrack(id, parts[0]); return@onSuccess }
-                parts.forEach { it.put("artist", track.optString("artist")) }
                 showPluginParts(id, track, parts)
             }
         }
     }.start()
+}
+
+internal fun normalizeBilibiliPartTitles(id: String, parent: JSONObject, parts: List<JSONObject>) {
+    if (id != "platform.bilibili") return
+    val parentTitle = parent.optString("title").trim()
+    if (parentTitle.isEmpty()) return
+    parts.forEachIndexed { index, part ->
+        part.put("artist", parent.optString("artist"))
+        val partTitle = part.optString("title").trim()
+        if (partTitle.isEmpty() || isNumericPartTitle(partTitle)) {
+            part.put("title", if (parts.size == 1) parentTitle else "$parentTitle · P${index + 1}")
+        }
+    }
+}
+
+/** B 站分 P 名常是 1、01、P1、第1首、EP1、全角数字等纯编号，这类名称无法体现歌曲，需要回退到父视频标题。 */
+private fun isNumericPartTitle(value: String): Boolean {
+    val normalized = value
+        .replace(Regex("[\\s\\-_.·:：]"), "")
+        .replace(Regex("(?i)^第"), "")
+        .replace(Regex("(?i)^(track|ep|p)"), "")
+        .replace(Regex("(?i)(首|集|期|p)$"), "")
+        .map { char -> if (char in '０'..'９') (char - '０' + '0'.code).toChar() else char }
+        .joinToString("")
+    return normalized.isNotEmpty() && normalized.all { it.isDigit() }
 }
 
 internal fun MainActivity.showPluginParts(id: String, parent: JSONObject, parts: List<JSONObject>) {
@@ -200,6 +225,16 @@ internal fun MainActivity.showPluginParts(id: String, parent: JSONObject, parts:
         parts.forEachIndexed { index, part ->
             val item = partQueue[index]
             rows.addView(ThemeUi.row(this@showPluginParts).apply {
+                background = if (index % 2 == 1) ThemeUi.bgDrawable(this@showPluginParts,
+                    android.graphics.Color.argb(14,
+                        android.graphics.Color.red(palette.text),
+                        android.graphics.Color.green(palette.text),
+                        android.graphics.Color.blue(palette.text)), 8f) else null
+                setPadding(ThemeUi.space(this@showPluginParts, 6f), ThemeUi.space(this@showPluginParts, 4f),
+                    ThemeUi.space(this@showPluginParts, 6f), ThemeUi.space(this@showPluginParts, 4f))
+                layoutParams = android.widget.LinearLayout.LayoutParams(-1, -2).apply {
+                    bottomMargin = ThemeUi.dp(this@showPluginParts, 4f)
+                }
                 addView(android.widget.LinearLayout(this@showPluginParts).apply {
                     orientation = android.widget.LinearLayout.VERTICAL
                     addView(ThemeUi.text(this@showPluginParts, "${index + 1}. ${item.name}", 13f, palette, bold = true))

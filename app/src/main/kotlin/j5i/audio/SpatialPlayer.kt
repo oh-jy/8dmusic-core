@@ -31,6 +31,7 @@ import java.io.OutputStream
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.Volatile
+import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -102,8 +103,17 @@ class SpatialPlayer(context: Context) {
     }
     private var decoded: PcmBuffer? = null
     private var dualRight: PcmBuffer? = null
+    private var stemRight: PcmBuffer? = null
     private var dualRightDuration = 0.0
     val isDual get() = dualRight != null
+    val isStemMix get() = stemRight != null
+    @Volatile private var stemInstrumentalGain = 1f
+    @Volatile private var stemVocalGain = 0.65f
+    @Volatile private var vocalBalance = 0.5f
+    fun setStemMixGains(instrumental: Float, vocals: Float) {
+        stemInstrumentalGain = instrumental.coerceIn(0f, 2f)
+        stemVocalGain = vocals.coerceIn(0f, 2f)
+    }
     val dualLeftDuration get() = decoded?.let { if (it.decodeDone) it.durationSec else maxOf(it.estimatedDurationSec, remoteDurationSec) } ?: 0.0
     val dualOtherDuration get() = dualRight?.let { if (it.decodeDone) it.durationSec else maxOf(it.estimatedDurationSec, dualRightDuration) } ?: 0.0
     @Volatile private var dualManualSwap = false
@@ -132,6 +142,31 @@ class SpatialPlayer(context: Context) {
         if (dualSwapped == value) return
         dualSwapped = value
         main.post { onDualSwapChanged?.invoke(value) }
+    }
+
+    fun setVocalBalance(instrumental: Float, vocals: Float) {
+        val total = instrumental.coerceAtLeast(0f) + vocals.coerceAtLeast(0f)
+        vocalBalance = if (total > 0f) vocals / total else 0.5f
+    }
+
+    private fun applyVocalBalance(buffer: ByteArray, count: Int) {
+        val balance = vocalBalance
+        if (balance in 0.49f..0.51f) return
+        val instrumentalGain = 2f * (1f - balance)
+        val vocalGain = 2f * balance
+        var index = 0
+        while (index < count) {
+            val offset = index * 4
+            val left = ((buffer[offset].toInt() and 255) or (buffer[offset + 1].toInt() shl 8)).toShort().toInt()
+            val right = ((buffer[offset + 2].toInt() and 255) or (buffer[offset + 3].toInt() shl 8)).toShort().toInt()
+            val mid = (left + right) * 0.5f
+            val side = (left - right) * 0.5f
+            val outLeft = (mid * vocalGain + side * instrumentalGain).roundToInt().coerceIn(-32768, 32767)
+            val outRight = (mid * vocalGain - side * instrumentalGain).roundToInt().coerceIn(-32768, 32767)
+            buffer[offset] = outLeft.toByte(); buffer[offset + 1] = (outLeft shr 8).toByte()
+            buffer[offset + 2] = outRight.toByte(); buffer[offset + 3] = (outRight shr 8).toByte()
+            index++
+        }
     }
     private var remoteDurationSec = 0.0
     private var sampleRate = 44100
@@ -175,10 +210,12 @@ class SpatialPlayer(context: Context) {
 
     val duration get() = decoded?.let {
         if (it.decodeDone) it.durationSec else maxOf(it.estimatedDurationSec, remoteDurationSec)
-    }?.let { left -> maxOf(left, dualRight?.let { if (it.decodeDone) it.durationSec else maxOf(it.estimatedDurationSec, dualRightDuration) } ?: 0.0) } ?: 0.0
+    }?.let { left -> maxOf(left, listOfNotNull(dualRight, stemRight).maxOfOrNull {
+        if (it.decodeDone) it.durationSec else maxOf(it.estimatedDurationSec, dualRightDuration)
+    } ?: 0.0) } ?: 0.0
     val isPrepared get() = prepared
     val isPlaying get() = prepared && !paused
-    val isDecodeDone get() = decoded?.decodeDone == true && (dualRight?.decodeDone != false)
+    val isDecodeDone get() = decoded?.decodeDone == true && (dualRight?.decodeDone != false) && (stemRight?.decodeDone != false)
     val position: Double
         get() {
             if (!paused && trackStarted) {
@@ -226,6 +263,19 @@ class SpatialPlayer(context: Context) {
         publishDualSwap(dualSwappedAt(playPos.toDouble() / sampleRate))
     }
 
+    fun prepareStemMix(instrumental: PcmBuffer, vocals: PcmBuffer, instrumentalDurationSec: Double = 0.0,
+        vocalDurationSec: Double = 0.0) {
+        prepare(instrumental, instrumentalDurationSec)
+        reverse = false
+        stemRight = vocals
+        dualRight = null
+        playPos = maxOf(instrumental.retainedStartFrame(),
+            (vocals.retainedStartFrame().toLong() * sampleRate / vocals.sampleRate).toInt())
+        pausedHead = playPos
+        headBase = playPos
+        cacheStart.set(playPos.toLong())
+    }
+
     fun play(): Boolean = synchronized(lock) {
         if (!prepared || !paused) return@synchronized prepared
         val source = decoded ?: return@synchronized false
@@ -268,7 +318,7 @@ class SpatialPlayer(context: Context) {
     fun seek(seconds: Double, userInitiated: Boolean = false) {
         val source = decoded ?: return
         val targetFrame = (seconds.coerceIn(0.0, duration) * sampleRate).toInt()
-        val right = dualRight
+        val right = if (stemRight == null) dualRight else null
         val rightTarget = right?.let { (seconds * it.sampleRate).toInt() }
         val outsideWindow = seekRestartSupported &&
             (targetFrame < source.retainedStartFrame() || targetFrame > source.frames && !source.decodeDone ||
@@ -314,6 +364,8 @@ class SpatialPlayer(context: Context) {
             decoded = null
             dualRight?.close()
             dualRight = null
+            stemRight?.close()
+            stemRight = null
             dualRightDuration = 0.0
             playPos = 0
             headBase = 0
@@ -443,7 +495,41 @@ class SpatialPlayer(context: Context) {
                 }
                 val count = min(OUTPUT_CHUNK, produced - current.consumed)
                 if (!current.read(output, count * 4)) { Thread.sleep(4); continue }
-                val right = dualRight
+                val stem = stemRight
+                val right = if (stem == null) dualRight else null
+                if (stem != null) {
+                    val source = decoded ?: break
+                    val instrumentalGain = stemInstrumentalGain
+                    val vocalGain = stemVocalGain
+                    val firstFrame = current.startFrame + current.consumed
+                    fun sample(bytes: ByteArray?, channel: Int): Int {
+                        if (bytes == null || bytes.size < (channel + 1) * 2) return 0
+                        val offset = channel * 2
+                        return ((bytes[offset].toInt() and 255) or (bytes[offset + 1].toInt() shl 8)).toShort().toInt()
+                    }
+                    fun stereo(bytes: ByteArray?, channels: Int): Pair<Int, Int> {
+                        val first = sample(bytes, 0)
+                        return if (channels <= 1) first to first else first to sample(bytes, 1)
+                    }
+                    var index = 0
+                    while (index < count) {
+                        val frame = firstFrame + index
+                        val instrumentalFrame = (frame.toLong() * source.sampleRate / sampleRate).toInt()
+                        val vocalFrame = (frame.toLong() * stem.sampleRate / sampleRate).toInt()
+                        val instrumental = if (instrumentalFrame < source.frames) source.copyFrames(instrumentalFrame, 1) else null
+                        val vocal = if (vocalFrame < stem.frames) stem.copyFrames(vocalFrame, 1) else null
+                        val instrumentalStereo = stereo(instrumental, source.channels)
+                        val vocalStereo = stereo(vocal, stem.channels)
+                        val left = ((instrumentalStereo.first * instrumentalGain +
+                            vocalStereo.first * vocalGain) / 2f).roundToInt().coerceIn(-32768, 32767)
+                        val rightSample = ((instrumentalStereo.second * instrumentalGain +
+                            vocalStereo.second * vocalGain) / 2f).roundToInt().coerceIn(-32768, 32767)
+                        val offset = index * 4
+                        output[offset] = left.toByte(); output[offset + 1] = (left shr 8).toByte()
+                        output[offset + 2] = rightSample.toByte(); output[offset + 3] = (rightSample shr 8).toByte()
+                        index++
+                    }
+                }
                 if (right != null) {
                     val firstFrame = current.startFrame + current.consumed
                     val left = decoded ?: break
@@ -456,6 +542,7 @@ class SpatialPlayer(context: Context) {
                     }
                     publishDualSwap(manual xor timeline.swappedAt(firstFrame.toLong()))
                 }
+                if (stem == null && right == null && !reverse) applyVocalBalance(output, count)
                 val gains = equalizerGains
                 softwareEqualizer.process(output, count, sampleRate, gains)
                 var written = 0
@@ -539,8 +626,9 @@ class SpatialPlayer(context: Context) {
 
     private fun createCache(own: Int, epoch: Long): RenderCache? {
         val source = decoded ?: return null
-        val start = cacheStart.get().toInt().coerceIn(0, if (isDual) (duration * sampleRate).toInt() else source.frames)
-        if (isDual) {
+        val start = cacheStart.get().toInt().coerceIn(0,
+            if (isDual || isStemMix) (duration * sampleRate).toInt() else source.frames)
+        if (isDual || isStemMix) {
             return RenderCache(epoch, start, 0L)
         }
         if ((!reverse && start >= source.frames || reverse && start <= 0) && !source.decodeDone) return null
@@ -563,7 +651,23 @@ class SpatialPlayer(context: Context) {
             while (own == generation && cache === current && !current.done.get()) {
                 val source = decoded ?: break
                 val start = current.startFrame + if (current.reversed) -inputFrames else inputFrames
-                val right = dualRight
+                val stem = stemRight
+                val right = if (stem == null) dualRight else null
+                if (stem != null) {
+                    val end = maxOf(source.frames.toLong() * sampleRate / source.sampleRate,
+                        stem.frames.toLong() * sampleRate / stem.sampleRate).toInt()
+                    if (start >= end) {
+                        if (source.decodeDone && stem.decodeDone) current.finish() else Thread.sleep(8)
+                        continue
+                    }
+                    val count = min(CHUNK, end - start)
+                    while (own == generation && cache === current && !current.write(ByteArray(count * 4))) Thread.sleep(8)
+                    if (own != generation || cache !== current) break
+                    inputFrames += count
+                    val lead = current.produced.get() - current.consumed
+                    if (lead > sampleRate * PREROLL_SECONDS) Thread.sleep((count * 800L / sampleRate).coerceIn(8, 250))
+                    continue
+                }
                 if (right != null) {
                     val end = maxOf(source.frames.toLong() * sampleRate / source.sampleRate,
                         right.frames.toLong() * sampleRate / right.sampleRate).toInt()
@@ -638,8 +742,9 @@ class SpatialPlayer(context: Context) {
 
     private fun drainAndFinish(own: Int, current: RenderCache): Boolean {
         val source = decoded ?: return false
-        val right = dualRight
-        if (!source.decodeDone || right?.decodeDone == false) return false
+        val stem = stemRight
+        val right = if (stem == null) dualRight else null
+        if (!source.decodeDone || right?.decodeDone == false || stem?.decodeDone == false) return false
         if (!current.done.get() || current.consumed < current.produced.get()) return false
         if (own != generation) return true
         if (!trackStarted) return false

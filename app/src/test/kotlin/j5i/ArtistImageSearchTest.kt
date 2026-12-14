@@ -6,6 +6,7 @@ import j5i.spatial8d.feature.ui.parseDeezerArtistImages
 import j5i.spatial8d.feature.ui.parseKugouArtistImages
 import j5i.spatial8d.feature.ui.parseNeteaseArtistImages
 import j5i.spatial8d.feature.ui.parseQqArtistImages
+import j5i.spatial8d.feature.ui.parseQqSmartboxArtistImages
 import j5i.spatial8d.feature.ui.rankArtistImages
 import org.json.JSONArray
 import java.util.concurrent.CountDownLatch
@@ -53,6 +54,17 @@ class ArtistImageSearchTest {
         assertEquals(2, rankArtistImages(deezer, "  JAY CHOU  ").size)
         assertTrue(rankArtistImages(netease, "!!!").isEmpty())
         assertTrue(rankArtistImages(netease, "").isEmpty())
+    }
+
+    @Test fun parsesQqSmartboxSingerFallback() {
+        val rows = parseQqSmartboxArtistImages(JSONArray("""[
+            {"mid":"001pWERg3vFgg8","name":"孙燕姿","pic":"http://y.gtimg.cn/music/photo_new/T001R150x150M000001pWERg3vFgg8_6.jpg"},
+            {"mid":"abc123","name":"Jay Chou"},
+            {"mid":"../invalid","name":"Invalid","pic":"javascript:invalid"}
+        ]"""))
+        assertEquals(2, rows.size)
+        assertEquals("https://y.gtimg.cn/music/photo_new/T001R500x500M000001pWERg3vFgg8_6.jpg", rows.first().imageUrl)
+        assertEquals("https://y.gtimg.cn/music/photo_new/T001R500x500M000abc123.jpg", rows.last().imageUrl)
     }
 
     @Test fun publishesFastProviderBeforeSlowProviderCompletesAndKeepsSourceOrder() {
