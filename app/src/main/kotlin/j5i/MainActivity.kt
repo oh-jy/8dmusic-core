@@ -48,6 +48,7 @@ import j5i.spatial8d.audio.Lyrics
 import j5i.spatial8d.audio.LyricsResult
 import j5i.spatial8d.audio.OfflineAsr
 import j5i.spatial8d.audio.OfflineAsrModels
+import j5i.spatial8d.audio.InferenceRuntime
 import j5i.spatial8d.ui.LyricsView
 import j5i.spatial8d.ui.VisualizerView
 import com.j5i.spatial8d.MicWavRecorder
@@ -57,6 +58,7 @@ import j5i.spatial8d.core.TransformParams
 import j5i.spatial8d.data.MusicItem
 import j5i.spatial8d.data.MusicStore
 import j5i.spatial8d.data.PresetStore
+import j5i.spatial8d.data.PlaybackHistoryStore
 import j5i.spatial8d.ui.CurveView
 import j5i.spatial8d.ui.SpatialVisualization
 import j5i.spatial8d.ui.PlaylistDialog
@@ -132,6 +134,9 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
     internal var reverse = false
     internal val main = Handler(Looper.getMainLooper())
     internal val preferences by lazy { getSharedPreferences("spatial8d", Context.MODE_PRIVATE) }
+    internal val playbackHistory by lazy {
+        PlaybackHistoryStore(getSharedPreferences("spatial8d", Context.MODE_PRIVATE))
+    }
 
     override fun attachBaseContext(newBase: Context) = super.attachBaseContext(AppLanguage.wrap(UiMetrics.wrap(newBase)))
     internal fun t(key: String): String = AppLanguage.text(this, key)
@@ -340,14 +345,16 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
     internal var rhythmFlashSwitch: SwitchCompat? = null
 
     internal fun setOfflineAsrPreference(enabled: Boolean) {
-        if (enabled && (OfflineAsrModels.busy || OfflineAsrModels.directory(this) == null)) return
+        if (enabled && (OfflineAsrModels.busy || OfflineAsrModels.directory(this) == null ||
+                !InferenceRuntime.installed(this))) return
         preferences.edit().putBoolean("offlineAsrEnabled", enabled).apply()
         syncOfflineAsr()
         refreshPlayback()
     }
 
     internal fun syncOfflineAsr() {
-        offlineAsrEnabled = isLive && offlineAsrConfigured && OfflineAsrModels.directory(this) != null
+        offlineAsrEnabled = isLive && offlineAsrConfigured && OfflineAsrModels.directory(this) != null &&
+            InferenceRuntime.installed(this)
         asrTranscript = ""
         asrCurrentResult = ""
         asrHistory.clear()
@@ -439,6 +446,12 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
         if (uri != null && !offlineAsrConfigured) {
             OfflineAsrModels.import(this, uri)
             showAsrModelSheet()
+        }
+    }
+    internal val openInferenceRuntime = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            InferenceRuntime.import(this, uri)
+            showInferenceRuntimeSheet()
         }
     }
     internal val openVisualImage = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->

@@ -897,6 +897,28 @@ class Lyrics(context: Context) {
             return if (cleanedName == cleanedArtist) cleanedArtist else "$cleanedArtist - $cleanedName"
         }
 
+        /** 列表展示只保留歌名：移除扩展名、歌手名、连接符及连接符两侧空格。 */
+        fun displaySongTitle(fileName: String, artist: String): String {
+            val name = displayTitle(fileName).replace(Regex("\\s+"), " ").trim()
+            val cleanedArtist = knownArtist(artist).takeUnless(::looksGarbledArtist).orEmpty()
+            if (cleanedArtist.isNotEmpty()) {
+                val escaped = Regex.escape(cleanedArtist)
+                val withoutPrefix = name.replace(
+                    Regex("^\\s*(?:$escaped\\s*[-–—·|/]\\s*)+", RegexOption.IGNORE_CASE),
+                    "",
+                ).trim()
+                val withoutArtist = withoutPrefix.replace(
+                    Regex("\\s*[-–—·|/]\\s*$escaped\\s*$", RegexOption.IGNORE_CASE),
+                    "",
+                ).trim()
+                if (withoutArtist != name) return withoutArtist
+            }
+            val dashParts = name.split(Regex("\\s+[-–—]\\s+"))
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+            return if (dashParts.size >= 2) dashParts.last() else name
+        }
+
         /**
          * 保守识别乱码歌手：含替换符，或没有任何中日韩文字却出现两个以上 Latin-1 增补区字符
          * （UTF-8 被按 Latin-1 解码的典型特征）。Björk、Beyoncé 这类只含一个特殊字符的正常名称不会命中。

@@ -85,7 +85,7 @@ internal fun updateDownloadSources(apkUrl: String): List<String> {
 
 internal fun releaseModelAsset(json: String, assetName: String): ReleaseAsset? {
     require(assetName in setOf(AudioModelPackage.SEPARATION_ASSET, AudioModelPackage.SEPARATION_FAST_ASSET,
-        AudioModelPackage.ASR_ASSET))
+        AudioModelPackage.ASR_ASSET, AudioModelPackage.RUNTIME_ASSET))
     val release = JSONObject(json)
     require(!release.optBoolean("prerelease") && !release.optBoolean("draft")) { "update.error.release_type" }
     val asset = parseReleaseAssets(json).singleOrNull { it.name == assetName } ?: return null

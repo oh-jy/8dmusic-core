@@ -4,6 +4,7 @@ import ai.onnxruntime.OnnxJavaType
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import ai.onnxruntime.TensorInfo
+import android.content.Context
 import org.json.JSONObject
 import java.io.File
 import java.io.InputStream
@@ -14,14 +15,19 @@ internal data class SeparationModel(val name: String, val sha256: String, val sa
     val segmentFrames get() = hopLength * (timeFrames - 1)
     val usableFrames get() = segmentFrames - fftSize
     val shape get() = longArrayOf(1, 4, bins.toLong(), timeFrames.toLong())
-    fun session(): OrtSession = OrtSession.SessionOptions().use { options ->
-        // Four inference threads per worker is the measured sweet spot on PKB110.
-        val cores = Runtime.getRuntime().availableProcessors()
-        options.setIntraOpNumThreads(cores.coerceIn(2, 4))
-        options.setInterOpNumThreads(1)
-        options.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
-        options.setMemoryPatternOptimization(true)
-        OrtEnvironment.getEnvironment().createSession(File(directory, "model.onnx").absolutePath, options)
+    fun session(context: Context): OrtSession {
+        // Must load the external libonnxruntime.so before touching any ai.onnxruntime class:
+        // its static initializer calls loadLibrary("onnxruntime4j_jni") which NEEDEDs libonnxruntime.so.
+        InferenceRuntime.ensureOnnxRuntime(context)
+        return OrtSession.SessionOptions().use { options ->
+            // Four inference threads per worker is the measured sweet spot on PKB110.
+            val cores = Runtime.getRuntime().availableProcessors()
+            options.setIntraOpNumThreads(cores.coerceIn(2, 4))
+            options.setInterOpNumThreads(1)
+            options.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+            options.setMemoryPatternOptimization(true)
+            OrtEnvironment.getEnvironment().createSession(File(directory, "model.onnx").absolutePath, options)
+        }
     }
     fun validateSession(session: OrtSession) {
         require(session.inputInfo.size == 1 && session.outputInfo.size == 1) { "Expected one input and output" }

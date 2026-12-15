@@ -226,7 +226,8 @@ private fun MainActivity.loadProviderMv(item: MusicItem, option: j5i.spatial8d.p
     }.start()
 }
 
-private fun MainActivity.resolveOnlineAudio(item: MusicItem, autoplay: Boolean, allowMvFallback: Boolean) {
+private fun MainActivity.resolveOnlineAudio(item: MusicItem, autoplay: Boolean, allowMvFallback: Boolean,
+    queue: List<MusicItem>? = null) {
     val generation = prepareOnlineSelection(item, t("playback.online.resolving"))
     Thread {
             val resolved = runCatching { j5i.spatial8d.provider.ProviderTrackRef.resolve(this, item) }
@@ -234,6 +235,7 @@ private fun MainActivity.resolveOnlineAudio(item: MusicItem, autoplay: Boolean, 
                 if (generation != loadGeneration) return@post
                 resolved.onSuccess {
                     playbackLoadingHintGeneration = -1
+                    if (queue != null) pendingQueue = queue
                     load(it, autoplay)
                 }
                     .onFailure {
@@ -263,8 +265,8 @@ internal fun MainActivity.load(item: MusicItem, autoplay: Boolean) {
         val anonymousMv = autoplay && hasMv && j5i.spatial8d.provider.ProviderCredentials(this).get(source).isEmpty()
         if (anonymousMv) {
             playProviderMv(item, audioOnly = true, autoSelectHighestQuality = true,
-                fallbackToAudio = { resolveOnlineAudio(item, autoplay, allowMvFallback = false) })
-        } else resolveOnlineAudio(item, autoplay, allowMvFallback = true)
+                fallbackToAudio = { resolveOnlineAudio(item, autoplay, allowMvFallback = false, queue = requestedQueue) })
+        } else resolveOnlineAudio(item, autoplay, allowMvFallback = true, queue = requestedQueue)
         return
     }
         if (item.album.startsWith("provider:")) {

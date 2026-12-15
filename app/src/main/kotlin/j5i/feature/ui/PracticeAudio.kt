@@ -7,6 +7,7 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import j5i.spatial8d.MainActivity
 import j5i.spatial8d.audio.AbLoopRange
+import j5i.spatial8d.audio.InferenceRuntime
 import j5i.spatial8d.audio.OfflineAsrModels
 import j5i.spatial8d.audio.OfflineSeparation
 import j5i.spatial8d.data.MusicItem
@@ -341,6 +342,7 @@ internal fun MainActivity.showSeparationModelSheet() {
     val status = ThemeUi.text(this, "", 13f, palette, role = ThemeUi.ROLE_SUB)
     val qualityStatus = ThemeUi.text(this, "", 12f, palette, role = ThemeUi.ROLE_SUB)
     val speedStatus = ThemeUi.text(this, "", 12f, palette, role = ThemeUi.ROLE_SUB)
+    val runtimeStatus = ThemeUi.text(this, "", 12f, palette, role = ThemeUi.ROLE_SUB)
     val progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
         max = 100
         isIndeterminate = false
@@ -370,6 +372,10 @@ internal fun MainActivity.showSeparationModelSheet() {
         OfflineSeparation.setEnabled(this, !OfflineSeparation.enabled(this))
     }
     val cancel = ThemeUi.button(this, palette, t("practice.cancel_job")) { OfflineSeparation.cancel() }
+    val runtimeManage = ThemeUi.button(this, palette, t("runtime.manage")) {
+        dialog.dismiss()
+        showInferenceRuntimeSheet()
+    }
     dialog = ThemeUi.showSheet(this, palette, t("model.separation"), subtitle = t("practice.model_hint")) {
         addView(downloadAll, LinearLayout.LayoutParams(-1, -2))
         addView(ThemeUi.text(this@showSeparationModelSheet, t("practice.model.quality"), 13f, palette, bold = true))
@@ -380,8 +386,9 @@ internal fun MainActivity.showSeparationModelSheet() {
         addView(speedImport, LinearLayout.LayoutParams(-1, -2))
         addView(ThemeUi.text(this@showSeparationModelSheet, t("practice.model.kind_hint"), 12f, palette, role = ThemeUi.ROLE_SUB))
         addView(status)
+        addView(runtimeStatus)
         addView(progress)
-        listOf(toggle, cancel).forEach { addView(it, LinearLayout.LayoutParams(-1, -2)) }
+        listOf(runtimeManage, toggle, cancel).forEach { addView(it, LinearLayout.LayoutParams(-1, -2)) }
     }
     val refresh = object : Runnable {
         override fun run() {
@@ -390,16 +397,23 @@ internal fun MainActivity.showSeparationModelSheet() {
             val qualityModel = OfflineSeparation.model(this@showSeparationModelSheet, OfflineSeparation.MODEL_QUALITY)
             val speedModel = OfflineSeparation.model(this@showSeparationModelSheet, OfflineSeparation.MODEL_FAST)
             val enabled = OfflineSeparation.enabled(this@showSeparationModelSheet)
+            val runtimeInstalled = InferenceRuntime.installed(this@showSeparationModelSheet)
             fun kindStatus(kind: String): String {
                 val installedModel = OfflineSeparation.model(this@showSeparationModelSheet, kind)
                 return installedModel?.name ?: t("practice.no_model")
             }
             qualityStatus.text = kindStatus(OfflineSeparation.MODEL_QUALITY)
             speedStatus.text = kindStatus(OfflineSeparation.MODEL_FAST)
+            runtimeStatus.text = buildString {
+                append(t(if (runtimeInstalled) "runtime.installed" else "runtime.not_installed"))
+                if (InferenceRuntime.busy) append(" · ").append(InferenceRuntime.progress).append("%")
+                if (InferenceRuntime.message.isNotBlank()) append("\n").append(InferenceRuntime.message)
+            }
             status.text = buildString {
                 if (qualityModel == null && speedModel == null) append(t("practice.no_model"))
                 else append(listOfNotNull(qualityModel?.name, speedModel?.name).joinToString(" · "))
                 if (qualityModel != null || speedModel != null) append(" · ").append(t(if (enabled) "model.enabled" else "model.disabled"))
+                if (!runtimeInstalled) append(" · ").append(t("runtime.not_installed"))
                 if (busy) append("\n").append(t("practice.stage_model")).append(" · ")
                     .append(OfflineSeparation.progress).append("%")
                 if (OfflineSeparation.message.isNotBlank()) append("\n").append(OfflineSeparation.message)
@@ -408,7 +422,7 @@ internal fun MainActivity.showSeparationModelSheet() {
             downloadAll.isEnabled = !busy
             qualityImport.isEnabled = !busy
             speedImport.isEnabled = !busy
-            toggle.isEnabled = !busy && (qualityModel != null || speedModel != null)
+            toggle.isEnabled = !busy && (qualityModel != null || speedModel != null) && runtimeInstalled
             toggle.text = t(if (enabled) "model.disable" else "model.enable")
             cancel.isEnabled = busy
             main.postDelayed(this, 300)
@@ -421,6 +435,7 @@ internal fun MainActivity.showSeparationModelSheet() {
 
 internal fun MainActivity.showAsrModelSheet() {
     val status = ThemeUi.text(this, "", 14f, palette)
+    val runtimeStatus = ThemeUi.text(this, "", 12f, palette, role = ThemeUi.ROLE_SUB)
     lateinit var dialog: android.app.Dialog
     val download = ThemeUi.button(this, palette, t("model.download")) { OfflineAsrModels.download(this) }
     val import = ThemeUi.button(this, palette, t("practice.import_model")) {
@@ -429,25 +444,36 @@ internal fun MainActivity.showAsrModelSheet() {
     }
     val toggle = ThemeUi.button(this, palette, t("model.enable")) { setOfflineAsrPreference(!offlineAsrConfigured) }
     val cancel = ThemeUi.button(this, palette, t("practice.cancel_job")) { OfflineAsrModels.cancel() }
+    val runtimeManage = ThemeUi.button(this, palette, t("runtime.manage")) {
+        dialog.dismiss()
+        showInferenceRuntimeSheet()
+    }
     dialog = ThemeUi.showSheet(this, palette, t("model.asr")) {
         addView(ThemeUi.text(this@showAsrModelSheet, t("model.asr_hint"), 13f, palette))
         addView(status)
-        listOf(download, import, toggle, cancel).forEach { addView(it, LinearLayout.LayoutParams(-1, -2)) }
+        addView(runtimeStatus)
+        listOf(download, import, runtimeManage, toggle, cancel).forEach { addView(it, LinearLayout.LayoutParams(-1, -2)) }
     }
     val refresh = object : Runnable {
         override fun run() {
             if (isFinishing || isDestroyed || !dialog.isShowing) return
             val busy = OfflineAsrModels.busy
             val installed = OfflineAsrModels.directory(this@showAsrModelSheet) != null
+            val runtimeInstalled = InferenceRuntime.installed(this@showAsrModelSheet)
             val enabled = offlineAsrConfigured
             status.text = buildString {
                 append(t(if (!installed) "practice.no_model" else if (enabled) "model.enabled" else "model.disabled"))
                 if (busy) append(" · ").append(OfflineAsrModels.progress).append("%")
                 if (OfflineAsrModels.message.isNotBlank()) append("\n").append(OfflineAsrModels.message)
             }
+            runtimeStatus.text = buildString {
+                append(t(if (runtimeInstalled) "runtime.installed" else "runtime.not_installed"))
+                if (InferenceRuntime.busy) append(" · ").append(InferenceRuntime.progress).append("%")
+                if (InferenceRuntime.message.isNotBlank()) append("\n").append(InferenceRuntime.message)
+            }
             download.isEnabled = !busy && !enabled
             import.isEnabled = download.isEnabled
-            toggle.isEnabled = !busy && (enabled || installed)
+            toggle.isEnabled = !busy && (enabled || (installed && runtimeInstalled))
             toggle.text = t(if (enabled) "model.disable" else "model.enable")
             cancel.isEnabled = busy
             main.postDelayed(this, 400)
@@ -455,5 +481,46 @@ internal fun MainActivity.showAsrModelSheet() {
     }
     dialog.setOnDismissListener { main.removeCallbacks(refresh) }
     dialog.show()
+    main.post(refresh)
+}
+
+internal fun MainActivity.showInferenceRuntimeSheet() {
+    val status = ThemeUi.text(this, "", 14f, palette)
+    lateinit var dialog: android.app.Dialog
+    val download = ThemeUi.button(this, palette, t("runtime.download")) { InferenceRuntime.download(this) }
+    val import = ThemeUi.button(this, palette, t("runtime.import")) {
+        dialog.dismiss()
+        openInferenceRuntime.launch(arrayOf("application/zip", "application/octet-stream"))
+    }
+    val importDownload = ThemeUi.button(this, palette, t("runtime.import_download")) {
+        InferenceRuntime.importFromDownloads(this)
+    }
+    val cancel = ThemeUi.button(this, palette, t("practice.cancel_job")) { InferenceRuntime.cancel() }
+    dialog = ThemeUi.showSheet(this, palette, t("runtime.title")) {
+        addView(ThemeUi.text(this@showInferenceRuntimeSheet, t("runtime.hint"), 13f, palette))
+        addView(status)
+        listOf(download, import, importDownload, cancel).forEach { addView(it, LinearLayout.LayoutParams(-1, -2)) }
+    }
+    val refresh = object : Runnable {
+        override fun run() {
+            if (isFinishing || isDestroyed || !dialog.isShowing) return
+            val busy = InferenceRuntime.busy
+            val installed = InferenceRuntime.installed(this@showInferenceRuntimeSheet)
+            status.text = buildString {
+                append(t(if (installed) "runtime.installed" else "runtime.not_installed"))
+                if (busy) append(" · ").append(InferenceRuntime.progress).append("%")
+                if (InferenceRuntime.message.isNotBlank()) append("\n").append(InferenceRuntime.message)
+            }
+            download.isEnabled = !busy && !installed
+            import.isEnabled = !busy
+            importDownload.isEnabled = !busy
+            cancel.isEnabled = busy
+            main.postDelayed(this, 400)
+        }
+    }
+    dialog.setOnDismissListener { main.removeCallbacks(refresh) }
+    android.util.Log.i("InferenceRuntime", "show inference runtime sheet")
+    dialog.show()
+    android.util.Log.i("InferenceRuntime", "inference runtime sheet isShowing=${dialog.isShowing}")
     main.post(refresh)
 }

@@ -23,6 +23,7 @@ class OfflineAsr(context: Context, private val onText: (String) -> Unit, private
     private var stream: OnlineStream? = null
     private var pendingText = ""
     private fun createRecognizer(dir: String): OnlineRecognizer {
+        InferenceRuntime.ensureSherpa(appContext)
         return OnlineRecognizer(
             assetManager = null,
             config = OnlineRecognizerConfig(

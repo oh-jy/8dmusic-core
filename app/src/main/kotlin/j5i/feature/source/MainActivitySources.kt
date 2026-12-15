@@ -171,6 +171,36 @@ internal fun MainActivity.playRadio(station: RadioStation) {
         dismissSource()
     }
 
+/** 从播放历史直接恢复电台地址；不依赖频道当前配置，原始线路失效时按现有逻辑报错。 */
+internal fun MainActivity.playRadioUrl(name: String, artist: String, url: String, allowHttp: Boolean) {
+        if (recordingKind.isNotEmpty()) { toast(t("radio.stop_recording")); return }
+        if (isViewReady(this@playRadioUrl::visualizerView)) visualizerView.pcmClock.reset()
+        ++loadGeneration
+        playbackLoadingHintGeneration = loadGeneration
+        radioProbes.forEach { it.stop() }
+        radioProbes = emptyList()
+        ++lyricsGeneration
+        currentLyrics = null
+        if (isViewReady(this@playRadioUrl::lyricsView)) lyricsView.clear()
+        pushLyricsToVisualizer()
+        service?.stopLocal()
+        currentItem = MusicItem(-1, name, url, artist = artist.ifBlank { "未知歌手" })
+        currentUri = null
+        isLive = true
+        offlineAsrEnabled = false
+        asrTranscript = ""
+        if (offlineAsrLazy.isInitialized()) offlineAsr.stop()
+        syncOfflineAsr()
+        val generation = ++radioGeneration
+        currentStationId = ""
+        stationIndex = -1
+        radioAllowHttp = allowHttp
+        radioSources = listOf(j5i.spatial8d.core.RadioSource(t("history.recent.title"), url, "HLS"))
+        stopVideoForAudioPlayback()
+        tryRadioSource(0, generation)
+        refreshAll()
+    }
+
     /** 同一频道多路并行探测；记住的可用线路先单独探测以减少争抢，正式解码失败时仍回退其他源。 */
 
 internal fun MainActivity.raceRadioSources(remembered: Int, generation: Int) {

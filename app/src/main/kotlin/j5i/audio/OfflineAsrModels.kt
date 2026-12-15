@@ -37,7 +37,9 @@ internal object OfflineAsrModels {
     }
 
     fun download(context: Context) = launch(context) { app ->
-        downloadReleaseModel(app, AudioModelPackage.ASR_ASSET, { !cancelled.get() }, { progress = it }) { file ->
+        InferenceRuntime.ensureFromRelease(app, { !cancelled.get() }) { progress = it / 4 }
+        downloadReleaseModel(app, AudioModelPackage.ASR_ASSET, { !cancelled.get() },
+            { progress = 25 + it * 3 / 4 }) { file ->
             file.inputStream().use { install(app, it) }
         }
     }

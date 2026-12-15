@@ -31,7 +31,7 @@
 
 ## GitHub Release
 
-每次发布完整功能版都必须上传以下六个附件，FM、Provider 与模型未变更时复用已验证的版本。
+每次发布完整功能版都必须上传以下七个附件，FM、Provider、运行时与模型未变更时复用已验证的版本。
 
 - `app-release-no-asr.apk`：本次签名 Release APK，来自 `build/outputs/apk/release/app-release.apk`。
 - `all-fm-base64.txt`：全量 FM 导入配置。
@@ -39,14 +39,15 @@
 - `separation-model.zip`，高质量伴奏分离模型与许可。
 - `separation-model-fast.zip`，速度优先伴奏分离模型与许可。
 - `asr-model.zip`，中文流式 ASR 模型、词表、分词器与许可。
+- `inference-runtime.zip`，ASR 与伴奏分离共用的外置原生推理运行时与许可。
 
-六个附件统一整理到 `build/deliveries/`。先提交并推送源码，完整功能版沿用 `mainv2-v<versionName>` 标签，Release 标签必须指向本次提交。发布后执行下列校验，核对六个附件的名称、大小和 GitHub SHA-256。
+七个附件统一整理到 `build/deliveries/`。先提交并推送源码，完整功能版沿用 `mainv2-v<versionName>` 标签，Release 标签必须指向本次提交。发布后执行下列校验，核对七个附件的名称、大小和 GitHub SHA-256。
 
 ```powershell
 ./tools/verify-release.ps1 -Tag mainv2-v3.8.1 -Directory build/deliveries
 ```
 
-主 APK 含分离和 ASR 的推理库，所有模型权重均为独立资源。`app-release-no-asr.apk` 保留现有更新协议的文件名。模型通过设置页下载或本地导入，停用会保留已安装模型。模型包的构建、来源和许可证见 [音频功能说明](audio-practice.md)。
+主 APK 不包含 `libsherpa-onnx-jni.so` 和 `libonnxruntime.so`，仅保留 JNI 桥接库 `libonnxruntime4j_jni.so`；所有模型权重与推理运行时均为独立资源。`app-release-no-asr.apk` 保留现有更新协议的文件名。运行时和模型通过在线来源管理下载或本地导入，停用会保留已安装资源。资源包的构建、来源和许可证见 [音频功能说明](audio-practice.md)。
 
 ## 清理后完整重建
 

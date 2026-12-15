@@ -175,7 +175,9 @@ internal object OfflineSeparation {
     }
 
     @Synchronized fun setEnabled(context: Context, enabled: Boolean) {
-        if (!busy && model(context) != null) preferences(context).edit().putBoolean("enabled", enabled).apply()
+        if (!busy && model(context) != null && InferenceRuntime.installed(context)) {
+            preferences(context).edit().putBoolean("enabled", enabled).apply()
+        }
     }
     fun model(context: Context, kind: String = MODEL_QUALITY): SeparationModel? = runCatching {
         val folder = preferences(context).getString(modelPreferenceKey(kind), null) ?: return null
@@ -208,8 +210,9 @@ internal object OfflineSeparation {
     }
 
     fun downloadModel(context: Context, kind: String = MODEL_QUALITY) = launch(context, Phase.MODEL) { app ->
+        InferenceRuntime.ensureFromRelease(app, { !cancelled.get() }) { progress = it / 4 }
         val asset = if (kind == MODEL_FAST) AudioModelPackage.SEPARATION_FAST_ASSET else AudioModelPackage.SEPARATION_ASSET
-        downloadReleaseModel(app, asset, { !cancelled.get() }, { progress = it }) { file ->
+        downloadReleaseModel(app, asset, { !cancelled.get() }, { progress = 25 + it * 3 / 4 }) { file ->
             file.inputStream().use { installModel(app, it, kind) }
         }
     }
@@ -218,10 +221,11 @@ internal object OfflineSeparation {
         val kinds = listOf(MODEL_QUALITY, MODEL_FAST)
         val downloaded = mutableMapOf<String, File>()
         try {
+            InferenceRuntime.ensureFromRelease(app, { !cancelled.get() }) { progress = it / 4 }
             kinds.forEachIndexed { index, kind ->
                 val asset = if (kind == MODEL_FAST) AudioModelPackage.SEPARATION_FAST_ASSET else AudioModelPackage.SEPARATION_ASSET
                 downloadReleaseModel(app, asset, { !cancelled.get() }, { progress ->
-                    this@OfflineSeparation.progress = (index * 100 + progress) / kinds.size
+                    this@OfflineSeparation.progress = 25 + (index * 100 + progress) * 3 / (kinds.size * 4)
                 }) { file -> downloaded[kind] = file }
             }
             downloaded.forEach { (kind, file) -> installModel(app, file.inputStream(), kind) }
@@ -237,7 +241,7 @@ internal object OfflineSeparation {
             val model = SeparationModel.unpack(input, folder) { !cancelled.get() }
             require(model.target == "instrumental") { "Expected an instrumental separation model" }
             progress = 80
-            model.session().use { model.validateSession(it) }
+            model.session(app).use { model.validateSession(it) }
             checkActive()
             progress = 95
             check(preferences(app).edit().putString(modelPreferenceKey(kind), folder.name)
@@ -265,6 +269,7 @@ internal object OfflineSeparation {
     }
 
     private fun startWithModel(app: Context, item: MusicItem, model: SeparationModel) {
+        InferenceRuntime.ensureOnnxRuntime(app)
         val scratch = File.createTempFile("separation-", ".pcm", app.cacheDir)
         var modelScratch: File? = null
         var outputDirectory: File? = null
@@ -328,7 +333,7 @@ internal object OfflineSeparation {
             val stage = File(app.cacheDir, "separation-stage-${UUID.randomUUID()}").apply { mkdirs() }
             outputDirectory = stage
             val inferenceStarted = SystemClock.elapsedRealtime()
-            separate(model, modelScratch, model.sampleRate, frames, stage)
+            separate(app, model, modelScratch, model.sampleRate, frames, stage)
             android.util.Log.i("OfflineSeparation", "separate ${SystemClock.elapsedRealtime()-inferenceStarted}ms")
             phase = Phase.SAVING
             progress = 99
@@ -592,7 +597,8 @@ internal object OfflineSeparation {
 
     private class Segment(val weighted: FloatArray, val original: FloatArray, val count: Int, val emit: Int)
 
-    private fun separate(model: SeparationModel, scratch: File, sourceRate: Int, frames: Int, folder: File) {
+    private fun separate(app: Context, model: SeparationModel, scratch: File, sourceRate: Int, frames: Int, folder: File) {
+        InferenceRuntime.ensureOnnxRuntime(app)
         val usable = model.usableFrames
         // 75% stride keeps one quarter of each segment as overlap, cutting inference
         // count by a third while overlap-add still normalizes the window sum.
@@ -613,7 +619,7 @@ internal object OfflineSeparation {
         val sessions = mutableListOf<OrtSession>()
         try {
             repeat(parallelism) {
-                val session = model.session()
+                val session = model.session(app)
                 model.validateSession(session)
                 sessions += session
             }
@@ -621,7 +627,7 @@ internal object OfflineSeparation {
             sessions.forEach { runCatching { it.close() } }
             sessions.clear()
             android.util.Log.w("OfflineSeparation", "Cannot open $parallelism sessions, fallback to one", error)
-            val session = model.session()
+            val session = model.session(app)
             model.validateSession(session)
             sessions += session
         }

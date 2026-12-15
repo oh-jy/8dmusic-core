@@ -41,12 +41,16 @@ android {
         targetSdk = 34
         // yyMMddHH + 当小时发布序号，例如 261104101；九位数始终处于 Int 范围。
         versionCode = 1
-        versionName = "3.2.9"
+        versionName = "3.3.0"
         ndk { abiFilters += listOf("arm64-v8a") }
     }
 
     sourceSets.getByName("main").assets.setSrcDirs(emptyList<String>())
     packaging.jniLibs.excludes += setOf("lib/x86/**", "lib/x86_64/**", "lib/armeabi-v7a/**")
+    packaging.jniLibs.excludes += setOf(
+        "lib/arm64-v8a/libonnxruntime.so",
+        "lib/arm64-v8a/libsherpa-onnx-jni.so",
+    )
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

@@ -7,6 +7,7 @@ import java.nio.file.Files
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 
 class AudioModelPackageTest {
@@ -38,5 +39,22 @@ class AudioModelPackageTest {
             }
             assertFailsWith<IllegalStateException> { AudioModelPackage.verify(file, "0".repeat(64)) { false } }
         } finally { directory.deleteRecursively() }
+    }
+
+    @Test fun reportsMissingAndUnexpectedRuntimeEntries() {
+        val directory = Files.createTempDirectory("inference-runtime-package").toFile()
+        val bytes = ByteArrayOutputStream()
+        ZipOutputStream(bytes).use { zip ->
+            zip.putNextEntry(ZipEntry("model.onnx")); zip.write(byteArrayOf(1)); zip.closeEntry()
+            zip.putNextEntry(ZipEntry("LICENSE.txt")); zip.write("license".toByteArray()); zip.closeEntry()
+        }
+        val error = assertFailsWith<IllegalArgumentException> {
+            AudioModelPackage.unpack(ByteArrayInputStream(bytes.toByteArray()), directory,
+                mapOf("libsherpa-onnx-jni.so" to 16L, "libonnxruntime.so" to 16L,
+                    "LICENSE.txt" to 32L)) { true }
+        }
+        assertEquals(true, error.message?.contains("libsherpa-onnx-jni.so"))
+        assertEquals(true, error.message?.contains("model.onnx"))
+        directory.deleteRecursively()
     }
 }

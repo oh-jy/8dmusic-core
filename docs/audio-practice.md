@@ -22,7 +22,7 @@
 
 设置页也提供分离模型管理入口。模型管理提供“高质量模型”和“速度优先模型”：高质量模型保留 UVR MDX NET Inst HQ 4，速度优先模型使用更小的 UVR MDX NET Inst Main，质量略低但推理更快。点击“下载全部模型”会同时下载并安装两套权重；也可分别本地导入。实际点击“分离当前本地歌曲”时再选择本次使用哪个模型，配置侧不固定默认模型。停用会保留所有已安装模型和已有分离结果，重新启用即可继续处理。模型权重使用独立资源包，当前支持 MDX STFT 接口。
 
-高质量模型远端附件名为 `separation-model.zip`，速度优先模型远端附件名为 `separation-model-fast.zip`，均随正式 GitHub Release 发布。下载从最新 Release 读取附件和 SHA-256，支持 GitHub 与现有镜像回退，校验通过后原子替换对应模型。网络中断、取消或错误包会保留之前的模型。
+高质量模型远端附件名为 `separation-model.zip`，速度优先模型远端附件名为 `separation-model-fast.zip`，均随正式 GitHub Release 发布。下载从最新 Release 读取附件和 SHA-256，支持 GitHub 与现有镜像回退，校验通过后原子替换对应模型。网络中断、取消或错误包会保留之前的模型。首次下载模型时会同时获取共用的推理运行时 `inference-runtime.zip`；也可在“推理运行时”管理中单独下载或本地导入。
 
 分离在设备 CPU 上运行，通常使用两个并行任务和 ONNX Runtime 的 4 个推理线程；小于 4 核的设备会降为单任务。速度、内存和温升取决于设备及模型。相邻片段并行计算，再按原顺序加权重叠合并，因此并行不会改变输出时间轴。每段只读取并重采样一次，原始音轨直接从同一段输入中取得，避免重复 I/O。结果按解码内容与模型清单缓存，临时文件在作业退出时清理。结果和模型保存在应用私有目录，卸载会清除。关闭面板后任务继续，但当前未接入前台服务，系统结束应用进程会中断任务。模型导入会实际加载模型，低内存设备仍可能受系统内存限制。
 
@@ -65,7 +65,9 @@ python tools/package-separation-model.py --model path/to/model.onnx --config pat
 
 设置页和 FM 详情页“更多”中的“ASR 离线字幕”支持从 Release 下载、从本地导入、启用、停用和取消下载。启用后在播放 FM 直播时识别中文语音，停用会释放识别器并保留模型。更换模型前先停用。
 
-远端附件名为 `asr-model.zip`，ZIP 根目录包含 `model.int8.onnx`、`tokens.txt`、`bbpe.model` 和 `LICENSE.txt`。当前支持 `sherpa-onnx-streaming-zipformer-small-ctc-zh-int8-2025-04-01`，导入时核对三个文件的固定 SHA-256，防止不兼容模型进入 JNI。ASR 的推理引擎随主 APK 提供，权重独立加载，首次安装后需下载或导入并启用。停用状态和模型选择会持久保存。
+远端附件名为 `asr-model.zip`，ZIP 根目录包含 `model.int8.onnx`、`tokens.txt`、`bbpe.model` 和 `LICENSE.txt`。当前支持 `sherpa-onnx-streaming-zipformer-small-ctc-zh-int8-2025-04-01`，导入时核对三个文件的固定 SHA-256，防止不兼容模型进入 JNI。ASR 的 `libsherpa-onnx-jni.so` 与分离使用的 `libonnxruntime.so` 从主 APK 移出，统一由 `inference-runtime.zip` 提供并在运行时校验、动态加载；首次下载模型时会自动获取。停用状态和模型选择会持久保存。
+
+`inference-runtime.zip` 根目录包含 `libsherpa-onnx-jni.so`、`libonnxruntime.so` 和 `LICENSE.txt`。两个库在导入时按固定 SHA-256 校验，缺失或校验失败时不会调用 JNI，而是提示先安装运行时。主 APK 保留 `libonnxruntime4j_jni.so` 作为 Java 桥接库，它依赖外置的 `libonnxruntime.so`。
 
 模型的 checkpoint、授权和转换来源见 `docs/models/asr-NOTICE.txt`。准备对应的官方模型目录后，使用同一工具打包。
 
@@ -73,6 +75,7 @@ python tools/package-separation-model.py --model path/to/model.onnx --config pat
 python tools/package-separation-model.py --kind asr --model path/to/sherpa-model-directory --license docs/models/asr-NOTICE.txt --output build/deliveries/asr-model.zip
 python tools/package-separation-model.py --model path/to/UVR-MDX-NET-Inst_HQ_4.onnx --config docs/models/separation-config.json --license docs/models/separation-LICENSE.txt --output build/deliveries/separation-model.zip
 python tools/package-separation-model.py --model path/to/UVR-MDX-NET-Inst_Main.onnx --config docs/models/separation-fast-config.json --license docs/models/separation-LICENSE.txt --output build/deliveries/separation-model-fast.zip
+python tools/package-inference-runtime.py --output build/deliveries/inference-runtime.zip
 ```
 
 ASR 打包工具会附上完整 Apache-2.0 许可。两种资源包均可从 Release 手动下载后在应用中本地导入，启用后的推理可离线使用。

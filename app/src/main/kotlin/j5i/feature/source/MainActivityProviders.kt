@@ -16,6 +16,7 @@ import j5i.spatial8d.data.MusicItem
 import j5i.spatial8d.core.RadioStation
 import j5i.spatial8d.core.RadioSource
 import j5i.spatial8d.ui.ThemeUi
+import j5i.spatial8d.audio.InferenceRuntime
 import j5i.spatial8d.audio.OfflineAsrModels
 import j5i.spatial8d.audio.OfflineSeparation
 import j5i.spatial8d.provider.ProviderSearch
@@ -191,7 +192,11 @@ internal fun MainActivity.showProviderManager(onBack: (() -> Unit)? = null) {
                     })
                     contentDescription = "$label. $detail"
                     isFocusable = true
-                    setOnClickListener { dialog.dismiss(); run() }
+                    setOnClickListener {
+                        backHandled = true
+                        dialog.dismiss()
+                        run()
+                    }
                 }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ThemeUi.space(this@showProviderManager, ThemeUi.ITEM_GAP) })
             }
             fun capability(key: String, label: String, status: () -> String, checked: () -> Boolean,
@@ -252,34 +257,52 @@ internal fun MainActivity.showProviderManager(onBack: (() -> Unit)? = null) {
             }
             heading(t("source.offline"))
             addView(ThemeUi.text(this@showProviderManager, t("source.offline.hint"), 12f, palette, role = ThemeUi.ROLE_SUB))
+            action("inference-runtime", t("runtime.title"), t("runtime.manage_hint")) {
+                android.util.Log.i("InferenceRuntime", "provider manager action -> inference runtime")
+                showInferenceRuntimeSheet()
+            }
             refreshers += capability("separation", t("practice.separate"),
                 status = {
                     val qualityModel = OfflineSeparation.model(this@showProviderManager, OfflineSeparation.MODEL_QUALITY)
                     val speedModel = OfflineSeparation.model(this@showProviderManager, OfflineSeparation.MODEL_FAST)
+                    val runtimeInstalled = InferenceRuntime.installed(this@showProviderManager)
                     buildString {
                         if (qualityModel == null && speedModel == null) append(t("practice.no_model"))
                         else append(listOfNotNull(qualityModel?.name, speedModel?.name).joinToString(" · "))
                         if (qualityModel != null || speedModel != null) append(" · ").append(t(if (OfflineSeparation.enabled(this@showProviderManager)) "model.enabled" else "model.disabled"))
+                        if (!runtimeInstalled) append(" · ").append(t("runtime.not_installed"))
                         if (OfflineSeparation.busy) append(" · ").append(OfflineSeparation.progress).append("%")
                     }
                 },
                 checked = { OfflineSeparation.enabled(this@showProviderManager) },
                 canToggle = { !OfflineSeparation.busy && (OfflineSeparation.model(this@showProviderManager, OfflineSeparation.MODEL_QUALITY) != null ||
-                    OfflineSeparation.model(this@showProviderManager, OfflineSeparation.MODEL_FAST) != null) },
+                    OfflineSeparation.model(this@showProviderManager, OfflineSeparation.MODEL_FAST) != null) &&
+                    InferenceRuntime.installed(this@showProviderManager) },
                 onToggle = { OfflineSeparation.setEnabled(this@showProviderManager, it) },
-                manage = { showSeparationModelSheet() })
+                manage = {
+                    backHandled = true
+                    dialog.dismiss()
+                    showSeparationModelSheet()
+                })
             refreshers += capability("asr", t("model.asr"),
                 status = {
                     val installed = OfflineAsrModels.directory(this@showProviderManager) != null
+                    val runtimeInstalled = InferenceRuntime.installed(this@showProviderManager)
                     buildString {
                         append(t(if (!installed) "practice.no_model" else if (offlineAsrConfigured) "model.enabled" else "model.disabled"))
+                        if (!runtimeInstalled) append(" · ").append(t("runtime.not_installed"))
                         if (OfflineAsrModels.busy) append(" · ").append(OfflineAsrModels.progress).append("%")
                     }
                 },
                 checked = { offlineAsrConfigured },
-                canToggle = { !OfflineAsrModels.busy && OfflineAsrModels.directory(this@showProviderManager) != null },
+                canToggle = { !OfflineAsrModels.busy && OfflineAsrModels.directory(this@showProviderManager) != null &&
+                    InferenceRuntime.installed(this@showProviderManager) },
                 onToggle = { setOfflineAsrPreference(it) },
-                manage = { showAsrModelSheet() })
+                manage = {
+                    backHandled = true
+                    dialog.dismiss()
+                    showAsrModelSheet()
+                })
             listOf(ProviderDefinition.Type.FM, ProviderDefinition.Type.MUSIC).forEach { type ->
                 val grouped = entries.filter { it.definition.type == type }
                 heading("${t(if (type == ProviderDefinition.Type.FM) "source.radio.title" else "source.music.title")} · ${grouped.size}")

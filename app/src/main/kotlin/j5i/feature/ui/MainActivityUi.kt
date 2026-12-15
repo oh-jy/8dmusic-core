@@ -32,6 +32,9 @@ import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import j5i.spatial8d.audio.PlaybackService
 import j5i.spatial8d.audio.Lyrics
 import j5i.spatial8d.core.SLIDERS
@@ -844,44 +847,85 @@ internal fun MainActivity.showLyricsFullScreen() {
         appearance.visibility = View.VISIBLE
         appearance.postDelayed(hideAppearance, OVERLAY_AUTO_HIDE_MS)
     }
+    val titleView = ThemeUi.text(this, currentItem?.name?.let(Lyrics::displayTitle) ?: t("lyrics"),
+        16f, palette, bold = true).apply {
+        maxLines = 2
+        ellipsize = android.text.TextUtils.TruncateAt.END
+        gravity = Gravity.TOP
+        setPadding(ThemeUi.dp(context, 16f), ThemeUi.dp(context, 12f),
+            ThemeUi.dp(context, 16f), ThemeUi.dp(context, 8f))
+    }
     val dialog = Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen).apply {
-        val body = LinearLayout(this@showLyricsFullScreen).apply {
-            orientation = LinearLayout.VERTICAL
+        val body = object : FrameLayout(this@showLyricsFullScreen) {
+            override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+                val handled = super.dispatchTouchEvent(event)
+                if (event.actionMasked == MotionEvent.ACTION_DOWN) revealAppearance()
+                return handled
+            }
+        }.apply {
             setBackgroundColor(palette.surface)
-            addView(ThemeUi.row(this@showLyricsFullScreen).apply {
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(ThemeUi.dp(context, 16f), ThemeUi.dp(context, 8f), ThemeUi.dp(context, 8f), 0)
-                addView(ThemeUi.text(context, currentItem?.name?.let(Lyrics::displayTitle) ?: t("lyrics"), 16f, palette, bold = true).apply {
-                    maxLines = 2
-                    ellipsize = android.text.TextUtils.TruncateAt.END
-                }, LinearLayout.LayoutParams(0, -2, 1f))
-                addView(ThemeUi.button(context, palette, t("driving.close")) { dismiss() })
+            addView(lyricsView, FrameLayout.LayoutParams(-1, -1))
+            addView(titleView, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+            addView(appearance, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply {
+                topMargin = ThemeUi.dp(context, 52f)
+                marginEnd = ThemeUi.dp(context, 6f)
             })
-            addView(ThemeUi.text(context, t("lyrics.gestures"), 12f, palette, role = ThemeUi.ROLE_SUB).apply {
-                setPadding(ThemeUi.dp(context, 16f), ThemeUi.dp(context, 4f), ThemeUi.dp(context, 16f), ThemeUi.dp(context, 8f))
-            })
-            addView(object : FrameLayout(context) {
-                override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-                    val handled = super.dispatchTouchEvent(event)
-                    if (event.actionMasked == MotionEvent.ACTION_DOWN) revealAppearance()
-                    return handled
-                }
-            }.apply {
-                addView(lyricsView, FrameLayout.LayoutParams(-1, -1))
-                addView(appearance, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply {
-                    topMargin = ThemeUi.dp(context, 6f)
-                    marginEnd = ThemeUi.dp(context, 6f)
-                })
-            }, LinearLayout.LayoutParams(-1, 0, 1f))
         }
         setContentView(body, ViewGroup.LayoutParams(-1, -1))
         window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        window?.navigationBarColor = palette.surface
-        if (Build.VERSION.SDK_INT >= 30) {
-            window?.insetsController?.setSystemBarsAppearance(
-                if (dark) 0 else WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,
-                WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS)
+        window?.let { win ->
+            WindowCompat.setDecorFitsSystemWindows(win, false)
+            win.statusBarColor = android.graphics.Color.TRANSPARENT
+            win.navigationBarColor = android.graphics.Color.TRANSPARENT
+            if (Build.VERSION.SDK_INT >= 29) {
+                win.isStatusBarContrastEnforced = false
+                win.isNavigationBarContrastEnforced = false
+            }
+            if (Build.VERSION.SDK_INT >= 28) {
+                win.attributes = win.attributes.apply {
+                    layoutInDisplayCutoutMode =
+                        android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
+            }
+            if (Build.VERSION.SDK_INT >= 30) {
+                win.insetsController?.setSystemBarsAppearance(
+                    if (dark) 0 else WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                        WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,
+                    WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                        WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS)
+            } else {
+                @Suppress("DEPRECATION")
+                var flags = win.decorView.systemUiVisibility or
+                    View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                    View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                if (!dark) {
+                    @Suppress("DEPRECATION")
+                    if (Build.VERSION.SDK_INT >= 23) flags = flags or View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                    @Suppress("DEPRECATION")
+                    if (Build.VERSION.SDK_INT >= 26) flags = flags or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+                }
+                @Suppress("DEPRECATION")
+                win.decorView.systemUiVisibility = flags
+            }
         }
+        ViewCompat.setOnApplyWindowInsetsListener(body) { _, insets ->
+            val top = insets.getInsets(WindowInsetsCompat.Type.statusBars()).top
+            (titleView.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+                if (lp.topMargin != top) {
+                    lp.topMargin = top
+                    titleView.layoutParams = lp
+                }
+            }
+            (appearance.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+                val margin = top + ThemeUi.dp(this@showLyricsFullScreen, 52f)
+                if (lp.topMargin != margin) {
+                    lp.topMargin = margin
+                    appearance.layoutParams = lp
+                }
+            }
+            insets
+        }
+        ViewCompat.requestApplyInsets(body)
     }
     dialog.setOnDismissListener {
         appearance.removeCallbacks(hideAppearance)
@@ -1033,6 +1077,18 @@ internal fun MainActivity.navbar(): LinearLayout {
                         leftMargin = ThemeUi.dp(this@navbar, 5f)
                     }
                     setOnClickListener { showInfoSheet() }
+                })
+                addView(ImageButton(this@navbar).apply {
+                    setImageResource(j5i.spatial8d.R.drawable.ic_list_music)
+                    scaleType = ImageView.ScaleType.CENTER_INSIDE
+                    imageTintList = ColorStateList.valueOf(palette.sub)
+                    background = null
+                    setPadding(ThemeUi.dp(this@navbar, 5f), 0, ThemeUi.dp(this@navbar, 5f), 0)
+                    contentDescription = t("history.title")
+                    layoutParams = LinearLayout.LayoutParams(ThemeUi.dp(this@navbar, 30f), ThemeUi.dp(this@navbar, 30f)).apply {
+                        leftMargin = ThemeUi.dp(this@navbar, 4f)
+                    }
+                    setOnClickListener { showPlaybackHistory() }
                 })
             })
         }.apply {

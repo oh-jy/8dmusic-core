@@ -25,6 +25,8 @@ import android.util.Log
 import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
 import j5i.spatial8d.data.MusicItem
+import j5i.spatial8d.data.PlaybackHistoryStore
+import j5i.spatial8d.data.PlaybackHistoryTracker
 import j5i.spatial8d.data.isOnlineAudio
 import j5i.spatial8d.provider.ProviderCredentials
 import j5i.spatial8d.data.MusicStore
@@ -129,6 +131,18 @@ class PlaybackService : Service() {
     private var lastPlaybackStateUpdateMs = 0L
     private var lastSnapshotAtMs = 0L
     private var desiredPlaying = false
+    private val historyStore by lazy {
+        PlaybackHistoryStore(getSharedPreferences("spatial8d", MODE_PRIVATE))
+    }
+    private val historyTracker by lazy { PlaybackHistoryTracker(this, historyStore) }
+    private var historyTrackKey: String? = null
+    private var historyWasPlaying = false
+    private val historyTicker = object : Runnable {
+        override fun run() {
+            syncHistory(System.currentTimeMillis(), player.isPlaying || radio.isPlaying)
+            main.postDelayed(this, 1000)
+        }
+    }
     private val mediaTicker = object : Runnable {
         override fun run() {
             val item = currentItem
@@ -188,6 +202,7 @@ class PlaybackService : Service() {
                 NotificationChannel(CHANNEL_ID, t("playback.controls"), NotificationManager.IMPORTANCE_LOW)
             )
         }
+        main.post(historyTicker)
         session = MediaSession(this, "Spatial8D").apply {
             setFlags(MediaSession.FLAG_HANDLES_MEDIA_BUTTONS or MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS)
             setCallback(object : MediaSession.Callback() {
@@ -615,6 +630,36 @@ class PlaybackService : Service() {
 
     private fun autoContinuationAllowed() = desiredPlaying || player.isPlaying || transitioning
 
+    private fun syncHistory(now: Long, playing: Boolean) {
+        val item = currentItem
+        val key = when {
+            radio.isPlaying -> "radio:${title.ifBlank { t("app.name") }}|${radio.currentUrl}"
+            item != null -> item.uri
+            else -> null
+        }
+        if (key != historyTrackKey) {
+            historyTrackKey?.let { historyTracker.flush(now, historyWasPlaying) }
+            historyTrackKey = key
+            if (key != null) {
+                val track = item?.let {
+                    if (radio.isPlaying) it.copy(uri = radio.currentUrl) else it
+                } ?: MusicItem(-1, title.ifBlank { t("app.name") }, radio.currentUrl,
+                    artist = subtitle)
+                val source = when {
+                    radio.isPlaying -> "radio"
+                    track.album == "FM 回听" -> "radio"
+                    track.isOnlineAudio() -> "online"
+                    else -> "local"
+                }
+                historyTracker.onTrackChanged(key, track, source, now, playing)
+            }
+        } else {
+            historyTracker.tick(now, playing)
+            if (historyWasPlaying && !playing) historyTracker.checkpoint()
+        }
+        historyWasPlaying = playing
+    }
+
     private fun playbackMode() = try {
         PlayMode.valueOf(getSharedPreferences("spatial8d", MODE_PRIVATE)
             .getString("mode", PlayMode.LOOP_LIST.name) ?: PlayMode.LOOP_LIST.name)
@@ -787,6 +832,9 @@ class PlaybackService : Service() {
         clearAbLoop()
         stopForeground(true)
         main.removeCallbacks(mediaTicker)
+        main.removeCallbacks(historyTicker)
+        historyTracker.flush(System.currentTimeMillis(), historyWasPlaying)
+        historyTrackKey = null
         try { unregisterReceiver(headsetReceiver) } catch (_: Exception) {}
         session.isActive = false
         session.release()

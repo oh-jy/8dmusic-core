@@ -4,6 +4,7 @@ import j5i.spatial8d.feature.source.*
 import j5i.spatial8d.feature.video.*
 import j5i.spatial8d.feature.update.*
 import j5i.spatial8d.feature.cache.*
+import j5i.spatial8d.audio.InferenceRuntime
 import j5i.spatial8d.audio.OfflineAsrModels
 import j5i.spatial8d.audio.OfflineSeparation
 import j5i.spatial8d.MainActivity
@@ -100,7 +101,8 @@ private fun MainActivity.managedCacheFiles(type: String): List<File> {
         "picked" -> listOf(File(filesDir, "picked"), File(filesDir, "online-favorites"))
         "provider_plugins" -> listOf(File(filesDir, "provider-plugins"))
         "covers" -> listOf(File(filesDir, "covers"))
-        "models" -> listOf(File(filesDir, "separation"), File(filesDir, "offline-asr"))
+        "models" -> listOf(File(filesDir, "separation"), File(filesDir, "offline-asr"),
+            File(filesDir, "inference-runtime"))
         "other" -> otherManagedFiles()
         else -> emptyList()
     }
@@ -111,8 +113,13 @@ private fun MainActivity.managedCacheFiles(type: String): List<File> {
 private fun MainActivity.managedFileProtected(type: String, file: File): Boolean {
     return when (type) {
         "picked", "provider_plugins", "covers" -> true
-        "models" -> OfflineSeparation.busy || OfflineAsrModels.busy || file.isDirectory &&
-            (file.name == OfflineSeparation.model(this)?.directory?.name || file.name == OfflineAsrModels.directory(this)?.name)
+        "models" -> {
+            val runtime = InferenceRuntime.directory(this)
+            OfflineSeparation.busy || OfflineAsrModels.busy || InferenceRuntime.busy ||
+                runtime != null && file.canonicalPath.startsWith(runtime.canonicalPath + File.separator) ||
+                file.isDirectory && (file.name == OfflineSeparation.model(this)?.directory?.name ||
+                    file.name == OfflineAsrModels.directory(this)?.name)
+        }
         "other" -> !otherFileCleanable(file)
         else -> true
     }
@@ -137,7 +144,7 @@ private fun MainActivity.otherManagedFiles(): List<File> {
         File(filesDir, "provider-audio"), File(filesDir, "video-cache"), File(filesDir, "lyrics"),
         File(cacheDir, "lyrics"), File(filesDir, "live-catalog"), File(filesDir, "picked"),
         File(filesDir, "online-favorites"), File(filesDir, "provider-plugins"), File(filesDir, "covers"),
-        File(filesDir, "separation"), File(filesDir, "offline-asr"))
+        File(filesDir, "separation"), File(filesDir, "offline-asr"), File(filesDir, "inference-runtime"))
         .map { it.canonicalPath + File.separator }
     return (listOf(File(dataDir, "cache")) + dataDir.walkTopDown())
         .distinctBy { it.canonicalPath }

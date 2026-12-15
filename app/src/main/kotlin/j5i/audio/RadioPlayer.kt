@@ -48,6 +48,8 @@ class RadioPlayer(private val context: android.content.Context, private val prob
         private set
     val outputSampleRate get() = sampleRate
     val position get() = playedFrames.toDouble() / sampleRate
+    @Volatile var currentUrl: String = ""
+        private set
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var generation = 0
     @Volatile private var running = false
@@ -71,6 +73,7 @@ class RadioPlayer(private val context: android.content.Context, private val prob
 
     fun load(url: String, providerSafe: Boolean = false, allowHttp: Boolean = false) {
         stop()
+        currentUrl = url
         val own = ++generation
         running = true
         isLoading = true

@@ -1,0 +1,17 @@
+Inference runtime native libraries
+
+libsherpa-onnx-jni.so
+  Project: sherpa-onnx (k2-fsa / icefall contributors)
+  Version: 1.13.8, arm64-v8a static-link-onnxruntime build
+  Source: https://github.com/k2-fsa/sherpa-onnx
+  License: Apache License 2.0
+
+libonnxruntime.so
+  Project: ONNX Runtime (Microsoft Corporation)
+  Version: 1.20.0, onnxruntime-android arm64-v8a build
+  Source: https://github.com/microsoft/onnxruntime
+  License: Apache License 2.0
+
+These unmodified shared libraries are distributed separately from the main APK so
+that ASR and stem separation can be downloaded or imported only when needed.
+The Apache License 2.0 text follows in the distributed runtime package.

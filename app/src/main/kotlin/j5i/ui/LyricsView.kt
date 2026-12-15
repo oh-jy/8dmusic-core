@@ -76,25 +76,21 @@ class LyricsView(context: Context) : FrameLayout(context) {
     private val palette get() = ThemeUi.palette(dark)
     private val artwork = ImageView(context).apply {
         scaleType = ImageView.ScaleType.CENTER_CROP
-        alpha = .42f
+        alpha = .65f
         if (android.os.Build.VERSION.SDK_INT >= 31)
             setRenderEffect(RenderEffect.createBlurEffect(28f, 28f, Shader.TileMode.CLAMP))
     }
     private val glass = object : android.view.View(context) {
         private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
         override fun onDraw(canvas: Canvas) {
             val p = palette
-            fillPaint.shader = LinearGradient(0f, 0f, width.toFloat(), height.toFloat(),
-                intArrayOf(ColorUtils.setAlphaComponent(p.surface, 240),
-                    ColorUtils.setAlphaComponent(p.surface, 160),
-                    ColorUtils.setAlphaComponent(p.surface, 226)), null, Shader.TileMode.CLAMP)
+            fillPaint.shader = LinearGradient(0f, 0f, 0f, height.toFloat(),
+                intArrayOf(ColorUtils.setAlphaComponent(p.surface, 132),
+                    ColorUtils.setAlphaComponent(p.surface, 60),
+                    ColorUtils.setAlphaComponent(p.surface, 112)),
+                floatArrayOf(0f, .48f, 1f), Shader.TileMode.CLAMP)
             canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), fillPaint)
             fillPaint.shader = null
-            strokePaint.color = ColorUtils.setAlphaComponent(p.text, if (fullScreen) 33 else 25)
-            strokePaint.strokeWidth = dp(1f).toFloat()
-            canvas.drawRoundRect(dp(5f).toFloat(), dp(5f).toFloat(), width - dp(5f).toFloat(),
-                height - dp(5f).toFloat(), dp(20f).toFloat(), dp(20f).toFloat(), strokePaint)
         }
     }
     private var lyricEffect = 0
@@ -491,6 +487,7 @@ class LyricsView(context: Context) : FrameLayout(context) {
         timeLabel.setPadding(dp(16f), 0, dp(16f), 0)
         timeLabel.setTextColor(p.accent)
         timeLabel.setShadowLayer(dp(3f).toFloat(), 0f, 0f, p.surface)
+        val lyricShadow = if (dark) Color.argb(145, 0, 0, 0) else Color.argb(160, 255, 255, 255)
         rows.forEachIndexed { index, row ->
             val current = index == activeIndex
             val selected = browsing && index == previewIndex
@@ -508,7 +505,7 @@ class LyricsView(context: Context) : FrameLayout(context) {
             row.scaleX = 1f
             row.scaleY = 1f
             row.rotationX = 0f
-            row.setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
+            row.setShadowLayer(dp(2f).toFloat(), 0f, dp(1f).toFloat(), lyricShadow)
             row.invalidate()
         }
         if (rows.isEmpty()) {
