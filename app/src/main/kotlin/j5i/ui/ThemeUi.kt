@@ -43,6 +43,8 @@ object ThemeUi {
     const val PAGE_INSET = 12f
     const val SECTION_GAP = 12f
     const val ITEM_GAP = 6f
+    const val CARD_RADIUS = 14f
+    const val SHEET_RADIUS = 18f
     var metrics = UiMetrics()
     const val ROLE_TEXT = "role_text"
     const val ROLE_SUB = "role_sub"
@@ -472,7 +474,7 @@ object ThemeUi {
     fun card(context: Context, p: Palette, block: LinearLayout.() -> Unit): LinearLayout =
         LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            bg(this, p.surface, 14f)
+            bg(this, p.surface, CARD_RADIUS)
             setPadding(space(context, PAGE_INSET), space(context, 8f), space(context, PAGE_INSET), space(context, 8f))
             val lp = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -506,7 +508,7 @@ object ThemeUi {
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(space(context, PAGE_INSET), 0, space(context, PAGE_INSET), space(context, if (compactPicker) 8f else SECTION_GAP))
-            bg(this, p.surface, 18f)
+            bg(this, p.surface, SHEET_RADIUS)
             gravity = Gravity.TOP
         }
         root.addView(FrameLayout(context).apply {
@@ -763,6 +765,13 @@ object ThemeUi {
         styleFill(drawable, context, color)
         return drawable
     }
+
+    fun plainSurfaceDrawable(context: Context, color: Int, radiusDp: Float): GradientDrawable =
+        GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(context, radiusDp).toFloat()
+            setColor(color)
+        }
 
     private fun styleFill(drawable: StyleDrawable, context: Context, color: Int) {
         val dark = color in darkRoleColors()

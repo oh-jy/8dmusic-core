@@ -146,12 +146,14 @@ internal fun MainActivity.showImportPreview(
     dialog.show()
 }
 
-internal fun MainActivity.showProviderManager() {
+internal fun MainActivity.showProviderManager(onBack: (() -> Unit)? = null) {
     val entries = try { providerStore.list() } catch (e: Exception) {
         toast("${t("source.read_failed")}: ${errorDetail(e)}")
+        onBack?.invoke()
         return
     }
     lateinit var dialog: android.app.Dialog
+    var backHandled = false
     val refreshers = mutableListOf<() -> Unit>()
     dialog = ThemeUi.showSheet(this, palette, t("source.manager"), t("source.manager.hint"),
         cancelLabel = t("close"), fullHeight = true) {
@@ -328,7 +330,13 @@ internal fun MainActivity.showProviderManager() {
             main.postDelayed(this, 500)
         }
     }
-    dialog.setOnDismissListener { main.removeCallbacks(refresh) }
+    dialog.setOnDismissListener {
+        main.removeCallbacks(refresh)
+        if (!backHandled) {
+            backHandled = true
+            onBack?.invoke()
+        }
+    }
     dialog.show()
     main.post(refresh)
 }

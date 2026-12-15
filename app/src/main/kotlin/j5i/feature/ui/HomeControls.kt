@@ -29,7 +29,7 @@ internal fun MainActivity.homeControlCard(
 ): LinearLayout {
     val card = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        background = ThemeUi.bgDrawable(this@homeControlCard, palette.surface, 14f)
+        background = ThemeUi.plainSurfaceDrawable(this@homeControlCard, palette.surface, 14f)
         setPadding(
             ThemeUi.space(this@homeControlCard, 8f), ThemeUi.space(this@homeControlCard, 6f),
             ThemeUi.space(this@homeControlCard, 8f), ThemeUi.space(this@homeControlCard, 7f)

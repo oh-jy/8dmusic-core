@@ -32,7 +32,7 @@ internal fun MainActivity.buildMiniPlayerBar(): LinearLayout {
     val metaGap = ThemeUi.space(this, 8f)
     val bar = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        background = ThemeUi.bgDrawable(this@buildMiniPlayerBar, palette.surface, 16f)
+        background = ThemeUi.plainSurfaceDrawable(this@buildMiniPlayerBar, palette.surface, ThemeUi.CARD_RADIUS)
         setPadding(
             ThemeUi.dp(this@buildMiniPlayerBar, 8f), ThemeUi.dp(this@buildMiniPlayerBar, 5f),
             ThemeUi.dp(this@buildMiniPlayerBar, 8f), ThemeUi.dp(this@buildMiniPlayerBar, 4f)
@@ -66,12 +66,23 @@ internal fun MainActivity.buildMiniPlayerBar(): LinearLayout {
     top.addView(disc)
 
     val meta = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
+        orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         layoutParams = LinearLayout.LayoutParams(0, rowHeight, 1f).apply {
             leftMargin = metaGap
             rightMargin = ThemeUi.dp(this@buildMiniPlayerBar, 4f)
         }
+        // 整个信息区都可进入播放详情页；子 View 自带的点击/长按仍优先处理，加载态也不会失效。
+        setOnClickListener { openPlayerPage() }
+    }
+    val metaText = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        gravity = Gravity.CENTER_VERTICAL
+        layoutParams = LinearLayout.LayoutParams(0, rowHeight, 1f)
+    }
+    val titleRow = ThemeUi.row(this).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        layoutParams = LinearLayout.LayoutParams(-1, lineHeight)
     }
     songTitle = ThemeUi.text(this, t("ui.audio.unloaded"), 14f, palette, bold = true).apply {
         isSingleLine = true
@@ -97,7 +108,7 @@ internal fun MainActivity.buildMiniPlayerBar(): LinearLayout {
             true
         }
     }
-    meta.addView(songTitle)
+    titleRow.addView(songTitle, LinearLayout.LayoutParams(0, lineHeight, 1f))
 
     val subtitleRow = ThemeUi.row(this).apply {
         gravity = Gravity.CENTER_VERTICAL
@@ -137,7 +148,39 @@ internal fun MainActivity.buildMiniPlayerBar(): LinearLayout {
         setPadding(ThemeUi.dp(this@buildMiniPlayerBar, 5f), 0, 0, 0)
     }
     subtitleRow.addView(recordingLabel, LinearLayout.LayoutParams(-2, -2))
-    meta.addView(subtitleRow)
+    currentTime = ThemeUi.text(this, "00:00", 9f, palette, role = ThemeUi.ROLE_SUB).apply {
+        includeFontPadding = false
+        gravity = Gravity.END or Gravity.CENTER_VERTICAL
+        maxLines = 1
+        minLines = 1
+        layoutParams = LinearLayout.LayoutParams(ThemeUi.dp(this@buildMiniPlayerBar, 36f), lineHeight)
+    }
+    durationTime = ThemeUi.text(this, "", 9f, palette, role = ThemeUi.ROLE_SUB).apply {
+        includeFontPadding = false
+        gravity = Gravity.START or Gravity.CENTER_VERTICAL
+        maxLines = 1
+        minLines = 1
+        layoutParams = LinearLayout.LayoutParams(ThemeUi.dp(this@buildMiniPlayerBar, 36f), lineHeight)
+    }
+    val dividerGap = ThemeUi.dp(this@buildMiniPlayerBar, 4f)
+    timelineHost = ThemeUi.row(this).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        addView(currentTime)
+        addView(ThemeUi.text(this@buildMiniPlayerBar, "/", 9f, palette, role = ThemeUi.ROLE_SUB).apply {
+            includeFontPadding = false
+            gravity = Gravity.CENTER
+            maxLines = 1
+            minLines = 1
+        }, LinearLayout.LayoutParams(-2, lineHeight).apply {
+            marginStart = dividerGap
+            marginEnd = dividerGap
+        })
+        addView(durationTime)
+    }
+    titleRow.addView(timelineHost, LinearLayout.LayoutParams(-2, lineHeight))
+    metaText.addView(titleRow)
+    metaText.addView(subtitleRow)
+    meta.addView(metaText, LinearLayout.LayoutParams(0, -1, 1f))
     top.addView(meta)
 
     val actions = ThemeUi.row(this).apply {
@@ -311,8 +354,6 @@ internal fun MainActivity.buildMiniPlayerBar(): LinearLayout {
 
     // 旧接口仍会读取这些视图；保留为不挂载的轻量状态容器，避免改变播放逻辑。
     position = ThemeUi.text(this, "", 9f, palette, role = ThemeUi.ROLE_SUB).apply { visibility = View.GONE }
-    currentTime = ThemeUi.text(this, "00:00", 9f, palette, role = ThemeUi.ROLE_SUB).apply { visibility = View.GONE }
-    durationTime = ThemeUi.text(this, "00:00", 9f, palette, role = ThemeUi.ROLE_SUB).apply { visibility = View.GONE }
     liveTimeline = LinearLayout(this).apply { visibility = View.GONE }
     return bar
 }

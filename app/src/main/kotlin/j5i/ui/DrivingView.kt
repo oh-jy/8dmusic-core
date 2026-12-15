@@ -114,7 +114,7 @@ class DrivingView(context: Context, private var library: DrivingLibrary) : Frame
 
         content.addView(LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            background = ThemeUi.bgDrawable(context, palette.surface, 18f)
+            background = ThemeUi.bgDrawable(context, palette.surface, ThemeUi.SHEET_RADIUS)
             setPadding(dp(12), dp(10), dp(12), dp(10))
             addView(ThemeUi.row(context).apply {
                 gravity = Gravity.CENTER
@@ -173,7 +173,7 @@ class DrivingView(context: Context, private var library: DrivingLibrary) : Frame
                 onSeek?.invoke(target)
             }
         })
-        ThemeUi.configureSeekBar(seek, palette, playback = true)
+        ThemeUi.configurePlaybackSeekBar(seek, palette)
         progressHost.addView(currentTime, LinearLayout.LayoutParams(-2, dp(28)).apply {
             gravity = Gravity.CENTER_VERTICAL
         })

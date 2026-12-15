@@ -401,7 +401,9 @@ internal fun MainActivity.refreshTheme() {
         visualizerView.dark = dark
         popupVisualizer?.dark = dark
         if (isViewReady(this@refreshTheme::lyricsView)) lyricsView.dark = dark
-        if (isViewReady(this@refreshTheme::playerBar)) ThemeUi.bg(playerBar, palette.surface, 16f)
+        if (isViewReady(this@refreshTheme::playerBar)) {
+            playerBar.background = ThemeUi.plainSurfaceDrawable(this, palette.surface, ThemeUi.CARD_RADIUS)
+        }
         // 透明圆形应用图标自带颜色，深浅模式下都不叠 tint。
         if (isViewReady(this@refreshTheme::disc)) disc.imageTintList = null
         tint(root, palette.text)
@@ -428,7 +430,7 @@ internal fun MainActivity.refreshTheme() {
         for (i in 0 until root.childCount) {
             val child = root.getChildAt(i)
             if (child is LinearLayout && child.tag == "card") {
-                ThemeUi.bg(child, palette.surface, 14f)
+                child.background = ThemeUi.plainSurfaceDrawable(this, palette.surface, ThemeUi.CARD_RADIUS)
             }
         }
         refreshControls()
@@ -636,6 +638,7 @@ internal fun MainActivity.refreshPlayback() {
         if (isViewReady(this@refreshPlayback::liveTimeline)) {
             seek.visibility = if (isLive) View.INVISIBLE else View.VISIBLE
             seek.isEnabled = !isLive
+            timelineHost?.visibility = if (isLive) View.GONE else View.VISIBLE
             playerBar.findViewWithTag<TextView>("miniLiveStatus")?.let { live ->
                 live.visibility = if (isLive) View.VISIBLE else View.GONE
                 live.text = effectiveStatus

@@ -98,7 +98,7 @@ internal fun MainActivity.openExternalMedia(intent: Intent, channels: List<Pair<
     val rightControls = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
     val controlTextSize = 14f
     val seek = SeekBar(this).apply {
-        ThemeUi.configureSeekBar(this, palette, playback = true)
+        ThemeUi.configurePlaybackSeekBar(this, palette)
         thumbTintList = android.content.res.ColorStateList.valueOf(palette.accent)
     }
     val time = TextView(this).apply {

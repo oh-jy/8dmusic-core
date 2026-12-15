@@ -30,7 +30,7 @@ import j5i.spatial8d.ui.ThemeUi
 internal class HomeQueuePanel(private val activity: MainActivity) {
     internal val root: LinearLayout = LinearLayout(activity).apply {
         orientation = LinearLayout.VERTICAL
-        background = ThemeUi.bgDrawable(activity, activity.palette.surface, 14f)
+        background = ThemeUi.plainSurfaceDrawable(activity, activity.palette.surface, ThemeUi.CARD_RADIUS)
         layoutParams = LinearLayout.LayoutParams(-1, 0, 1f).apply {
             setMargins(
                 ThemeUi.space(activity, 10f), ThemeUi.space(activity, 8f),
@@ -371,7 +371,7 @@ internal class HomeQueuePanel(private val activity: MainActivity) {
         addView(LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL
-            addView(ThemeUi.text(activity, item.name.substringBeforeLast('.'),
+            addView(ThemeUi.text(activity, j5i.spatial8d.audio.Lyrics.displayTitleWithArtist(item.name, item.artist),
                 ThemeUi.TEXT_BODY, activity.palette,
                 bold = current, role = if (current) ThemeUi.ROLE_ACCENT else ThemeUi.ROLE_TEXT).apply {
                 ThemeUi.hideOverflow(this)

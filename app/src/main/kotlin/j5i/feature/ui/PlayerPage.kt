@@ -32,6 +32,7 @@ import j5i.spatial8d.feature.playback.next
 import j5i.spatial8d.feature.playback.previous
 import j5i.spatial8d.feature.playback.showPlaylist
 import j5i.spatial8d.feature.playback.togglePlaybackRecording
+import j5i.spatial8d.feature.source.downloadOnlineFavorite
 import j5i.spatial8d.feature.source.openCurrentRadioSchedule
 import j5i.spatial8d.feature.source.ensureRadioArt
 import j5i.spatial8d.feature.source.importedStations
@@ -77,6 +78,7 @@ internal class PlayerPage(private val activity: MainActivity) {
     private var mediaSwipeDownY = 0f
     private var mediaSwipeHandled = false
     private val topBar: LinearLayout
+    private val topTitleView = TextView(activity)
     private val tabHost: LinearLayout
     private lateinit var actionHost: LinearLayout
     private val footer: LinearLayout
@@ -138,12 +140,15 @@ internal class PlayerPage(private val activity: MainActivity) {
     private var playButtonLoading = false
     private lateinit var rhythmFlashButton: ImageButton
     private val loopButton: LinearLayout
+    private val favoriteButton: LinearLayout
     private val timerButton: LinearLayout
     private val searchButton: LinearLayout
     private val listButton: LinearLayout
     private val recordButton: LinearLayout
     private val recordIcon: ImageView
     private val recordLabel: TextView
+    private val favoriteIcon: ImageView
+    private val favoriteLabel: TextView
     private val loopLabel: TextView
     private val styleButton: LinearLayout
     private val transformButton: LinearLayout
@@ -192,6 +197,11 @@ internal class PlayerPage(private val activity: MainActivity) {
             cyclePlayMode()
         }
         loopLabel = loopButton.getChildAt(1) as TextView
+        favoriteButton = bottomAction(R.drawable.ic_mini_heart, activity.t("ui.favorite.add")) {
+            activity.toggleCurrentFavorite()
+        }
+        favoriteIcon = favoriteButton.getChildAt(0) as ImageView
+        favoriteLabel = favoriteButton.getChildAt(1) as TextView
         timerButton = bottomAction(R.drawable.ic_timer, activity.t("player.sleep_timer")) {
             activity.showSleepTimerSheet()
         }
@@ -230,7 +240,7 @@ internal class PlayerPage(private val activity: MainActivity) {
         exportLabel = exportButton.getChildAt(1) as TextView
         footer = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            background = ThemeUi.bgDrawable(activity, activity.palette.surface, 0f)
+            background = ThemeUi.plainSurfaceDrawable(activity, activity.palette.surface, 0f)
         }
         build()
     }
@@ -242,7 +252,7 @@ internal class PlayerPage(private val activity: MainActivity) {
             ThemeUi.dp(activity, 12f), ThemeUi.dp(activity, 4f),
             ThemeUi.dp(activity, 12f), ThemeUi.dp(activity, 2f)
         )
-        background = ThemeUi.bgDrawable(activity, activity.palette.surface, 0f)
+        background = ThemeUi.plainSurfaceDrawable(activity, activity.palette.surface, 0f)
         layoutParams = LinearLayout.LayoutParams(-1, ThemeUi.dp(activity, 46f))
     }
 
@@ -354,9 +364,13 @@ internal class PlayerPage(private val activity: MainActivity) {
             activity.closePlayerPage()
         })
         topBar.addView(close)
-        topBar.addView(ThemeUi.text(activity, activity.t("player.now_playing"), ThemeUi.TEXT_TITLE,
-            activity.palette, bold = true).apply {
+        topBar.addView(topTitleView.apply {
+            textSize = ThemeUi.TEXT_TITLE
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
+            setTextColor(activity.palette.text)
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
         }, LinearLayout.LayoutParams(0, -2, 1f))
         // 右侧留出与关闭按钮等宽的占位，保证标题仍在整行居中。
         topBar.addView(View(activity), LinearLayout.LayoutParams(
@@ -554,12 +568,8 @@ internal class PlayerPage(private val activity: MainActivity) {
                 }
             }
         }
-        installMediaSwipe(titleView)
-        installMediaSwipe(subtitleView)
-        content.addView(titleView, LinearLayout.LayoutParams(-1, -2).apply {
-            topMargin = ThemeUi.dp(activity, 5f)
-        })
-        content.addView(subtitleView, LinearLayout.LayoutParams(-1, -2))
+        titleView.visibility = View.GONE
+        subtitleView.visibility = View.GONE
 
         currentTime.apply {
             textSize = 9f
@@ -666,7 +676,7 @@ internal class PlayerPage(private val activity: MainActivity) {
                 ThemeUi.space(activity, 9f), ThemeUi.space(activity, 8f)
             )
         }
-        listOf(recordButton, loopButton, timerButton, searchButton, listButton).forEachIndexed { index, action ->
+        listOf(loopButton, favoriteButton, timerButton, searchButton, listButton).forEachIndexed { index, action ->
             actionHost.addView(action, LinearLayout.LayoutParams(0, ThemeUi.controlHeight(activity, 48f), 1f).apply {
                 if (index > 0) leftMargin = ThemeUi.space(activity, 4f)
             })
@@ -984,7 +994,12 @@ internal class PlayerPage(private val activity: MainActivity) {
             }
             liveStation
         } else null
-        titleView.text = if (live) station?.name ?: activity.t("radio.name")
+        val displayedTitle = if (live) station?.name ?: activity.t("radio.name")
+            else activity.currentItem?.let { item ->
+                j5i.spatial8d.audio.Lyrics.displayTitleWithArtist(item.name, item.artist)
+            } ?: activity.t("no.song")
+        topTitleView.text = displayedTitle
+        titleView.text = if (live) displayedTitle
             else activity.currentItem?.name
                 ?.let { j5i.spatial8d.audio.Lyrics.displayTitle(it) } ?: activity.t("no.song")
         val artist = activity.currentItem?.artist.orEmpty()
@@ -1029,6 +1044,20 @@ internal class PlayerPage(private val activity: MainActivity) {
             PlayMode.LOOP_ONE -> R.drawable.ic_mini_loop1
             PlayMode.SHUFFLE -> R.drawable.ic_mini_shuffle
         })
+        val favorite = if (live) {
+            val stationId = activity.currentStationId
+            stationId.isNotBlank() && runCatching {
+                org.json.JSONArray(activity.preferences.getString("pinnedRadioStations", "[]"))
+            }.getOrDefault(org.json.JSONArray()).let { pinned ->
+                (0 until pinned.length()).any { pinned.optString(it) == stationId }
+            }
+        } else activity.currentItem?.let { activity.musicStore.isFavorite(it.id) } == true
+        val favoriteKey = if (favorite) "ui.favorite.remove" else "ui.favorite.add"
+        favoriteLabel.text = activity.t(favoriteKey)
+        favoriteIcon.setImageResource(if (favorite) R.drawable.ic_mini_heart_filled else R.drawable.ic_mini_heart)
+        favoriteIcon.imageTintList = ColorStateList.valueOf(
+            if (favorite) activity.palette.accent else activity.palette.sub)
+        favoriteButton.contentDescription = favoriteLabel.text
         val listLabel = activity.t(if (live) "fm" else "player.song_list")
         (listButton.getChildAt(1) as TextView).text = listLabel
         listButton.contentDescription = listLabel
@@ -1158,8 +1187,8 @@ internal class PlayerPage(private val activity: MainActivity) {
 
     fun refreshTheme() {
         ThemeUi.applyBackground(root, activity.palette)
-        topBar.background = ThemeUi.bgDrawable(activity, activity.palette.surface, 0f)
-        footer.background = ThemeUi.bgDrawable(activity, activity.palette.surface, 0f)
+        topBar.background = ThemeUi.plainSurfaceDrawable(activity, activity.palette.surface, 0f)
+        footer.background = ThemeUi.plainSurfaceDrawable(activity, activity.palette.surface, 0f)
         artworkControls.background = ThemeUi.bgDrawable(activity, overlayPillColor(), 18f)
         ThemeUi.applyTheme(root, activity.palette)
         artworkStyleButton.background = ThemeUi.bgDrawable(activity, overlayPillColor(), 18f)

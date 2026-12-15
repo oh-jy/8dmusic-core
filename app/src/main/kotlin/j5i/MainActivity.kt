@@ -189,6 +189,7 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
     internal var draggingControl = false
     internal lateinit var durationHint: TextView
     internal var infoDialog: Dialog? = null
+    internal var settingsDialog: Dialog? = null
     internal var exportDialog: Dialog? = null
     internal var visualizerDialog: Dialog? = null
     internal var lyricsFullscreenDialog: Dialog? = null
@@ -220,6 +221,7 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
     internal var artistImageSheetRefresh: (() -> Unit)? = null
     internal lateinit var currentTime: TextView
     internal lateinit var durationTime: TextView
+    internal var timelineHost: LinearLayout? = null
     internal var seeking = false
     internal var playButtonLoading = false
     /** 在线解析、MV 缓存等服务加载前阶段的加载提示；随 loadGeneration 推进自动失效。 */

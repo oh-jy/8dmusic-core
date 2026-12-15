@@ -31,6 +31,7 @@ import androidx.core.content.ContextCompat
 import j5i.spatial8d.data.FAVORITES_INDEX
 import j5i.spatial8d.data.MusicItem
 import j5i.spatial8d.data.estimatedKbps
+import j5i.spatial8d.audio.Lyrics
 import j5i.spatial8d.data.MusicStore
 
 /**
@@ -158,7 +159,7 @@ class PlaylistDialog(
             orientation = LinearLayout.VERTICAL
             if (!embedded) {
                 setPadding(gap(12), 0, gap(12), gap(12))
-                background = ThemeUi.bgDrawable(c, p.surface, 18f)
+                background = ThemeUi.bgDrawable(c, p.surface, ThemeUi.SHEET_RADIUS)
             }
         }
         if (!embedded) {
@@ -653,7 +654,7 @@ class PlaylistDialog(
             gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, height, 1f)
             // 列表中去掉 .mp3 / .flac 等扩展名，保持标题干净；原始 song.name 仍用于播放与检索。
-            val displayName = song.name.replace(Regex("\\.[A-Za-z0-9]{1,8}$"), "")
+            val displayName = Lyrics.displayTitleWithArtist(song.name, song.artist)
             addView(ThemeUi.text(c, (if (active) "▶ " else "") + displayName,
                 ThemeUi.TEXT_BODY, p,
                 bold = active, role = if (active) ThemeUi.ROLE_ACCENT else ThemeUi.ROLE_TEXT).apply {

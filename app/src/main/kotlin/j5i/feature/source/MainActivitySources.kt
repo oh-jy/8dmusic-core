@@ -164,20 +164,23 @@ internal fun MainActivity.playRadio(station: RadioStation) {
         radioSources = station.sources.sortedBy { if (it.quality.contains("HLS")) 0 else 1 }
         // 每个频道独立记住最近成功线路；下次先尝试它，失败仍顺序回退其它源。
         val preferredUrl = preferences.getString("radioSource:${station.id}", null)
-        val preferred = radioSources.indexOfFirst { it.url == preferredUrl }.coerceAtLeast(0)
+        val remembered = radioSources.indexOfFirst { it.url == preferredUrl }
         stationIndex = importedStations().indexOfFirst { it.id == station.id }
         stopVideoForAudioPlayback()
-        raceRadioSources(preferred, generation)
+        raceRadioSources(remembered, generation)
         dismissSource()
     }
 
-    /** 同一频道多路并行探测；正式解码失败时仍回退其他源。 */
+    /** 同一频道多路并行探测；记住的可用线路先单独探测以减少争抢，正式解码失败时仍回退其他源。 */
 
-internal fun MainActivity.raceRadioSources(preferred: Int, generation: Int) {
+internal fun MainActivity.raceRadioSources(remembered: Int, generation: Int) {
         if (radioSources.isEmpty()) { tryRadioSource(0, generation); return }
+        val preferred = remembered.coerceAtLeast(0)
         val allIndices = listOf(preferred) + radioSources.indices.filterNot { it == preferred }
-        val indices = allIndices.take(3)
-        playbackStatus = t("radio.connect.parallel").format(indices.size)
+        // 已记住可用线路时先单独探测，避免 3 路并发争抢带宽/CPU 拖慢起播与界面响应；失败再回退其余线路。
+        val indices = if (remembered >= 0) listOf(remembered) else allIndices.take(3)
+        playbackStatus = if (indices.size == 1) t("radio.connect.single")
+            else t("radio.connect.parallel").format(indices.size)
         var selected = false
         var failed = 0
         val probes = indices.map { index ->

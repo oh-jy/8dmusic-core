@@ -133,6 +133,19 @@ internal object OfflineSeparation {
             sourceStemName(sourceFile, item).lowercase(Locale.ROOT)).filter { it.isNotBlank() }.joinToString("|")
     }
 
+    /** 分离产物元信息回退：应用内元数据为空时读原曲的 MediaStore 专辑/歌手。 */
+    private fun sourceAlbum(context: Context, item: MusicItem): String? = runCatching {
+        val uri = MusicStore(context).readableUri(item)
+        if (uri.scheme != "content") return@runCatching null
+        context.contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.ALBUM,
+            MediaStore.MediaColumns.ARTIST), null, null, null)?.use { cursor ->
+            if (!cursor.moveToFirst()) return@use null
+            val album = cursor.getString(0)
+            val artist = cursor.getString(1)
+            listOf(album, artist).firstOrNull { value -> !value.isNullOrBlank() && value != "<unknown>" }
+        }
+    }.getOrNull()?.takeIf { it.isNotBlank() && it != "未知专辑" }
+
     fun findExisting(context: Context, item: MusicItem, sourceFile: File? = directAudioFile(context, item)): Result? {
         val identity = sourceIdentity(context, item, sourceFile)
         history(context).firstOrNull { it.sourceKey == identity }?.let { return it }
@@ -328,13 +341,28 @@ internal object OfflineSeparation {
             val encodeStarted = SystemClock.elapsedRealtime()
             encodeStem(instrumentalWav, instrumentalMp3)
             encodeStem(vocalsWav, vocalMp3)
+            // 分离产物继承原曲 ID3 元信息：文件信息里能看到真实歌手/专辑，而不是空值。
+            runCatching {
+                val store = MusicStore(app)
+                val title = Lyrics.searchTitle(item.name, item.artist)
+                val artist = item.artist.ifBlank { "未知歌手" }
+                val album = item.album.takeUnless { it.isBlank() || it == "离线分离" }
+                    ?: sourceAlbum(app, item) ?: ""
+                store.writeMp3Metadata(instrumentalMp3.absolutePath, title, artist, album)
+                store.writeMp3Metadata(vocalMp3.absolutePath, title, artist, album)
+            }.onFailure {
+                android.util.Log.w("OfflineSeparation", "Cannot write stem metadata", it)
+            }
             android.util.Log.i("OfflineSeparation", "encode ${SystemClock.elapsedRealtime()-encodeStarted}ms")
             instrumentalWav.delete()
             vocalsWav.delete()
             val published = relativePath?.let { path ->
                 runCatching {
-                    val instrumental = publishPublicStem(app, instrumentalMp3, instrumentalName, path)
-                    val vocals = publishPublicStem(app, vocalMp3, vocalName, path)
+                    val stemArtist = item.artist.ifBlank { "未知歌手" }
+                    val stemAlbum = item.album.takeUnless { it.isBlank() || it == "离线分离" }
+                        ?: sourceAlbum(app, item).orEmpty()
+                    val instrumental = publishPublicStem(app, instrumentalMp3, instrumentalName, path, stemArtist, stemAlbum)
+                    val vocals = publishPublicStem(app, vocalMp3, vocalName, path, stemArtist, stemAlbum)
                     instrumental to vocals
                 }.onFailure {
                     android.util.Log.w("OfflineSeparation", "Cannot publish stems to $path", it)
@@ -418,7 +446,8 @@ internal object OfflineSeparation {
         }.getOrNull()
     }
 
-    private fun publishPublicStem(context: Context, file: File, name: String, relativePath: String): Pair<Uri, Long> {
+    private fun publishPublicStem(context: Context, file: File, name: String, relativePath: String,
+        artist: String = "", album: String = ""): Pair<Uri, Long> {
         val resolver = context.contentResolver
         findPublicStem(context, relativePath, name)?.first?.let { old ->
             runCatching { resolver.delete(old, null, null) }
@@ -427,6 +456,8 @@ internal object OfflineSeparation {
             put(MediaStore.Audio.Media.DISPLAY_NAME, name)
             put(MediaStore.Audio.Media.MIME_TYPE, "audio/mpeg")
             put(MediaStore.Audio.Media.RELATIVE_PATH, relativePath)
+            if (artist.isNotBlank()) put(MediaStore.Audio.Media.ARTIST, artist)
+            if (album.isNotBlank()) put(MediaStore.Audio.Media.ALBUM, album)
             put(MediaStore.Audio.Media.IS_PENDING, 1)
         }
         val uri = resolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values)

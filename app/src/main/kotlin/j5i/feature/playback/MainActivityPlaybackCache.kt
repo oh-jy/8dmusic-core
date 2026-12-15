@@ -113,9 +113,23 @@ private fun MainActivity.managedFileProtected(type: String, file: File): Boolean
         "picked", "provider_plugins", "covers" -> true
         "models" -> OfflineSeparation.busy || OfflineAsrModels.busy || file.isDirectory &&
             (file.name == OfflineSeparation.model(this)?.directory?.name || file.name == OfflineAsrModels.directory(this)?.name)
-        "other" -> true
+        "other" -> !otherFileCleanable(file)
         else -> true
     }
+}
+
+private fun otherFileCleanable(file: File): Boolean {
+    val name = file.name
+    val temporaryPrefixes = listOf(
+        "8d-render-", "8d-dual-", "8d-send-", "8d-export-", "8d-video-", "8d-audio-",
+        "separation-", "separation-model-", "separation-stage-", "provider-preview-",
+        "provider-import-", "download-", "audio-model-", "all-fm-base64-", "mv-audio-",
+        "tts-", "rec_", "mic_"
+    )
+    return (temporaryPrefixes.any(name::startsWith) && (name.endsWith(".tmp") || name.endsWith(".part") || name.endsWith(".wav") ||
+        name.endsWith(".mp3") || name.endsWith(".mp4") || name.endsWith(".m4a") || name.endsWith(".gif") ||
+        name.endsWith(".zip") || name.endsWith(".txt") || name.endsWith(".jar") || name.endsWith(".pcm") ||
+        file.isDirectory)) || name.startsWith("update-") && name.endsWith(".apk")
 }
 
 private fun MainActivity.otherManagedFiles(): List<File> {
@@ -125,7 +139,9 @@ private fun MainActivity.otherManagedFiles(): List<File> {
         File(filesDir, "online-favorites"), File(filesDir, "provider-plugins"), File(filesDir, "covers"),
         File(filesDir, "separation"), File(filesDir, "offline-asr"))
         .map { it.canonicalPath + File.separator }
-    return dataDir.walkTopDown().filter { it.isFile }
+    return (listOf(File(dataDir, "cache")) + dataDir.walkTopDown())
+        .distinctBy { it.canonicalPath }
+        .filter { it.isFile }
         .filter { file -> categorized.none { prefix -> file.canonicalPath.startsWith(prefix) } }
         .sortedByDescending { it.length() }
         .toList()
@@ -134,12 +150,43 @@ private fun MainActivity.otherManagedFiles(): List<File> {
 private fun MainActivity.showManagedFiles(type: String) {
     val label = categoryLabel(type)
     val files = managedCacheFiles(type)
+    val cleanable = if (type == "other") files.filter { otherFileCleanable(it) } else emptyList()
     lateinit var sheet: Dialog
     sheet = ThemeUi.showSheet(this, palette, label, fullHeight = true) {
         if (files.isEmpty()) addView(ThemeUi.text(this@showManagedFiles, t("cache.list.empty"), 12f, palette, role = ThemeUi.ROLE_SUB))
+        if (type == "other") {
+            addView(ThemeUi.text(this@showManagedFiles,
+                t("cache.other.status").format(cleanable.size,
+                    Formatter.formatShortFileSize(this@showManagedFiles, cleanable.sumOf { it.length() })),
+                ThemeUi.TEXT_META, palette, role = ThemeUi.ROLE_SUB).apply {
+                setPadding(0, 0, 0, ThemeUi.space(this@showManagedFiles, ThemeUi.ITEM_GAP))
+            })
+            if (cleanable.isNotEmpty()) addView(ThemeUi.button(this@showManagedFiles, palette,
+                t("cache.other.clean"), ThemeUi.ROLE_ACCENT_FILL) {
+                lateinit var confirm: Dialog
+                confirm = ThemeUi.showSheet(this@showManagedFiles, palette, t("cache.other.clean"), t("cache.other.confirm")) {
+                    addView(ThemeUi.button(this@showManagedFiles, palette, t("cache.other.clean"), ThemeUi.ROLE_ACCENT_FILL) {
+                        confirm.dismiss()
+                        val stillCleanable = cleanable.filter { otherFileCleanable(it) }
+                        var deleted = 0
+                        var bytes = 0L
+                        stillCleanable.forEach { file ->
+                            val size = file.length()
+                            if (runCatching { if (file.isDirectory) file.deleteRecursively() else file.delete() }.getOrDefault(false)) {
+                                deleted++
+                                bytes += size
+                            }
+                        }
+                        toast(t("cache.other.cleaned").format(deleted, Formatter.formatShortFileSize(this@showManagedFiles, bytes)))
+                        if (sheet.isShowing) { sheet.dismiss(); showManagedFiles(type) }
+                    })
+                }
+                confirm.show()
+            })
+        }
         files.forEach { file ->
             val details = listOf(
-                Formatter.formatShortFileSize(this@showManagedFiles, file.length()),
+                if (type == "other" && !otherFileCleanable(file)) t("cache.other.retained") else Formatter.formatShortFileSize(this@showManagedFiles, file.length()),
                 java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault()).format(java.util.Date(file.lastModified()))
             ).joinToString(" · ")
             addView(ThemeUi.row(this@showManagedFiles).apply {
@@ -157,7 +204,7 @@ private fun MainActivity.showManagedFiles(type: String) {
                     addView(ThemeUi.text(this@showManagedFiles, displayName, 13f, palette))
                     addView(ThemeUi.text(this@showManagedFiles, details, 11f, palette, role = ThemeUi.ROLE_SUB))
                 }, LinearLayout.LayoutParams(0, -2, 1f))
-                if (type != "other") addView(ThemeUi.button(this@showManagedFiles, palette, t("delete"), ThemeUi.ROLE_CONTROL) {
+                if (type != "other" || otherFileCleanable(file)) addView(ThemeUi.button(this@showManagedFiles, palette, t("delete"), ThemeUi.ROLE_CONTROL) {
                     if (managedFileProtected(type, file)) {
                         toast(t("cache.protected"))
                     } else {

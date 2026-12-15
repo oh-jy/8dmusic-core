@@ -256,6 +256,14 @@ internal fun MainActivity.exportMp3(uri: Uri, onComplete: () -> Unit = {}) {
                     }
                 } else { playbackStatus = message; discardPending(uri) }
                 exporting = false
+                metadataItem?.takeIf { ok && it.artist.isNotBlank() }?.let { item ->
+                    runCatching {
+                        contentResolver.update(uri, ContentValues().apply {
+                            put(MediaStore.Audio.Media.ARTIST, j5i.spatial8d.ui.AppLanguage.artist(this@exportMp3, item.artist))
+                            put(MediaStore.Audio.Media.ALBUM, j5i.spatial8d.ui.AppLanguage.album(this@exportMp3, item.album))
+                        }, null, null)
+                    }
+                }
                 refreshPlayback()
                 toast(playbackStatus)
             })

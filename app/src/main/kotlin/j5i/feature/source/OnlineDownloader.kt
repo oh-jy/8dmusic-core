@@ -7,6 +7,7 @@ import android.provider.MediaStore
 import com.j5i.spatial8d.Mp3Export
 import j5i.spatial8d.MainActivity
 import j5i.spatial8d.audio.AudioDecoder
+import j5i.spatial8d.audio.Lyrics
 import j5i.spatial8d.core.writeWavHeader
 import j5i.spatial8d.data.MusicItem
 import j5i.spatial8d.feature.ui.errorDetail
@@ -15,6 +16,7 @@ import j5i.spatial8d.provider.ProviderAudioCache
 import j5i.spatial8d.provider.ProviderMvCache
 import j5i.spatial8d.provider.ProviderTrackRef
 import j5i.spatial8d.ui.ThemeUi
+import j5i.spatial8d.ui.AppLanguage
 import java.io.File
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
@@ -109,7 +111,7 @@ private fun MainActivity.runDownload(item: MusicItem, choice: DownloadChoice, di
             }
             check(source.isFile && source.length() > 1024) { t("download.empty") }
             val mp3 = transcodeToMp3(source)
-            publishMp3(mp3, displayName)
+            publishMp3(mp3, displayName, item)
         }
         main.post {
             onlineDownloading = false
@@ -174,7 +176,7 @@ private fun MainActivity.transcodeToMp3(source: File): File {
 private fun toShort16(value: Float): Short =
     (value.coerceIn(-1f, 1f) * 32767f).toInt().toShort()
 
-private fun MainActivity.publishMp3(mp3: File, baseName: String) {
+private fun MainActivity.publishMp3(mp3: File, baseName: String, item: MusicItem) {
     val collection = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
     val name = uniqueMp3Name(baseName)
     val values = ContentValues().apply {
@@ -188,8 +190,17 @@ private fun MainActivity.publishMp3(mp3: File, baseName: String) {
         requireNotNull(contentResolver.openOutputStream(uri)).use { target ->
             mp3.inputStream().use { it.copyTo(target) }
         }
+        // 下载产物写真实歌手/专辑：MP3 内嵌 ID3 供文件信息展示，MediaStore 列供系统媒体库展示。
+        val path = mediaStorePath(uri)
+        if (path != null) runCatching {
+            musicStore.writeMp3Metadata(path,
+                Lyrics.displayTitle(item.name), AppLanguage.artist(this, item.artist),
+                AppLanguage.album(this, item.album.ifBlank { t("metadata.unknown_album") }))
+        }
         contentResolver.update(uri, ContentValues().apply {
             put(MediaStore.Audio.Media.IS_PENDING, 0)
+            put(MediaStore.Audio.Media.ARTIST, AppLanguage.artist(this@publishMp3, item.artist).ifBlank { t("metadata.unknown_artist") })
+            put(MediaStore.Audio.Media.ALBUM, AppLanguage.album(this@publishMp3, item.album.ifBlank { t("metadata.unknown_album") }))
         }, null, null)
     } catch (error: Exception) {
         runCatching { contentResolver.delete(uri, null, null) }
@@ -198,6 +209,12 @@ private fun MainActivity.publishMp3(mp3: File, baseName: String) {
         mp3.delete()
     }
 }
+
+private fun MainActivity.mediaStorePath(uri: Uri): String? = runCatching {
+    contentResolver.query(uri, arrayOf(MediaStore.Audio.Media.DATA), null, null, null)?.use { cursor ->
+        if (cursor.moveToFirst()) cursor.getString(0) else null
+    }
+}.getOrNull()
 
 private fun MainActivity.uniqueMp3Name(base: String): String {
     var candidate = base

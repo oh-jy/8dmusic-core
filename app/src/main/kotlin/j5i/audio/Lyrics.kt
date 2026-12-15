@@ -883,6 +883,31 @@ class Lyrics(context: Context) {
         fun displayTitle(fileName: String): String = fileName.trim()
             .replace(Regex("\\.[a-zA-Z0-9]{1,8}$"), "")
 
+        /** 播放页等处统一展示“歌手 - 歌名”，避免文件名已经带歌手时重复。 */
+        fun displayTitleWithArtist(fileName: String, artist: String): String {
+            val name = displayTitle(fileName)
+            val cleanedArtist = knownArtist(artist)
+            if (cleanedArtist.isEmpty() || looksGarbledArtist(cleanedArtist)) return name
+            val normalizedName = name.replace(Regex("\\s*[-–—·]\\s*"), "-").trim()
+            val normalizedArtist = cleanedArtist.replace(Regex("\\s*[-–—·]\\s*"), "-").trim()
+            val cleanedName = if (normalizedName.startsWith(normalizedArtist, ignoreCase = true) &&
+                normalizedName.length > normalizedArtist.length &&
+                normalizedName[normalizedArtist.length] == '-'
+            ) normalizedName.substring(normalizedArtist.length + 1).trim() else normalizedName
+            return if (cleanedName == cleanedArtist) cleanedArtist else "$cleanedArtist - $cleanedName"
+        }
+
+        /**
+         * 保守识别乱码歌手：含替换符，或没有任何中日韩文字却出现两个以上 Latin-1 增补区字符
+         * （UTF-8 被按 Latin-1 解码的典型特征）。Björk、Beyoncé 这类只含一个特殊字符的正常名称不会命中。
+         */
+        private fun looksGarbledArtist(value: String): Boolean {
+            if (value.contains('�')) return true
+            val hasCjk = value.any { it.code in 0x4E00..0x9FFF || it.code in 0x3400..0x4DBF }
+            val mojibakeCount = value.count { it.code in 0x80..0xFF }
+            return !hasCjk && mojibakeCount >= 2
+        }
+
         /** 常见文件名为“歌手 - 歌名”；只调整展示和检索，不修改原始文件名。 */
         fun searchTitle(fileName: String, artist: String): String {
             val name = displayTitle(fileName)

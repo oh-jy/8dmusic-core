@@ -10,6 +10,7 @@ import j5i.spatial8d.MainActivity
 import j5i.spatial8d.feature.audio.EqualizerPresets
 import j5i.spatial8d.feature.playback.showPlaylist
 import j5i.spatial8d.feature.playback.togglePlaybackRecording
+import j5i.spatial8d.feature.source.downloadOnlineFavorite
 import j5i.spatial8d.feature.source.openCurrentRadioSchedule
 import j5i.spatial8d.feature.source.openOnlineSearch
 import j5i.spatial8d.feature.source.showProviderManager
@@ -211,7 +212,7 @@ internal fun MainActivity.showVocalBalanceSheet() {
         val instrumentalSlider = SeekBar(this@showVocalBalanceSheet).apply {
             max = 200
             progress = instrumental
-            ThemeUi.configureSeekBar(this, palette, playback = true)
+            ThemeUi.configurePlaybackSeekBar(this, palette)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
                     if (!fromUser) return
@@ -228,7 +229,7 @@ internal fun MainActivity.showVocalBalanceSheet() {
         val vocalSlider = SeekBar(this@showVocalBalanceSheet).apply {
             max = 200
             progress = vocals
-            ThemeUi.configureSeekBar(this, palette, playback = true)
+            ThemeUi.configurePlaybackSeekBar(this, palette)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
                     if (!fromUser) return
@@ -377,12 +378,14 @@ internal fun MainActivity.showMiniPlayerMoreSheet() {
         pickOption(t("player.more"), actions.map { it.first }, -1) { actions[it].second() }
         return
     }
+    val recordingLabel = t(if (!isLive && isMicRecording()) "playlist.record.stop" else "playlist.record")
     val labels = listOf(
         t("practice.ab"),
         t("practice.separate"),
         t("settings.transfer"),
         t("player.related_search"),
         t("metadata.edit"),
+        recordingLabel,
         t("player.song_list"),
         t("settings")
     )
@@ -393,10 +396,37 @@ internal fun MainActivity.showMiniPlayerMoreSheet() {
             2 -> showTransferSheet()
             3 -> showLyricsSearch()
             4 -> if (!isLive) showMetadataEditor()
-            5 -> showPlaylist()
-            6 -> showSettingsSheet()
+            5 -> if (!isLive) toggleMicRecording()
+            6 -> showPlaylist()
+            7 -> showSettingsSheet()
         }
     }
+}
+
+internal fun MainActivity.toggleCurrentFavorite() {
+    if (isLive) {
+        if (currentStationId.isBlank()) return
+        val stored = runCatching {
+            org.json.JSONArray(preferences.getString("pinnedRadioStations", "[]"))
+        }.getOrDefault(org.json.JSONArray())
+        val pinned = (0 until stored.length()).map { stored.optString(it) }.toMutableList()
+        if (!pinned.remove(currentStationId)) pinned.add(0, currentStationId)
+        preferences.edit().putString("pinnedRadioStations", org.json.JSONArray(pinned).toString()).apply()
+        playerPage?.refresh()
+        return
+    }
+    val item = currentItem ?: return
+    if (item.uri.isBlank()) return
+    val onlineProviderTrack = (item.album.startsWith("plugin:https:") || item.album.startsWith("provider:")) &&
+        item.uri.startsWith("http", ignoreCase = true)
+    if ((item.uri == onlinePlayingUri || onlineProviderTrack) && !musicStore.isFavorite(item.id)) {
+        downloadOnlineFavorite(item)
+        return
+    }
+    musicStore.toggleFavorite(item.id)
+    playbackStatus = t(if (musicStore.isFavorite(item.id)) "ui.favorite.added" else "ui.favorite.removed")
+    playerPage?.refresh()
+    if (playlistDialog?.isShowing() == true) playlistDialog?.refreshContent()
 }
 
 internal fun MainActivity.showTransferSheet(initialShare: MusicItem? = null) {

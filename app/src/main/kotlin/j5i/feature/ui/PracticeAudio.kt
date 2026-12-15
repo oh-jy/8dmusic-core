@@ -28,7 +28,7 @@ internal fun MainActivity.showAbLoopSheet() {
         val bar = SeekBar(this).apply {
             max = (duration * 100).toInt().coerceAtLeast(25)
             progress = (initial * 100).toInt().coerceIn(0, max)
-            ThemeUi.configureSeekBar(this, palette, playback = true)
+            ThemeUi.configurePlaybackSeekBar(this, palette)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
                     if (!fromUser) return
@@ -151,7 +151,7 @@ internal fun MainActivity.showSeparationSheet(sourceItem: MusicItem? = null) {
     val instrumentalSlider = SeekBar(this).apply {
         max = 200
         setProgress(100)
-        ThemeUi.configureSeekBar(this, palette, playback = true)
+        ThemeUi.configurePlaybackSeekBar(this, palette)
         setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
                 if (!fromUser) return
@@ -167,7 +167,7 @@ internal fun MainActivity.showSeparationSheet(sourceItem: MusicItem? = null) {
     val vocalSlider = SeekBar(this).apply {
         max = 200
         setProgress(65)
-        ThemeUi.configureSeekBar(this, palette, playback = true)
+        ThemeUi.configurePlaybackSeekBar(this, palette)
         setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
                 if (!fromUser) return

@@ -5,6 +5,7 @@ import j5i.spatial8d.feature.video.*
 import j5i.spatial8d.feature.update.*
 import j5i.spatial8d.feature.cache.*
 import j5i.spatial8d.MainActivity
+import j5i.spatial8d.R
 import j5i.spatial8d.BuildConfig
 import androidx.core.content.pm.PackageInfoCompat
 import android.app.Dialog
@@ -12,15 +13,12 @@ import android.os.SystemClock
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.RadioButton
 import androidx.appcompat.widget.SwitchCompat
-import android.webkit.WebView
-import android.webkit.WebViewClient
 import android.content.Intent
 import android.net.Uri
 import android.content.res.ColorStateList
@@ -47,7 +45,8 @@ internal fun MainActivity.showSettingsSheet() {
         })
         block()
     }
-    fun entry(key: String, value: String = "", highlighted: Boolean = false, action: () -> Unit): View =
+    fun entry(key: String, value: String = "", highlighted: Boolean = false, iconRes: Int? = null,
+              action: () -> Unit): View =
         ThemeUi.button(context, palette, listOf(t(key), value).filter { it.isNotBlank() }.joinToString(" · "),
             if (highlighted) ThemeUi.ROLE_CONTROL else ThemeUi.ROLE_SURFACE_ALT) {
             action()
@@ -58,6 +57,15 @@ internal fun MainActivity.showSettingsSheet() {
             ellipsize = android.text.TextUtils.TruncateAt.END
             setPadding(ThemeUi.space(context, 8f), ThemeUi.space(context, 3f),
                 ThemeUi.space(context, 8f), ThemeUi.space(context, 3f))
+            iconRes?.let { icon ->
+                val size = ThemeUi.dp(context, 14f)
+                val drawable = androidx.core.content.ContextCompat.getDrawable(context, icon)?.apply {
+                    setTint(palette.controlText)
+                    setBounds(0, 0, size, size)
+                }
+                setCompoundDrawablesRelative(drawable, null, null, null)
+                compoundDrawablePadding = ThemeUi.dp(context, 6f)
+            }
         }
     fun LinearLayout.buttons(vararg entries: View) {
         entries.toList().chunked(2).forEach { cells ->
@@ -163,39 +171,70 @@ internal fun MainActivity.showSettingsSheet() {
             val colors = listOf("theme.blue", "theme.orange", "theme.neutral", "theme.rose", "theme.violet",
                 "theme.vibrant", "theme.glass", "theme.frosted", "theme.aurora").map { t(it) }
             val selectedColor = ThemeUi.colorTheme.coerceIn(colors.indices)
-            buttons(entry("theme", themeLabel()) { showThemePicker() }, entry("theme.color", colors[selectedColor]) {
-                pickOption(t("theme.color"), colors, selectedColor) { index ->
-                    preferences.edit().putInt("colorThemeV2", index).apply()
-                    ThemeUi.colorTheme = index
-                    refreshTheme()
-                }
-            })
-            buttons(entry("language", languageLabel()) { showLanguagePicker() }, entry("settings.display") { showDisplaySettings() })
+            buttons(entry("theme", iconRes = R.drawable.ic_settings) { showThemePicker() },
+                entry("theme.color", colors[selectedColor], iconRes = R.drawable.ic_orbit) {
+                    pickOption(t("theme.color"), colors, selectedColor) { index ->
+                        preferences.edit().putInt("colorThemeV2", index).apply()
+                        ThemeUi.colorTheme = index
+                        refreshTheme()
+                        settingsDialog?.takeIf { it.isShowing }?.let { current ->
+                            current.findViewById<ViewGroup>(android.R.id.content)?.let { ThemeUi.applyTheme(it, palette) }
+                        }
+                    }
+                })
+            buttons(entry("language", languageLabel(), iconRes = R.drawable.ic_note) { showLanguagePicker() },
+                entry("settings.display", iconRes = R.drawable.ic_fullscreen) { showDisplaySettings() })
         }
         category("settings.content") {
-            buttons(entry("source.manager") { showProviderManager() }, entry("settings.modules") { showModuleManager() })
-            buttons(entry("practice.separate") { showSeparationSheet() })
+            buttons(entry("source.manager", iconRes = R.drawable.ic_more_vertical) {
+                val settingsDialog = dialog
+                showProviderManager {
+                    if (settingsDialog.isShowing) settingsDialog.dismiss()
+                    showSettingsSheet()
+                }
+            }, entry("settings.modules", iconRes = R.drawable.ic_list) {
+                val settingsDialog = dialog
+                showModuleManager {
+                    if (settingsDialog.isShowing) settingsDialog.dismiss()
+                    showSettingsSheet()
+                }
+            })
         }
         category("settings.utilities") {
-            buttons(entry("settings.transfer") { showTransferSheet() }, entry("tools") { showToolsSheet() })
-            if (nfcHardwareSupported) buttons(entry("nfc.write.title") { showNfcWriteSheet() })
+            buttons(entry("settings.transfer", iconRes = R.drawable.ic_export) { showTransferSheet() },
+                entry("tools", iconRes = R.drawable.ic_settings) { showToolsSheet() })
+            val utilityExtras = mutableListOf<View>().apply {
+                add(entry("practice.separate", iconRes = R.drawable.ic_audio_lines) { showSeparationSheet() })
+                if (nfcHardwareSupported) add(entry("nfc.write.title", iconRes = R.drawable.ic_headphones) { showNfcWriteSheet() })
+            }
+            buttons(*utilityExtras.toTypedArray())
         }
         category("settings.storage_updates") {
-            buttons(entry("cache.title") { showPlaybackCacheManager() },
-                entry("settings.update", if (updateAvailable) t("update.new") else version, updateAvailable) { showUpdateManager() })
+            buttons(entry("cache.title", iconRes = R.drawable.ic_list_music) { showPlaybackCacheManager() },
+                entry("settings.update", if (updateAvailable) t("update.new") else version, updateAvailable,
+                    iconRes = R.drawable.ic_mini_loop) { showUpdateManager() })
         }
     }
+    settingsDialog = dialog
+    dialog.setOnDismissListener { if (settingsDialog === dialog) settingsDialog = null }
     dialog.show()
 }
 
-internal fun MainActivity.showModuleManager() {
+internal fun MainActivity.showModuleManager(onBack: (() -> Unit)? = null) {
     lateinit var dialog: Dialog
+    var backHandled = false
+    fun handleBack() {
+        if (backHandled) return
+        backHandled = true
+        onBack?.invoke()
+    }
     val pages = listOf(AppPage.FM, AppPage.ONLINE, AppPage.VIDEO)
     val labels = pages.map { t("module.${it.name.lowercase()}") }
     var enabled = appPages?.enabledPages()?.toMutableSet() ?: mutableSetOf(AppPage.HOME)
     fun persistAndReopen() {
         appPages?.setEnabledPages(enabled)
         dialog.dismiss()
+        handleBack()
     }
     dialog = ThemeUi.showSheet(this, palette, t("settings.modules"), t("settings.modules.hint"), compactPicker = true) {
         fun refreshSummary() {
@@ -227,6 +266,8 @@ internal fun MainActivity.showModuleManager() {
             })
         }
         refreshSummary()
+    }.apply {
+        setOnDismissListener { handleBack() }
     }
     dialog.show()
 }
@@ -510,152 +551,96 @@ internal fun MainActivity.showFeatureGuide(index: Int = 0) {
 
 internal fun MainActivity.showInfoSheet() {
         if (infoDialog?.isShowing == true) return
-        val expandedSections = mutableSetOf(t("info.quick"))
-        fun LinearLayout.section(title: String, content: String) {
-            lateinit var desc: TextView
-            addView(ThemeUi.text(this@showInfoSheet, title, ThemeUi.TEXT_SECTION, palette, bold = true, role = ThemeUi.ROLE_ACCENT).apply {
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(0, 0, 0, 0)
-                background = null
-                minHeight = 0
-                minimumHeight = 0
-                layoutParams = LinearLayout.LayoutParams(-1, ThemeUi.controlHeight(this@showInfoSheet))
-                setOnClickListener {
-                    val opening = !expandedSections.remove(title)
-                    if (opening) expandedSections += title
-                    desc.visibility = if (opening) View.VISIBLE else View.GONE
-                }
-            })
-            desc = ThemeUi.text(this@showInfoSheet, content, ThemeUi.TEXT_BODY, palette, role = ThemeUi.ROLE_SUB).apply {
-                setPadding(ThemeUi.space(this@showInfoSheet, 8f), ThemeUi.space(this@showInfoSheet, 4f),
-                    ThemeUi.space(this@showInfoSheet, 8f), ThemeUi.space(this@showInfoSheet, ThemeUi.ITEM_GAP))
-                visibility = if (title in expandedSections) View.VISIBLE else View.GONE
-            }
-            addView(desc)
-        }
-        val content = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(ThemeUi.space(this@showInfoSheet, ThemeUi.PAGE_INSET), 0,
-                ThemeUi.space(this@showInfoSheet, ThemeUi.PAGE_INSET), ThemeUi.space(this@showInfoSheet, ThemeUi.SECTION_GAP))
-            ThemeUi.bg(this, palette.surface, 18f)
-        }
-        val header = ThemeUi.row(this).apply {
-            layoutParams = LinearLayout.LayoutParams(-1, ThemeUi.controlHeight(this@showInfoSheet))
-            addView(ThemeUi.text(this@showInfoSheet, t("info"), ThemeUi.TEXT_TITLE, palette, bold = true), LinearLayout.LayoutParams(0, -2, 1f))
-            addView(ThemeUi.text(this@showInfoSheet, t("close"), ThemeUi.TEXT_BODY, palette, role = ThemeUi.ROLE_ACCENT).apply {
-                gravity = Gravity.CENTER
-                layoutParams = LinearLayout.LayoutParams(ThemeUi.dp(this@showInfoSheet, 56f), -1)
-                setOnClickListener { infoDialog?.dismiss() }
-            })
-        }
-        content.addView(header)
-        content.addView(ThemeUi.divider(this, palette))
-        val body = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(ThemeUi.text(this@showInfoSheet, t("info.app"), ThemeUi.TEXT_SECTION, palette, bold = true).apply {
-                setPadding(0, ThemeUi.space(this@showInfoSheet, ThemeUi.ITEM_GAP), 0, ThemeUi.space(this@showInfoSheet, 4f))
-            })
+        infoDialog = ThemeUi.showSheet(this, palette, t("info"), cancelLabel = t("close"),
+            fullHeight = true, compactPicker = true) {
+            tag = "infoPage"
             val version = packageManager.getPackageInfo(packageName, 0)
             val code = PackageInfoCompat.getLongVersionCode(version)
-            addView(ThemeUi.text(this@showInfoSheet, "${t("app.name")}  v${version.versionName}  ·  ${formatReleaseTime(code)}",
-                ThemeUi.TEXT_META, palette, role = ThemeUi.ROLE_SUB).apply {
-                setPadding(0, 0, 0, ThemeUi.space(this@showInfoSheet, 4f))
-            })
-            addView(ThemeUi.button(this@showInfoSheet, palette, t("update.check")) {
-                infoDialog?.dismiss()
-                checkAppUpdate()
-            })
-            addView(ThemeUi.row(this@showInfoSheet).apply {
-                addView(ThemeUi.text(this@showInfoSheet, t("guide.restart"), ThemeUi.TEXT_BODY, palette, role = ThemeUi.ROLE_ACCENT).apply {
-                    gravity = Gravity.CENTER_VERTICAL
-                    minHeight = ThemeUi.controlHeight(this@showInfoSheet)
-                    setPadding(0, 0, ThemeUi.space(this@showInfoSheet, ThemeUi.PAGE_INSET), 0)
-                    setOnClickListener {
-                        infoDialog?.dismiss()
-                        showUsageGuide("notification") {
-                            showUsageGuide("audio") {
-                                showUsageGuide("microphone")
-                            }
-                        }
-                    }
-                }, LinearLayout.LayoutParams(-2, -2))
-                addView(ThemeUi.text(this@showInfoSheet, t("featureGuide.restart"), ThemeUi.TEXT_BODY, palette, role = ThemeUi.ROLE_ACCENT).apply {
-                    gravity = Gravity.CENTER_VERTICAL
-                    minHeight = ThemeUi.controlHeight(this@showInfoSheet)
-                    setOnClickListener {
-                        infoDialog?.dismiss()
-                        showFeatureGuide()
-                    }
-                }, LinearLayout.LayoutParams(-2, -2))
-            })
-            addView(ThemeUi.text(this@showInfoSheet, t("info.open_source"),
-                ThemeUi.TEXT_BODY, palette, role = ThemeUi.ROLE_ACCENT).apply {
-                setPadding(0, 0, 0, ThemeUi.space(this@showInfoSheet, ThemeUi.ITEM_GAP))
-                setOnClickListener {
-                    val uri = Uri.parse("https://github.com/oh-jy/8dmusic-core")
-                    val opened = runCatching {
-                        startActivity(Intent(Intent.ACTION_VIEW, uri))
-                    }.isSuccess
-                    if (!opened) {
-                        val web = WebView(this@showInfoSheet).apply {
-                            settings.javaScriptEnabled = true
-                            settings.domStorageEnabled = true
-                            webViewClient = WebViewClient()
-                            loadUrl(uri.toString())
-                        }
-                        val dialog = Dialog(this@showInfoSheet)
-                        dialog.setContentView(FrameLayout(this@showInfoSheet).apply {
-                            addView(web, FrameLayout.LayoutParams(-1, -1))
-                            addView(ThemeUi.text(this@showInfoSheet, t("close"), 13f, palette, role = ThemeUi.ROLE_ACCENT).apply {
-                                gravity = Gravity.CENTER
-                                setPadding(ThemeUi.dp(this@showInfoSheet, 14f), 0, ThemeUi.dp(this@showInfoSheet, 14f), 0)
-                                setOnClickListener { dialog.dismiss() }
-                            }, FrameLayout.LayoutParams(-2, ThemeUi.dp(this@showInfoSheet, 48f), Gravity.TOP or Gravity.END))
-                        })
-                        dialog.window?.setLayout(-1, -1)
-                        dialog.setOnDismissListener { web.destroy() }
-                        dialog.show()
-                        dialog.window?.setLayout(-1, -1)
-                    }
+            addView(ThemeUi.text(this@showInfoSheet,
+                "${t("app.name")}  v${version.versionName}  ·  ${formatReleaseTime(code)}",
+                ThemeUi.TEXT_META, palette, role = ThemeUi.ROLE_SUB))
+            fun actionButton(key: String, role: String, action: () -> Unit) =
+                ThemeUi.button(this@showInfoSheet, palette, t(key), role) {
+                    infoDialog?.dismiss()
+                    action()
+                }.apply {
+                    isSingleLine = true
                 }
+            addView(actionButton("update.check", ThemeUi.ROLE_CONTROL) { checkAppUpdate() },
+                LinearLayout.LayoutParams(-1, ThemeUi.controlHeight(this@showInfoSheet, 36f)).apply {
+                    bottomMargin = ThemeUi.space(this@showInfoSheet, 4f)
+                })
+            addView(ThemeUi.row(this@showInfoSheet).apply {
+                listOf(
+                    actionButton("guide.restart", ThemeUi.ROLE_SURFACE_ALT) {
+                        showUsageGuide("notification") {
+                            showUsageGuide("audio") { showUsageGuide("microphone") }
+                        }
+                    },
+                    actionButton("featureGuide.restart", ThemeUi.ROLE_SURFACE_ALT) { showFeatureGuide() },
+                    actionButton("info.open_source", ThemeUi.ROLE_SURFACE_ALT) {
+                        val uri = Uri.parse("https://github.com/oh-jy/8dmusic-core")
+                        if (!runCatching { startActivity(Intent(Intent.ACTION_VIEW, uri)) }.isSuccess) {
+                            toast(t("info.open_source"))
+                        }
+                    }
+                ).forEachIndexed { index, button ->
+                    addView(button, LinearLayout.LayoutParams(0, ThemeUi.controlHeight(this@showInfoSheet, 36f), 1f).apply {
+                        if (index > 0) marginStart = ThemeUi.space(this@showInfoSheet, 4f)
+                    })
+                }
+            }, LinearLayout.LayoutParams(-1, -2).apply {
+                bottomMargin = ThemeUi.space(this@showInfoSheet, ThemeUi.ITEM_GAP)
             })
-            addView(ThemeUi.divider(this@showInfoSheet, palette, 2f))
-            listOf(
-                t("info.quick") to t("info.quick.body"),
-                t("info.lyrics") to t("info.lyrics.body"),
-                t("info.visualizer") to t("info.visualizer.body"),
-                t("info.export") to t("info.export.body"),
-                t("info.privacy") to t("info.privacy.body")
-            ).forEach { (title, content) -> section(title, content) }
-            addView(ThemeUi.text(this@showInfoSheet, t("info.params"), ThemeUi.TEXT_SECTION, palette, bold = true).apply {
-                setPadding(0, ThemeUi.space(this@showInfoSheet, ThemeUi.SECTION_GAP), 0, ThemeUi.space(this@showInfoSheet, 4f))
-            })
-            addView(ThemeUi.divider(this@showInfoSheet, palette, 2f))
-            PARAM_INFO.forEach { info ->
-                section(t("slider.${info.key}"), t("param.${info.key}"))
+            val tabs = listOf(t("info.tab.quick"), t("info.tab.params"))
+            val tabButtons = mutableListOf<android.widget.Button>()
+            val tabRow = ThemeUi.row(this@showInfoSheet)
+            val pages = LinearLayout(this@showInfoSheet).apply { orientation = LinearLayout.VERTICAL }
+            fun selectTab(index: Int) {
+                tabButtons.forEachIndexed { buttonIndex, button ->
+                    val role = if (buttonIndex == index) ThemeUi.ROLE_ACCENT_FILL else ThemeUi.ROLE_SURFACE_ALT
+                    button.tag = role
+                    ThemeUi.applyButton(button, palette)
+                }
+                pages.removeAllViews()
+                val sections = if (index == 0) listOf(
+                    t("info.quick") to t("info.quick.body"),
+                    t("info.lyrics") to t("info.lyrics.body"),
+                    t("info.visualizer") to t("info.visualizer.body"),
+                    t("info.export") to t("info.export.body"),
+                    t("info.privacy") to t("info.privacy.body")
+                ) else PARAM_INFO.map { t("slider.${it.key}") to t("param.${it.key}") }
+                sections.forEach { (title, content) ->
+                    pages.addView(ThemeUi.text(this@showInfoSheet, title, ThemeUi.TEXT_SECTION, palette,
+                        bold = true, role = ThemeUi.ROLE_ACCENT).apply {
+                        setPadding(0, ThemeUi.space(this@showInfoSheet, 4f), 0, ThemeUi.space(this@showInfoSheet, 2f))
+                    })
+                    pages.addView(ThemeUi.text(this@showInfoSheet, content, ThemeUi.TEXT_BODY, palette,
+                        role = ThemeUi.ROLE_SUB).apply {
+                        setPadding(0, 0, 0, ThemeUi.space(this@showInfoSheet, ThemeUi.ITEM_GAP))
+                    })
+                }
+                if (index == 0) pages.addView(ThemeUi.text(this@showInfoSheet, t("info.legend"),
+                    ThemeUi.TEXT_META, palette, role = ThemeUi.ROLE_SUB))
             }
-            addView(ThemeUi.text(this@showInfoSheet, t("info.legend"), ThemeUi.TEXT_META, palette, role = ThemeUi.ROLE_SUB).apply {
-                setPadding(0, ThemeUi.space(this@showInfoSheet, ThemeUi.ITEM_GAP), 0, ThemeUi.space(this@showInfoSheet, ThemeUi.SECTION_GAP))
+            tabs.forEachIndexed { index, label ->
+                ThemeUi.button(this@showInfoSheet, palette, label, ThemeUi.ROLE_SURFACE_ALT) {
+                    selectTab(index)
+                }.apply {
+                    tabButtons += this
+                    tabRow.addView(this, LinearLayout.LayoutParams(0, ThemeUi.controlHeight(this@showInfoSheet, 36f), 1f).apply {
+                        if (index > 0) marginStart = ThemeUi.space(this@showInfoSheet, 4f)
+                    })
+                }
+            }
+            addView(tabRow, LinearLayout.LayoutParams(-1, -2).apply {
+                bottomMargin = ThemeUi.space(this@showInfoSheet, ThemeUi.ITEM_GAP)
             })
-        }
-        val scroll = ScrollView(this).apply {
-            tag = "infoScroll"
-            contentDescription = t("info.scroll")
-            isFillViewport = true
-            isVerticalScrollBarEnabled = true
-            isVerticalFadingEdgeEnabled = true
-            setFadingEdgeLength(ThemeUi.dp(this@showInfoSheet, 12f))
-            addView(body, ViewGroup.LayoutParams(-1, -2))
-        }
-        content.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-        infoDialog = Dialog(this).apply {
-            setContentView(content, ViewGroup.LayoutParams(-1, -1))
-            window?.setBackgroundDrawable(null)
-            window?.setDimAmount(0.45f)
-            window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-            window?.setGravity(Gravity.BOTTOM)
+            addView(pages, LinearLayout.LayoutParams(-1, 0, 1f))
+            selectTab(0)
+        }.apply {
+            infoDialog = this
             show()
-            ThemeUi.layoutSheet(this, true)
         }
     }
 
