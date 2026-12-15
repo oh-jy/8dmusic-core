@@ -7,6 +7,7 @@ import java.util.zip.ZipInputStream
 
 internal object AudioModelPackage {
     const val SEPARATION_ASSET = "separation-model.zip"
+    const val SEPARATION_FAST_ASSET = "separation-model-fast.zip"
     const val ASR_ASSET = "asr-model.zip"
     const val MODEL_LIMIT = 256L * 1024 * 1024
     const val TEXT_LIMIT = 64L * 1024

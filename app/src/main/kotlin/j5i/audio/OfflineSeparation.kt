@@ -90,6 +90,9 @@ internal object OfflineSeparation {
     internal fun root(context: Context) = File(context.filesDir, "separation").apply { mkdirs() }
     private fun preferences(context: Context) = context.getSharedPreferences("separation", 0)
     fun enabled(context: Context) = preferences(context).getBoolean("enabled", true)
+    private fun modelPreferenceKey(kind: String) = "model.$kind"
+    internal const val MODEL_QUALITY = "quality"
+    internal const val MODEL_FAST = "fast"
     private fun digestKey(value: String): String = MessageDigest.getInstance("SHA-256")
         .digest(value.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
     private fun resultKey(sourceKey: String) = "result.${digestKey(sourceKey)}"
@@ -161,8 +164,8 @@ internal object OfflineSeparation {
     @Synchronized fun setEnabled(context: Context, enabled: Boolean) {
         if (!busy && model(context) != null) preferences(context).edit().putBoolean("enabled", enabled).apply()
     }
-    fun model(context: Context): SeparationModel? = runCatching {
-        val folder = preferences(context).getString("model", null) ?: return null
+    fun model(context: Context, kind: String = MODEL_QUALITY): SeparationModel? = runCatching {
+        val folder = preferences(context).getString(modelPreferenceKey(kind), null) ?: return null
         require(folder.matches(Regex("model-[a-f0-9-]+")))
         SeparationModel.read(File(root(context), folder))
     }.getOrNull()
@@ -187,36 +190,68 @@ internal object OfflineSeparation {
         return true
     }
 
-    fun importModel(context: Context, uri: Uri) = launch(context, Phase.MODEL) { app ->
-        requireNotNull(app.contentResolver.openInputStream(uri)).use { installModel(app, it) }
+    fun importModel(context: Context, uri: Uri, kind: String = MODEL_QUALITY) = launch(context, Phase.MODEL) { app ->
+        requireNotNull(app.contentResolver.openInputStream(uri)).use { installModel(app, it, kind) }
     }
 
-    fun downloadModel(context: Context) = launch(context, Phase.MODEL) { app ->
-        downloadReleaseModel(app, AudioModelPackage.SEPARATION_ASSET, { !cancelled.get() }, { progress = it }) { file ->
-            file.inputStream().use { installModel(app, it) }
+    fun downloadModel(context: Context, kind: String = MODEL_QUALITY) = launch(context, Phase.MODEL) { app ->
+        val asset = if (kind == MODEL_FAST) AudioModelPackage.SEPARATION_FAST_ASSET else AudioModelPackage.SEPARATION_ASSET
+        downloadReleaseModel(app, asset, { !cancelled.get() }, { progress = it }) { file ->
+            file.inputStream().use { installModel(app, it, kind) }
         }
     }
 
-    private fun installModel(app: Context, input: InputStream) {
+    fun downloadAllModels(context: Context) = launch(context, Phase.MODEL) { app ->
+        val kinds = listOf(MODEL_QUALITY, MODEL_FAST)
+        val downloaded = mutableMapOf<String, File>()
+        try {
+            kinds.forEachIndexed { index, kind ->
+                val asset = if (kind == MODEL_FAST) AudioModelPackage.SEPARATION_FAST_ASSET else AudioModelPackage.SEPARATION_ASSET
+                downloadReleaseModel(app, asset, { !cancelled.get() }, { progress ->
+                    this@OfflineSeparation.progress = (index * 100 + progress) / kinds.size
+                }) { file -> downloaded[kind] = file }
+            }
+            downloaded.forEach { (kind, file) -> installModel(app, file.inputStream(), kind) }
+        } finally {
+            downloaded.values.forEach { runCatching { it.delete() } }
+        }
+    }
+
+    private fun installModel(app: Context, input: InputStream, kind: String) {
         val folder = File(root(app), "model-${UUID.randomUUID()}").apply { mkdirs() }
         var installed = false
         try {
             val model = SeparationModel.unpack(input, folder) { !cancelled.get() }
+            require(model.target == "instrumental") { "Expected an instrumental separation model" }
             progress = 80
             model.session().use { model.validateSession(it) }
             checkActive()
             progress = 95
-            check(preferences(app).edit().putString("model", folder.name).putBoolean("enabled", true).commit()) {
+            check(preferences(app).edit().putString(modelPreferenceKey(kind), folder.name)
+                .putBoolean("enabled", true).commit()) {
                 "Cannot save model selection"
             }
             installed = true
-            root(app).listFiles { file -> file.name.startsWith("model-") && file != folder }?.forEach { it.deleteRecursively() }
+            val retainedModels = listOf(MODEL_QUALITY, MODEL_FAST).mapNotNull { kind ->
+                preferences(app).getString(modelPreferenceKey(kind), null)
+            }.toSet()
+            root(app).listFiles { file -> file.name.startsWith("model-") && file != folder &&
+                file.name !in retainedModels }?.forEach { it.deleteRecursively() }
         } finally { if (!installed) folder.deleteRecursively() }
     }
 
-    fun start(context: Context, item: MusicItem) = launch(context, Phase.DECODING) { app ->
-        check(enabled(app)) { "Separation is disabled" }
-        val model = requireNotNull(model(app)) { "Import a model package first" }
+    fun start(context: Context, item: MusicItem, kind: String): Boolean {
+        if (busy) return false
+        if (model(context, kind) == null) return false
+        if (!launch(context, Phase.DECODING) { app ->
+            check(enabled(app)) { "Separation is disabled" }
+            val model = requireNotNull(model(app, kind)) { "Import a model package first" }
+            startWithModel(app, item, model)
+        }) return false
+        return true
+    }
+
+    private fun startWithModel(app: Context, item: MusicItem, model: SeparationModel) {
         val scratch = File.createTempFile("separation-", ".pcm", app.cacheDir)
         var modelScratch: File? = null
         var outputDirectory: File? = null
@@ -227,7 +262,7 @@ internal object OfflineSeparation {
                 result = existing
                 scratch.delete()
                 saveResult(app, existing, item)
-                return@launch
+                return
             }
             val decodeStarted = SystemClock.elapsedRealtime()
             val rate = decode(app, item, scratch)
@@ -275,7 +310,7 @@ internal object OfflineSeparation {
                 result = fileResult(item.name, cachedInstrumental, cachedVocals,
                     json.getInt("sampleRate"), json.getInt("frames"), sourceIdentity)
                 saveResult(app, result!!, item)
-                return@launch
+                return
             }
             val stage = File(app.cacheDir, "separation-stage-${UUID.randomUUID()}").apply { mkdirs() }
             outputDirectory = stage

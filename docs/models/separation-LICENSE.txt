@@ -6,6 +6,11 @@ https://github.com/TRvlvr/model_repo/releases/download/all_public_uvr_models/UVR
 The upstream UVR README grants model use under MIT with credit:
 "For all third-party application developers who wish to use our models, please honor the MIT license by providing credit to UVR and its developers."
 https://github.com/Anjok07/ultimatevocalremovergui/blob/a5f88453bfb2b38b05a965bcf67727243e0cbf19/README.md
+
+Speed-priority weights: UVR-MDX-NET-Inst_Main.onnx
+Unmodified weights from:
+https://github.com/TRvlvr/model_repo/releases/download/all_public_uvr_models/UVR-MDX-NET-Inst_Main.onnx
+Same UVR MIT credit and license terms apply.
 Verified 2026-12-11, README blob SHA 93746d4b4f06f301257c1ee5045e914fee23c974.
 
 The MIT text below is retained from the upstream historical LICENSE:

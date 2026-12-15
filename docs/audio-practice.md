@@ -16,13 +16,13 @@
 
 ## 离线分离
 
-1. 在播放器详情页“更多”打开“离线人声/伴奏分离”。在线歌曲先下载为本地文件。
+1. 在播放器详情页“更多”打开“伴奏分离”。在线歌曲先下载为本地文件。
 2. 选择“从 Release 下载模型”或本地导入符合下述格式的 ZIP。应用验证清单、SHA-256 和 ONNX 输入输出，验证成功后启用模型。
 3. 对当前本地歌曲开始分离。完成后可播放伴奏、人声，两份 WAV 同时加入歌曲库。可在处理期间取消。
 
-设置页也提供分离模型管理入口。停用会保留模型和已有分离结果，重新启用即可继续处理。模型权重使用独立资源包，当前支持 MDX STFT 接口。
+设置页也提供分离模型管理入口。模型管理提供“高质量模型”和“速度优先模型”：高质量模型保留 UVR MDX NET Inst HQ 4，速度优先模型使用更小的 UVR MDX NET Inst Main，质量略低但推理更快。点击“下载全部模型”会同时下载并安装两套权重；也可分别本地导入。实际点击“分离当前本地歌曲”时再选择本次使用哪个模型，配置侧不固定默认模型。停用会保留所有已安装模型和已有分离结果，重新启用即可继续处理。模型权重使用独立资源包，当前支持 MDX STFT 接口。
 
-远端固定附件名为 `separation-model.zip`，随正式 GitHub Release 发布。下载从最新 Release 读取附件和 SHA-256，支持 GitHub 与现有镜像回退，校验通过后原子替换模型。网络中断、取消或错误包会保留之前的模型。
+高质量模型远端附件名为 `separation-model.zip`，速度优先模型远端附件名为 `separation-model-fast.zip`，均随正式 GitHub Release 发布。下载从最新 Release 读取附件和 SHA-256，支持 GitHub 与现有镜像回退，校验通过后原子替换对应模型。网络中断、取消或错误包会保留之前的模型。
 
 分离在设备 CPU 上运行，通常使用两个并行任务和 ONNX Runtime 的 4 个推理线程；小于 4 核的设备会降为单任务。速度、内存和温升取决于设备及模型。相邻片段并行计算，再按原顺序加权重叠合并，因此并行不会改变输出时间轴。每段只读取并重采样一次，原始音轨直接从同一段输入中取得，避免重复 I/O。结果按解码内容与模型清单缓存，临时文件在作业退出时清理。结果和模型保存在应用私有目录，卸载会清除。关闭面板后任务继续，但当前未接入前台服务，系统结束应用进程会中断任务。模型导入会实际加载模型，低内存设备仍可能受系统内存限制。
 
@@ -72,6 +72,7 @@ python tools/package-separation-model.py --model path/to/model.onnx --config pat
 ```powershell
 python tools/package-separation-model.py --kind asr --model path/to/sherpa-model-directory --license docs/models/asr-NOTICE.txt --output build/deliveries/asr-model.zip
 python tools/package-separation-model.py --model path/to/UVR-MDX-NET-Inst_HQ_4.onnx --config docs/models/separation-config.json --license docs/models/separation-LICENSE.txt --output build/deliveries/separation-model.zip
+python tools/package-separation-model.py --model path/to/UVR-MDX-NET-Inst_Main.onnx --config docs/models/separation-fast-config.json --license docs/models/separation-LICENSE.txt --output build/deliveries/separation-model-fast.zip
 ```
 
 ASR 打包工具会附上完整 Apache-2.0 许可。两种资源包均可从 Release 手动下载后在应用中本地导入，启用后的推理可离线使用。

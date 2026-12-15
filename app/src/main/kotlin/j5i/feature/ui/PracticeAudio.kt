@@ -105,8 +105,19 @@ internal fun MainActivity.showSeparationSheet(sourceItem: MusicItem? = null) {
     start = ThemeUi.button(this, palette, t("practice.start_separation")) {
         selected?.let { item ->
             val existing = OfflineSeparation.findExisting(this, item)
-            if (existing != null) OfflineSeparation.restoreResult(existing)
-            else OfflineSeparation.start(this, item)
+            if (existing != null) {
+                OfflineSeparation.restoreResult(existing)
+                return@let
+            }
+            val kinds = listOf(OfflineSeparation.MODEL_QUALITY, OfflineSeparation.MODEL_FAST)
+            val labels = kinds.map { kind ->
+                val name = OfflineSeparation.model(this, kind)?.name ?: t("practice.no_model")
+                "${t(if (kind == OfflineSeparation.MODEL_QUALITY) "practice.model.quality" else "practice.model.speed")} · $name"
+            }
+            pickOption(t("practice.model.choice"), labels, -1) { index ->
+                if (index !in kinds.indices) return@pickOption
+                if (!OfflineSeparation.start(this, item, kinds[index])) toast(t("practice.no_model"))
+            }
         }
     }
     val choose = ThemeUi.button(this, palette, t("practice.choose_song")) {
@@ -328,6 +339,8 @@ private fun MainActivity.showSeparationSongPicker() {
 
 internal fun MainActivity.showSeparationModelSheet() {
     val status = ThemeUi.text(this, "", 13f, palette, role = ThemeUi.ROLE_SUB)
+    val qualityStatus = ThemeUi.text(this, "", 12f, palette, role = ThemeUi.ROLE_SUB)
+    val speedStatus = ThemeUi.text(this, "", 12f, palette, role = ThemeUi.ROLE_SUB)
     val progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
         max = 100
         isIndeterminate = false
@@ -339,37 +352,63 @@ internal fun MainActivity.showSeparationModelSheet() {
         }
     }
     lateinit var dialog: android.app.Dialog
-    val import = ThemeUi.button(this, palette, t("practice.import_model")) {
+    fun import(kind: String) {
+        pendingSeparationModelKind = kind
         dialog.dismiss()
         openSeparationModel.launch(arrayOf("application/zip", "application/octet-stream"))
     }
-    val download = ThemeUi.button(this, palette, t("model.download")) { OfflineSeparation.downloadModel(this) }
+    val downloadAll = ThemeUi.button(this, palette, t("practice.model.download_all")) {
+        OfflineSeparation.downloadAllModels(this)
+    }
+    val qualityImport = ThemeUi.button(this, palette, t("practice.model.import_quality")) {
+        import(OfflineSeparation.MODEL_QUALITY)
+    }
+    val speedImport = ThemeUi.button(this, palette, t("practice.model.import_speed")) {
+        import(OfflineSeparation.MODEL_FAST)
+    }
     val toggle = ThemeUi.button(this, palette, t("model.disable")) {
         OfflineSeparation.setEnabled(this, !OfflineSeparation.enabled(this))
     }
     val cancel = ThemeUi.button(this, palette, t("practice.cancel_job")) { OfflineSeparation.cancel() }
     dialog = ThemeUi.showSheet(this, palette, t("model.separation"), subtitle = t("practice.model_hint")) {
+        addView(downloadAll, LinearLayout.LayoutParams(-1, -2))
+        addView(ThemeUi.text(this@showSeparationModelSheet, t("practice.model.quality"), 13f, palette, bold = true))
+        addView(qualityStatus)
+        addView(qualityImport, LinearLayout.LayoutParams(-1, -2))
+        addView(ThemeUi.text(this@showSeparationModelSheet, t("practice.model.speed"), 13f, palette, bold = true))
+        addView(speedStatus)
+        addView(speedImport, LinearLayout.LayoutParams(-1, -2))
+        addView(ThemeUi.text(this@showSeparationModelSheet, t("practice.model.kind_hint"), 12f, palette, role = ThemeUi.ROLE_SUB))
         addView(status)
         addView(progress)
-        listOf(download, import, toggle, cancel).forEach { addView(it, LinearLayout.LayoutParams(-1, -2)) }
+        listOf(toggle, cancel).forEach { addView(it, LinearLayout.LayoutParams(-1, -2)) }
     }
     val refresh = object : Runnable {
         override fun run() {
             if (isFinishing || isDestroyed || !dialog.isShowing) return
             val busy = OfflineSeparation.busy
-            val model = OfflineSeparation.model(this@showSeparationModelSheet)
+            val qualityModel = OfflineSeparation.model(this@showSeparationModelSheet, OfflineSeparation.MODEL_QUALITY)
+            val speedModel = OfflineSeparation.model(this@showSeparationModelSheet, OfflineSeparation.MODEL_FAST)
             val enabled = OfflineSeparation.enabled(this@showSeparationModelSheet)
+            fun kindStatus(kind: String): String {
+                val installedModel = OfflineSeparation.model(this@showSeparationModelSheet, kind)
+                return installedModel?.name ?: t("practice.no_model")
+            }
+            qualityStatus.text = kindStatus(OfflineSeparation.MODEL_QUALITY)
+            speedStatus.text = kindStatus(OfflineSeparation.MODEL_FAST)
             status.text = buildString {
-                append(model?.name ?: t("practice.no_model"))
-                if (model != null) append(" · ").append(t(if (enabled) "model.enabled" else "model.disabled"))
+                if (qualityModel == null && speedModel == null) append(t("practice.no_model"))
+                else append(listOfNotNull(qualityModel?.name, speedModel?.name).joinToString(" · "))
+                if (qualityModel != null || speedModel != null) append(" · ").append(t(if (enabled) "model.enabled" else "model.disabled"))
                 if (busy) append("\n").append(t("practice.stage_model")).append(" · ")
                     .append(OfflineSeparation.progress).append("%")
                 if (OfflineSeparation.message.isNotBlank()) append("\n").append(OfflineSeparation.message)
             }
-            progress.progress = if (busy) OfflineSeparation.progress else if (model != null) 100 else 0
-            download.isEnabled = !busy
-            import.isEnabled = !busy
-            toggle.isEnabled = !busy && model != null
+            progress.progress = if (busy) OfflineSeparation.progress else if (qualityModel != null || speedModel != null) 100 else 0
+            downloadAll.isEnabled = !busy
+            qualityImport.isEnabled = !busy
+            speedImport.isEnabled = !busy
+            toggle.isEnabled = !busy && (qualityModel != null || speedModel != null)
             toggle.text = t(if (enabled) "model.disable" else "model.enable")
             cancel.isEnabled = busy
             main.postDelayed(this, 300)

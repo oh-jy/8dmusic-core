@@ -1,0 +1,11 @@
+{
+  "format": "mdx-stft-v1",
+  "name": "UVR MDX NET Inst Main (speed)",
+  "sampleRate": 44100,
+  "fftSize": 4096,
+  "hopLength": 1024,
+  "bins": 2048,
+  "timeFrames": 256,
+  "target": "instrumental",
+  "compensation": 1.0
+}

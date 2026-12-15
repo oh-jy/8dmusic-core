@@ -252,15 +252,18 @@ internal fun MainActivity.showProviderManager() {
             addView(ThemeUi.text(this@showProviderManager, t("source.offline.hint"), 12f, palette, role = ThemeUi.ROLE_SUB))
             refreshers += capability("separation", t("practice.separate"),
                 status = {
-                    val model = OfflineSeparation.model(this@showProviderManager)
+                    val qualityModel = OfflineSeparation.model(this@showProviderManager, OfflineSeparation.MODEL_QUALITY)
+                    val speedModel = OfflineSeparation.model(this@showProviderManager, OfflineSeparation.MODEL_FAST)
                     buildString {
-                        append(model?.name ?: t("practice.no_model"))
-                        if (model != null) append(" · ").append(t(if (OfflineSeparation.enabled(this@showProviderManager)) "model.enabled" else "model.disabled"))
+                        if (qualityModel == null && speedModel == null) append(t("practice.no_model"))
+                        else append(listOfNotNull(qualityModel?.name, speedModel?.name).joinToString(" · "))
+                        if (qualityModel != null || speedModel != null) append(" · ").append(t(if (OfflineSeparation.enabled(this@showProviderManager)) "model.enabled" else "model.disabled"))
                         if (OfflineSeparation.busy) append(" · ").append(OfflineSeparation.progress).append("%")
                     }
                 },
                 checked = { OfflineSeparation.enabled(this@showProviderManager) },
-                canToggle = { !OfflineSeparation.busy && OfflineSeparation.model(this@showProviderManager) != null },
+                canToggle = { !OfflineSeparation.busy && (OfflineSeparation.model(this@showProviderManager, OfflineSeparation.MODEL_QUALITY) != null ||
+                    OfflineSeparation.model(this@showProviderManager, OfflineSeparation.MODEL_FAST) != null) },
                 onToggle = { OfflineSeparation.setEnabled(this@showProviderManager, it) },
                 manage = { showSeparationModelSheet() })
             refreshers += capability("asr", t("model.asr"),

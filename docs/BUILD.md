@@ -31,15 +31,16 @@
 
 ## GitHub Release
 
-每次发布完整功能版都必须上传以下五个附件，FM、Provider 与模型未变更时复用已验证的版本。
+每次发布完整功能版都必须上传以下六个附件，FM、Provider 与模型未变更时复用已验证的版本。
 
 - `app-release-no-asr.apk`：本次签名 Release APK，来自 `build/outputs/apk/release/app-release.apk`。
 - `all-fm-base64.txt`：全量 FM 导入配置。
 - `all-platforms-provider.jar`：签名的聚合 Provider。
-- `separation-model.zip`，离线人声/伴奏分离模型与许可。
+- `separation-model.zip`，高质量伴奏分离模型与许可。
+- `separation-model-fast.zip`，速度优先伴奏分离模型与许可。
 - `asr-model.zip`，中文流式 ASR 模型、词表、分词器与许可。
 
-五个附件统一整理到 `build/deliveries/`。先提交并推送源码，完整功能版沿用 `mainv2-v<versionName>` 标签，Release 标签必须指向本次提交。发布后执行下列校验，核对五个附件的名称、大小和 GitHub SHA-256。
+六个附件统一整理到 `build/deliveries/`。先提交并推送源码，完整功能版沿用 `mainv2-v<versionName>` 标签，Release 标签必须指向本次提交。发布后执行下列校验，核对六个附件的名称、大小和 GitHub SHA-256。
 
 ```powershell
 ./tools/verify-release.ps1 -Tag mainv2-v3.8.1 -Directory build/deliveries

@@ -287,6 +287,7 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
     internal var sourceStatusView: TextView? = null
     internal var playlistDialog: PlaylistDialog? = null
     internal var separationSheet: android.app.Dialog? = null
+    internal var pendingSeparationModelKind: String = ""
     internal var vocalBalanceSheet: android.app.Dialog? = null
     internal var seekGuardUntil = 0L
     internal var sleepTimerTask: Runnable? = null
@@ -426,7 +427,9 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
     }
     internal val openSeparationModel = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
-            j5i.spatial8d.audio.OfflineSeparation.importModel(this, uri)
+            val kind = pendingSeparationModelKind
+            pendingSeparationModelKind = ""
+            j5i.spatial8d.audio.OfflineSeparation.importModel(this, uri, kind)
             showSeparationModelSheet()
         }
     }
