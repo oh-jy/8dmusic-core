@@ -17,6 +17,7 @@ import j5i.spatial8d.audio.SpatialPlayer.Companion.PREROLL_SECONDS
 import j5i.spatial8d.audio.SpatialPlayer.Companion.RENDER_CACHE_BYTES
 import j5i.spatial8d.audio.PlaybackQueue
 import j5i.spatial8d.feature.playback.PendingPlaybackRestore
+import j5i.spatial8d.feature.ui.PlayerImageTransition
 import j5i.spatial8d.audio.Lyrics
 import j5i.spatial8d.data.MusicItem
 import j5i.spatial8d.data.PlayMode
@@ -25,6 +26,7 @@ import j5i.spatial8d.audio.SpatialPlayer.RenderCache
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
 
 /** 不启动 Android 设备的纯逻辑回归。 */
 class MainActivityLogicCheck {
@@ -170,5 +172,10 @@ class MainActivityLogicCheck {
         check(pending.positionFor("u1", null, "u1", 42.5) == 42.5)
         check(pending.positionFor("u1", null, null, 0.0) == 42.5)
         check(pending.positionFor("u2", null, "u2", 0.0) == 0.0)
+    }
+
+    @Test fun playerImageTransitionsCoverFadeSlideAndZoom() {
+        assertEquals(3, PlayerImageTransition.entries.size)
+        repeat(30) { check(nextPlayerImageTransition() in PlayerImageTransition.entries) }
     }
 }

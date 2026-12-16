@@ -2,6 +2,10 @@ package j5i.spatial8d.ui
 
 import android.annotation.SuppressLint
 import android.animation.ValueAnimator
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.AnimatorSet
+import android.animation.ObjectAnimator
 import android.content.Context
 import android.graphics.Typeface
 import android.graphics.Canvas
@@ -16,6 +20,7 @@ import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.ViewConfiguration
+import android.view.animation.AccelerateDecelerateInterpolator
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -40,6 +45,14 @@ internal fun lyricEffectTiming(startMs: Long, endMs: Long?, positionMs: Long, re
 
 internal fun lyricRowVisible(index: Int, centerIndex: Int, mode: Int): Boolean =
     mode == 0 || abs(index - centerIndex.coerceAtLeast(0)) <= if (mode == 3) 1 else 0
+
+internal enum class LyricsImageTransition { FADE, SLIDE, ZOOM }
+
+internal fun nextLyricsImageTransition(): LyricsImageTransition = when (kotlin.random.Random.nextInt(3)) {
+    0 -> LyricsImageTransition.FADE
+    1 -> LyricsImageTransition.SLIDE
+    else -> LyricsImageTransition.ZOOM
+}
 
 /**
  * 可嵌入空间曲线同尺寸面板的歌词视图。进度单位是毫秒，主线程周期性调用 setPosition。
@@ -69,7 +82,7 @@ class LyricsView(context: Context) : FrameLayout(context) {
             applyColors()
         }
     var backgroundAlpha = 100
-        set(value) { field = value.coerceIn(10, 100); applyColors(); secondary?.backgroundAlpha = value }
+        set(value) { field = value.coerceIn(0, 100); applyColors(); secondary?.backgroundAlpha = value }
     var backgroundBlur = 28f
         set(value) { field = value.coerceIn(0f, 28f); applyColors(); secondary?.backgroundBlur = value }
     var topSafe = 0
@@ -93,6 +106,12 @@ class LyricsView(context: Context) : FrameLayout(context) {
     private val artwork = ImageView(context).apply {
         scaleType = ImageView.ScaleType.CENTER_CROP
     }
+    private val artworkNext = ImageView(context).apply {
+        scaleType = ImageView.ScaleType.CENTER_CROP
+        alpha = 0f
+        visibility = INVISIBLE
+    }
+    private var artworkTransitionRunning = false
     private val glass = object : android.view.View(context) {
         private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
         override fun onDraw(canvas: Canvas) {
@@ -121,13 +140,95 @@ class LyricsView(context: Context) : FrameLayout(context) {
         }
 
     fun setArtwork(bitmap: Bitmap?) {
-        artwork.setImageBitmap(bitmap)
+        val previous = (artwork.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap
+        if (previous?.sameAs(bitmap) == true) {
+            secondary?.artworkAlpha = backgroundAlpha / 100f
+            return
+        }
+        artworkNext.animate().cancel()
+        artwork.animate().cancel()
+        artworkTransitionRunning = false
+        if (previous != null && bitmap != null && isAttachedToWindow && isShown) {
+            artworkNext.setImageBitmap(bitmap)
+            artworkTransitionRunning = true
+            transitionArtwork(artwork, artworkNext, nextLyricsImageTransition()) {
+                artwork.setImageBitmap(bitmap)
+                artwork.visibility = VISIBLE
+                artworkNext.setImageDrawable(null)
+                artworkNext.visibility = INVISIBLE
+                artworkTransitionRunning = false
+            }
+        } else {
+            artwork.setImageBitmap(bitmap)
+            artwork.alpha = backgroundAlpha / 100f
+            artwork.visibility = VISIBLE
+            artworkNext.setImageDrawable(null)
+            artworkNext.alpha = 0f
+            artworkNext.visibility = INVISIBLE
+        }
         applyArtworkEffects()
         secondary?.setArtwork(bitmap)
     }
 
+    internal var artworkAlpha: Float
+        get() = artwork.alpha
+        set(value) { artwork.alpha = value }
+
+    private fun transitionArtwork(
+        outgoing: ImageView, incoming: ImageView, transition: LyricsImageTransition, onEnd: () -> Unit
+    ) {
+        incoming.alpha = 0f
+        incoming.scaleX = 1f
+        incoming.scaleY = 1f
+        incoming.translationX = 0f
+        incoming.visibility = VISIBLE
+        val duration = 420L
+        val interpolator = AccelerateDecelerateInterpolator()
+        val incomingAnimators = mutableListOf<Animator>(
+            ObjectAnimator.ofFloat(incoming, "alpha", 0f, backgroundAlpha / 100f)
+        )
+        val outgoingAnimators = mutableListOf<Animator>(
+            ObjectAnimator.ofFloat(outgoing, "alpha", backgroundAlpha / 100f, 0f)
+        )
+        when (transition) {
+            LyricsImageTransition.FADE -> Unit
+            LyricsImageTransition.SLIDE -> {
+                val distance = width.toFloat().coerceAtLeast(1f) * .18f
+                incomingAnimators += ObjectAnimator.ofFloat(incoming, "translationX", distance, 0f)
+                outgoingAnimators += ObjectAnimator.ofFloat(outgoing, "translationX", 0f, -distance)
+            }
+            LyricsImageTransition.ZOOM -> {
+                incomingAnimators += ObjectAnimator.ofFloat(incoming, "scaleX", 1.12f, 1f)
+                incomingAnimators += ObjectAnimator.ofFloat(incoming, "scaleY", 1.12f, 1f)
+                outgoingAnimators += ObjectAnimator.ofFloat(outgoing, "scaleX", 1f, 1.06f)
+                outgoingAnimators += ObjectAnimator.ofFloat(outgoing, "scaleY", 1f, 1.06f)
+            }
+        }
+        (incomingAnimators + outgoingAnimators).forEach {
+            it.duration = duration
+            it.interpolator = interpolator
+        }
+        AnimatorSet().apply {
+            playTogether(incomingAnimators + outgoingAnimators)
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    outgoing.alpha = backgroundAlpha / 100f
+                    outgoing.translationX = 0f
+                    outgoing.scaleX = 1f
+                    outgoing.scaleY = 1f
+                    onEnd()
+                }
+                override fun onAnimationCancel(animation: Animator) = onEnd()
+            })
+            start()
+        }
+    }
+
     private fun applyArtworkEffects() {
         artwork.alpha = backgroundAlpha / 100f
+        if (artworkNext.visibility == VISIBLE && !artworkTransitionRunning) {
+            artworkNext.alpha = backgroundAlpha / 100f
+        }
         if (android.os.Build.VERSION.SDK_INT >= 31) {
             artwork.setRenderEffect(if (backgroundBlur > 0f)
                 RenderEffect.createBlurEffect(backgroundBlur, backgroundBlur, Shader.TileMode.CLAMP)
@@ -268,6 +369,7 @@ class LyricsView(context: Context) : FrameLayout(context) {
             insets
         }
         addView(artwork, LayoutParams(-1, -1))
+        addView(artworkNext, LayoutParams(-1, -1))
         addView(glass, LayoutParams(-1, -1))
         addView(scroller, LayoutParams(-1, -1))
         addView(timeLabel, LayoutParams(-2, dp(48f), Gravity.CENTER_VERTICAL or Gravity.END).apply {
@@ -528,25 +630,25 @@ class LyricsView(context: Context) : FrameLayout(context) {
         timeLabel.setPadding(dp(16f), 0, dp(16f), 0)
         timeLabel.setTextColor(p.accent)
         timeLabel.setShadowLayer(dp(3f).toFloat(), 0f, 0f, p.surface)
-        val lyricShadow = if (dark) Color.argb(145, 0, 0, 0) else Color.argb(160, 255, 255, 255)
+        val lyricShadow = if (dark) Color.argb(210, 0, 0, 0) else Color.argb(220, 255, 255, 255)
         rows.forEachIndexed { index, row ->
             val current = index == activeIndex
             val selected = browsing && index == previewIndex
             val played = index < activeIndex
             row.setTextColor(when {
                 current || selected -> p.accent
-                played -> p.sub
-                else -> p.faint
+                    played -> if (dark) p.text else ColorUtils.blendARGB(p.text, p.sub, .15f)
+                    else -> ColorUtils.blendARGB(p.text, p.sub, .35f)
             })
             row.typeface = if (current || selected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-            row.alpha = if (current || selected) 1f else if (played) 0.85f else 0.72f
+            row.alpha = if (current || selected) 1f else if (played) 0.95f else 0.88f
             row.visibility = if (lyricRowVisible(index, if (browsing) previewIndex else activeIndex,
                 lyricLines)) VISIBLE else INVISIBLE
             row.translationY = 0f
             row.scaleX = 1f
             row.scaleY = 1f
             row.rotationX = 0f
-            row.setShadowLayer(dp(2f).toFloat(), 0f, dp(1f).toFloat(), lyricShadow)
+            row.setShadowLayer(dp(3f).toFloat(), 0f, dp(1f).toFloat(), lyricShadow)
             row.invalidate()
         }
         if (rows.isEmpty()) {

@@ -127,8 +127,11 @@ class CarMediaBrowserService : MediaBrowserService() {
         val durationMs = (service.player.duration * 1000.0).toLong().coerceAtLeast(0L)
         val positionMs = (service.player.position * 1000.0).toLong().coerceAtLeast(0L)
         session.setMetadata(MediaMetadata.Builder()
-            .putString(MediaMetadata.METADATA_KEY_TITLE, item?.name?.substringBeforeLast('.') ?: j5i.spatial8d.ui.AppLanguage.text(this, "app.name"))
-            .putString(MediaMetadata.METADATA_KEY_ARTIST, j5i.spatial8d.ui.AppLanguage.artist(this, item?.artist.orEmpty()))
+            .putString(MediaMetadata.METADATA_KEY_TITLE,
+                item?.let { MediaMetadataText.title(it.name, it.artist) }
+                    ?.takeIf { it.isNotBlank() }
+                    ?: j5i.spatial8d.ui.AppLanguage.text(this, "app.name"))
+            .putString(MediaMetadata.METADATA_KEY_ARTIST, MediaMetadataText.artist(item?.artist))
             .putLong(MediaMetadata.METADATA_KEY_DURATION, durationMs)
             .build())
         session.setPlaybackState(PlaybackState.Builder()

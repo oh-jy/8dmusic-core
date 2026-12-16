@@ -1284,14 +1284,27 @@ internal class PlayerPage(private val activity: MainActivity) {
     private fun setArtistBitmap(bitmap: Bitmap?) {
         artistImage.animate().cancel()
         artistImageNext.animate().cancel()
-        resetImagePresentation(artistImage)
-        resetImagePresentation(artistImageNext)
-        artistImage.setImageBitmap(bitmap)
-        artistImage.alpha = 1f
-        artistImage.visibility = View.VISIBLE
-        artistImageNext.setImageDrawable(null)
-        artistImageNext.alpha = 0f
-        artistImageNext.visibility = View.INVISIBLE
+        val previous = (artistImage.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap
+        if (previous != null && previous.sameAs(bitmap)) return
+        if (previous != null && bitmap != null && artistImage.isShown) {
+            artistImageNext.setImageBitmap(bitmap)
+            animatePlayerImageChange(artistImage, artistImageNext, nextPlayerImageTransition()) {
+                artistImage.setImageBitmap(bitmap)
+                artistImage.alpha = 1f
+                artistImage.visibility = View.VISIBLE
+                artistImageNext.setImageDrawable(null)
+                artistImageNext.visibility = View.INVISIBLE
+            }
+        } else {
+            resetImagePresentation(artistImage)
+            resetImagePresentation(artistImageNext)
+            artistImage.setImageBitmap(bitmap)
+            artistImage.alpha = 1f
+            artistImage.visibility = View.VISIBLE
+            artistImageNext.setImageDrawable(null)
+            artistImageNext.alpha = 0f
+            artistImageNext.visibility = View.INVISIBLE
+        }
         artistPlaceholder.visibility = if (bitmap == null) View.VISIBLE else View.GONE
     }
 

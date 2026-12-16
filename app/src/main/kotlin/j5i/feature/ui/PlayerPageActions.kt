@@ -470,7 +470,7 @@ internal fun MainActivity.showLyricsAppearance() {
     }
     fun applyStyle(source: j5i.spatial8d.ui.VisualCreative) {
         val updated = source.copy(
-            lyricBackgroundAlpha = source.lyricBackgroundAlpha.coerceIn(10, 100),
+            lyricBackgroundAlpha = source.lyricBackgroundAlpha.coerceIn(0, 100),
             lyricBackgroundBlur = source.lyricBackgroundBlur.coerceIn(0, 28)
         )
         visualizerView.setCreative(updated)
@@ -517,12 +517,12 @@ internal fun MainActivity.showLyricsAppearance() {
             "${t("lyrics.background.opacity")}：${creative.lyricBackgroundAlpha}%", 13f, palette)
         addView(backgroundAlphaLabel, LinearLayout.LayoutParams(-1, -2))
         addView(SeekBar(this@showLyricsAppearance).apply {
-            max = 90
-            progress = creative.lyricBackgroundAlpha - 10
+            max = 100
+            progress = creative.lyricBackgroundAlpha
             ThemeUi.configureSeekBar(this, palette)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(bar: SeekBar?, amount: Int, fromUser: Boolean) {
-                    if (fromUser) applyStyle(visualizerView.creative.copy(lyricBackgroundAlpha = amount + 10))
+                    if (fromUser) applyStyle(visualizerView.creative.copy(lyricBackgroundAlpha = amount))
                 }
                 override fun onStartTrackingTouch(bar: SeekBar?) = Unit
                 override fun onStopTrackingTouch(bar: SeekBar?) = Unit
