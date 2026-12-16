@@ -16,6 +16,7 @@ import j5i.spatial8d.audio.RadioPlayer.Companion.shouldStartTrack
 import j5i.spatial8d.audio.SpatialPlayer.Companion.PREROLL_SECONDS
 import j5i.spatial8d.audio.SpatialPlayer.Companion.RENDER_CACHE_BYTES
 import j5i.spatial8d.audio.PlaybackQueue
+import j5i.spatial8d.feature.playback.PendingPlaybackRestore
 import j5i.spatial8d.audio.Lyrics
 import j5i.spatial8d.data.MusicItem
 import j5i.spatial8d.data.PlayMode
@@ -162,5 +163,12 @@ class MainActivityLogicCheck {
         check(PlaybackQueue(emptyList(), PlayMode.LOOP_LIST).next("u1", auto = true) == null)
         check(PlaybackQueue(items, PlayMode.LOOP_LIST).previous("u1")?.id == 3L)
         check(PlaybackQueue(items, PlayMode.LOOP_LIST).next("removed", auto = true) == null)
+    }
+
+    @Test fun pendingRestoreSurvivesColdStartAndDoesNotLeakIntoNextTrack() {
+        val pending = PendingPlaybackRestore("u1", 42.5)
+        check(pending.positionFor("u1", null, "u1", 42.5) == 42.5)
+        check(pending.positionFor("u1", null, null, 0.0) == 42.5)
+        check(pending.positionFor("u2", null, "u2", 0.0) == 0.0)
     }
 }

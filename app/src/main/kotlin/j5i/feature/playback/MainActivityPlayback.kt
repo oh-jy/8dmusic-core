@@ -5,6 +5,7 @@ import j5i.spatial8d.feature.video.*
 import j5i.spatial8d.feature.update.*
 import j5i.spatial8d.feature.cache.*
 import j5i.spatial8d.MainActivity
+import j5i.spatial8d.audio.SpatialPlayer
 import android.content.Intent
 import android.net.Uri
 import android.os.SystemClock
@@ -23,6 +24,14 @@ import j5i.spatial8d.data.isOnlineAudio
 import j5i.spatial8d.data.PlayMode
 import j5i.spatial8d.ui.PlaylistDialog
 import org.json.JSONObject
+
+internal data class PendingPlaybackRestore(val uri: String, val position: Double) {
+    fun positionFor(uri: String, player: SpatialPlayer?, restoreUri: String?, restorePosition: Double): Double =
+        if (uri != this.uri) 0.0
+        else if (uri == restoreUri && player?.isPrepared != true) maxOf(position, restorePosition)
+        else if (player?.isPrepared == true) player.position
+        else position
+}
 
 internal fun MainActivity.refreshTrackTechnicalInfo() {
         val item = currentItem
@@ -313,7 +322,11 @@ internal fun MainActivity.load(item: MusicItem, autoplay: Boolean) {
             autoplayRequests++
             stopVideoForAudioPlayback()
         } else autoplayRequests = 0
-        val resumePosition = if (autoplay) 0.0 else restorePosition
+        val pending = pendingPlaybackRestore()
+        val resumePosition = if (autoplay) 0.0 else pending?.positionFor(item.uri, service?.player, restoreUri, restorePosition) ?: restorePosition
+        android.util.Log.i("8DPlaybackRestore",
+            "load uri=${item.uri} autoplay=$autoplay prepared=${service?.player?.isPrepared} head=${service?.player?.position} resume=$resumePosition pending=${pending?.position}")
+        if (autoplay && pending?.uri == item.uri) pendingRestore = null
         service?.player?.stop()
         currentItem = item
         loadLyrics(item)
@@ -332,7 +345,7 @@ internal fun MainActivity.load(item: MusicItem, autoplay: Boolean) {
             it.controlsReverse = reverse
             it.syncQueue(currentQueue, currentUri)
             it.onTrackChanged = { next -> main.post { adoptServiceTrack(next) } }
-            it.load(item, currentQueue, autoplay)
+            it.load(item, currentQueue, autoplay, resumePosition)
             return
         }
         songTitle.text = Lyrics.displayTitle(item.name)
@@ -437,13 +450,21 @@ internal fun MainActivity.prepareLoaded(item: MusicItem, head: j5i.spatial8d.cor
 internal fun MainActivity.adoptOrRestorePlayback() {
         if (currentItem != null) return
         val active = service?.currentTrack
+        android.util.Log.i("8DPlaybackRestore",
+            "adopt active=${active?.uri} prepared=${service?.player?.isPrepared} head=${service?.player?.position} pending=${pendingRestore?.position}")
         if (active != null && service?.player?.isPrepared == true) {
             currentQueue = service?.queueSnapshot ?: queue
             adoptServiceTrack(active)
+            val pending = pendingPlaybackRestore()
+            if (pending != null && pending.uri == active.uri && pending.position > 0.0 &&
+                service?.player?.position == 0.0) service?.seekPlayback(pending.position)
+            pendingRestore = null
             refreshPlayback()
             return
         }
         val uri = restoreUri ?: preferences.getString("lastUri", null) ?: return
+        android.util.Log.i("8DPlaybackRestore",
+            "restore uri=$uri prepared=${service?.player?.isPrepared} head=${service?.player?.position} pending=${pendingRestore?.position}")
         val item = songs.firstOrNull { it.uri == uri }
         if (item == null) {
             currentUri = uri
@@ -456,7 +477,13 @@ internal fun MainActivity.adoptOrRestorePlayback() {
         songTitle.text = Lyrics.displayTitle(item.name)
         if (service?.player?.isPrepared == true) {
             // Activity 重建时播放器仍在运行，直接接管真实播放头，不能再次 stop/load 清零进度。
-            restorePosition = 0.0
+            val pending = pendingPlaybackRestore()
+            if (pending != null && pending.uri == uri && pending.position > 0.0 &&
+                (service?.player?.position ?: 0.0) < pending.position - 1.0) {
+                service?.seekPlayback(pending.position)
+                service?.player?.pause()
+            }
+            pendingRestore = null
             refreshPlayback()
         } else {
             // 进程被回收后服务为空，再从持久化位置恢复为暂停状态。
@@ -487,15 +514,23 @@ internal fun MainActivity.restorePlaybackState() {
                 state.getBoolean("tape"), denoise = state.optInt("denoise", 65))
             restorePosition = state.getDouble("position")
             restoreUri = state.getString("uri")
+            preferences.edit()
+                .putString("lastUri", restoreUri)
+                .apply()
+            pendingRestore = restoreUri?.let { PendingPlaybackRestore(it, restorePosition) }
         } catch (_: Exception) {}
     }
 
 internal fun MainActivity.savePlaybackState() {
-        val player = service?.player ?: return
         val uri = currentUri ?: return
+        val player = service?.player
         // 保存歌曲、位置和完整听音参数；冷启动只恢复并暂停，不自动播放。
+        val savedPosition = positionForState(player, uri)
+        android.util.Log.i("8DPlaybackRestore",
+            "save uri=$uri prepared=${player?.isPrepared} head=${player?.position} pending=$pendingRestore saved=$savedPosition")
         preferences.edit().putString("playbackState", JSONObject().apply {
-            put("uri", uri); put("position", player.position)
+            put("uri", uri)
+            put("position", savedPosition)
             put("period", preset.period); put("elev", preset.elev); put("depth", preset.depth)
             put("phase", preset.phase); put("direction", preset.direction); put("width", preset.width)
             put("room", preset.room); put("rt60", preset.rt60); put("wet", preset.wet); put("raw", preset.raw)
@@ -503,8 +538,21 @@ internal fun MainActivity.savePlaybackState() {
             put("reverse", reverse); put("speed", transform.speed); put("semi", transform.semi); put("tape", transform.tape)
             put("denoise", transform.denoiseLevel)
         }.toString()).apply()
+        if (player?.isPrepared == true && pendingRestore?.uri == uri) pendingRestore = null
         lastStateSavedAt = SystemClock.uptimeMillis()
     }
+
+private fun MainActivity.pendingPlaybackRestore(): PendingPlaybackRestore? = pendingRestore
+
+private fun MainActivity.positionForState(player: SpatialPlayer?, uri: String): Double {
+    val pending = pendingRestore
+    return when {
+        pending != null && pending.uri == uri && player?.isPrepared != true -> maxOf(pending.position, restorePosition)
+        player?.isPrepared == true -> player.position
+        pending != null && pending.uri == uri -> pending.position
+        else -> 0.0
+    }
+}
 
 internal fun MainActivity.next(auto: Boolean = false) {
         if (isLive) { skipStation(1); return }

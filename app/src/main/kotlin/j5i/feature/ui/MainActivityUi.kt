@@ -832,6 +832,8 @@ internal fun MainActivity.showLyricsFullScreen() {
     (lyricsView.parent as? ViewGroup)?.removeView(lyricsView)
     lyricsView.dark = dark
     lyricsView.transparentBackground = false
+    lyricsView.backgroundAlpha = visualizerView.creative.lyricBackgroundAlpha
+    lyricsView.backgroundBlur = visualizerView.creative.lyricBackgroundBlur.toFloat()
     lyricsView.applyVisualStyle(detailLyricLines(),
         visualizerView.creative.lyricEffect, visualizerView.creative.lyricFontSize)
     lyricsView.fullScreen = true
@@ -854,6 +856,8 @@ internal fun MainActivity.showLyricsFullScreen() {
         gravity = Gravity.TOP
         setPadding(ThemeUi.dp(context, 16f), ThemeUi.dp(context, 12f),
             ThemeUi.dp(context, 16f), ThemeUi.dp(context, 8f))
+        background = ThemeUi.bgDrawable(this@showLyricsFullScreen,
+            androidx.core.graphics.ColorUtils.setAlphaComponent(palette.surface, 210), 10f)
     }
     val dialog = Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen).apply {
         val body = object : FrameLayout(this@showLyricsFullScreen) {
@@ -867,7 +871,7 @@ internal fun MainActivity.showLyricsFullScreen() {
             addView(lyricsView, FrameLayout.LayoutParams(-1, -1))
             addView(titleView, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
             addView(appearance, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply {
-                topMargin = ThemeUi.dp(context, 52f)
+                topMargin = ThemeUi.dp(context, 104f)
                 marginEnd = ThemeUi.dp(context, 6f)
             })
         }
@@ -910,14 +914,21 @@ internal fun MainActivity.showLyricsFullScreen() {
         }
         ViewCompat.setOnApplyWindowInsetsListener(body) { _, insets ->
             val top = insets.getInsets(WindowInsetsCompat.Type.statusBars()).top
+            val bottom = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
+            val lyricTop = top + ThemeUi.dp(this@showLyricsFullScreen, 104f)
+            val lyricBottom = bottom + ThemeUi.dp(this@showLyricsFullScreen, 28f)
+            lyricsView.enforceSafeArea = true
+            lyricsView.topSafe = lyricTop
+            lyricsView.bottomSafe = lyricBottom
             (titleView.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
-                if (lp.topMargin != top) {
-                    lp.topMargin = top
+                val margin = top + ThemeUi.dp(this@showLyricsFullScreen, 16f)
+                if (lp.topMargin != margin) {
+                    lp.topMargin = margin
                     titleView.layoutParams = lp
                 }
             }
             (appearance.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
-                val margin = top + ThemeUi.dp(this@showLyricsFullScreen, 52f)
+                val margin = lyricTop
                 if (lp.topMargin != margin) {
                     lp.topMargin = margin
                     appearance.layoutParams = lp
@@ -933,6 +944,9 @@ internal fun MainActivity.showLyricsFullScreen() {
         (lyricsView.parent as? ViewGroup)?.removeView(lyricsView)
         restoreFullscreenHost(lyricsView)
         lyricsView.transparentBackground = playerPage?.containsLyrics(lyricsView) == true
+        lyricsView.topSafe = 0
+        lyricsView.bottomSafe = 0
+        lyricsView.enforceSafeArea = false
         lyricsView.fullScreen = false
         lyricsView.applyVisualStyle(currentLyricLines(), visualizerView.creative.lyricEffect,
             visualizerView.creative.lyricFontSize)

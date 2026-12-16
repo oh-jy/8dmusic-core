@@ -114,6 +114,7 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
     internal var currentUri: String? = null
     internal var restoreUri: String? = null
     internal var restorePosition = 0.0
+    internal var pendingRestore: j5i.spatial8d.feature.playback.PendingPlaybackRestore? = null
     internal var currentItem: MusicItem? = null
     internal var displayedDualTracks: Pair<MusicItem, MusicItem>? = null
     internal val favoriteDownloads = mutableSetOf<Long>()

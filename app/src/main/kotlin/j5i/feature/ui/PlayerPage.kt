@@ -70,7 +70,7 @@ internal class PlayerPage(private val activity: MainActivity) {
         isClickable = true
     }
 
-    private var mediaTab = 0
+    private var mediaTab = activity.preferences.getInt("playerLastTab", 0).coerceIn(0, 3)
     private var showArtist = false
     private var artworkStyle = activity.preferences.getInt("playerArtworkStyle", 0)
         .coerceIn(0, ArtworkFrame.ARTWORK_STYLE_COUNT - 1)
@@ -163,6 +163,7 @@ internal class PlayerPage(private val activity: MainActivity) {
     private var liveStationId = ""
     private var liveStation: RadioStation? = null
     private var artistPaths = listOf<String>()
+    private var refreshedLyricsArtwork = false
     private var artistIndex = 0
     private var artworkIndex = 0
     private var artworkQueue = emptyList<String>()
@@ -180,8 +181,8 @@ internal class PlayerPage(private val activity: MainActivity) {
     private val artistCarouselTick = object : Runnable {
         override fun run() {
             artistCarouselScheduled = false
-            if (!canRunArtistCarousel()) return
-            advanceArtwork(1)
+            if (!canRunMediaCarousel()) return
+            advanceMediaArtwork(1)
             scheduleArtistCarousel()
         }
     }
@@ -698,7 +699,7 @@ internal class PlayerPage(private val activity: MainActivity) {
             view.setPadding(safe.left, safe.top, safe.right, 0)
             insets
         }
-        selectTab(0)
+        selectTab(mediaTab)
     }
 
     private fun cyclePlayMode() {
@@ -726,10 +727,11 @@ internal class PlayerPage(private val activity: MainActivity) {
         }
     }
 
-    private fun selectTab(index: Int) {
+    private fun selectTab(index: Int, remember: Boolean = true) {
         updateTabVisibility()
         val tabCount = if (captionAvailable()) 4 else 3
         mediaTab = ((index % tabCount) + tabCount) % tabCount
+        if (remember) activity.preferences.edit().putInt("playerLastTab", mediaTab).apply()
         applyTabStyles()
         hideArtworkOverlay()
         artworkStyleButton.text = artworkStyleNames()[artworkStyle] + " ↕"
@@ -751,7 +753,7 @@ internal class PlayerPage(private val activity: MainActivity) {
                 activity.visualizerView.creative.lyricEffect,
                 activity.visualizerView.creative.lyricFontSize)
         }
-        if (mediaTab == 0) scheduleArtistCarousel() else stopArtistCarousel()
+        if (canRunMediaCarousel()) scheduleArtistCarousel() else stopArtistCarousel()
         refreshImageMotion()
     }
 
@@ -814,7 +816,7 @@ internal class PlayerPage(private val activity: MainActivity) {
         captionScroll.post { captionScroll.fullScroll(View.FOCUS_DOWN) }
     }
 
-    internal fun selectLyricsTab() = selectTab(2)
+    internal fun selectLyricsTab(remember: Boolean = true) = selectTab(2, remember)
 
     private fun overlayPillColor(): Int = Color.argb(224,
         Color.red(activity.palette.surface), Color.green(activity.palette.surface),
@@ -895,11 +897,15 @@ internal class PlayerPage(private val activity: MainActivity) {
     }
 
     private fun advanceArtwork(direction: Int) {
+        advanceMediaArtwork(direction)
+        stopArtistCarousel()
+        scheduleArtistCarousel()
+    }
+
+    private fun advanceMediaArtwork(direction: Int) {
         if (artworkQueue.isEmpty()) return
         artworkIndex = (artworkIndex + direction + artworkQueue.size) % artworkQueue.size
         showArtworkItem()
-        stopArtistCarousel()
-        scheduleArtistCarousel()
     }
 
     private fun showArtworkItem() {
@@ -908,10 +914,15 @@ internal class PlayerPage(private val activity: MainActivity) {
         ++artistLoadGeneration
         if (showArtist) {
             artistIndex = artistPaths.indexOf(path)
-            loadArtistBitmap(path) { bitmap -> setArtistBitmap(bitmap); refreshImageMotion() }
+            loadArtistBitmap(path) { bitmap ->
+                setArtistBitmap(bitmap)
+                if (!refreshedLyricsArtwork) activity.lyricsView.setArtwork(bitmap)
+                refreshImageMotion()
+            }
         }
-        albumFrame.visibility = if (mediaTab == 0 && !showArtist) View.VISIBLE else View.GONE
-        artistFrame.visibility = if (mediaTab == 0 && showArtist) View.VISIBLE else View.GONE
+        val showArtistOnTab = mediaTab == 0 && showArtist && !activity.isLive
+        albumFrame.visibility = if (mediaTab == 0 && !showArtistOnTab) View.VISIBLE else View.GONE
+        artistFrame.visibility = if (showArtistOnTab) View.VISIBLE else View.GONE
         artworkPosition.text = if (artworkQueue.isEmpty()) "1/1"
         else "${artworkIndex + 1}/${artworkQueue.size}"
         updateArtistFrameDescription()
@@ -961,8 +972,10 @@ internal class PlayerPage(private val activity: MainActivity) {
         if (mediaTab != 0) hideArtworkOverlay()
         if (live) artworkControls.visibility = View.INVISIBLE
         if (live || mediaTab != 2) hideLyricsOverlay()
-        albumFrame.visibility = if (mediaTab == 0 && !showArtist) View.VISIBLE else View.GONE
-        artistFrame.visibility = if (!live && mediaTab == 0 && showArtist) View.VISIBLE else View.GONE
+        val artworkTab = mediaTab == 0
+        val showArtistOnTab = artworkTab && showArtist && !live
+        albumFrame.visibility = if (artworkTab && !showArtistOnTab) View.VISIBLE else View.GONE
+        artistFrame.visibility = if (showArtistOnTab) View.VISIBLE else View.GONE
         visualHost.visibility = if (!live && mediaTab == 1) View.VISIBLE else View.GONE
         lyricsHost.visibility = if (!live && mediaTab == 2) View.VISIBLE else View.GONE
         liveCaption.visibility = if (live && mediaTab == 0) View.VISIBLE else View.GONE
@@ -1140,6 +1153,7 @@ internal class PlayerPage(private val activity: MainActivity) {
         }
         val currentAlbumKey = activity.currentItem?.let { "${it.id}:${activity.musicStore.coverFor(it)}" } ?: ""
         val albumChanged = currentAlbumKey != albumKey
+        refreshedLyricsArtwork = false
         if (currentAlbumKey != albumKey) {
             albumKey = currentAlbumKey
             val bitmap = activity.coverBytesForDataset()?.let {
@@ -1151,6 +1165,7 @@ internal class PlayerPage(private val activity: MainActivity) {
             ThemeUi.configurePlaybackSeekBar(activity.seek, activity.palette)
             ThemeUi.configurePlaybackSeekBar(seek, activity.palette)
             activity.lyricsView.setArtwork(bitmap)
+            refreshedLyricsArtwork = true
             albumPlaceholder.visibility = if (bitmap == null) View.VISIBLE else View.GONE
         }
         val artistName = activity.artistNameForImage(activity.currentItem)
@@ -1167,7 +1182,7 @@ internal class PlayerPage(private val activity: MainActivity) {
             stopArtistCarousel()
             scheduleArtistCarousel()
         }
-        if (canRunArtistCarousel()) scheduleArtistCarousel() else stopArtistCarousel()
+        if (canRunMediaCarousel()) scheduleArtistCarousel() else stopArtistCarousel()
         refreshImageMotion()
     }
 
@@ -1203,8 +1218,9 @@ internal class PlayerPage(private val activity: MainActivity) {
     internal fun containsLyrics(view: View): Boolean = view.parent === lyricsHost
     internal fun containsVisualizer(view: View): Boolean = view.parent === visualHost
 
-    private fun canRunArtistCarousel(): Boolean =
-        !activity.isLive && root.visibility == View.VISIBLE && mediaTab == 0 && activity.pageActive && artworkQueue.size > 1
+    private fun canRunMediaCarousel(): Boolean =
+        !activity.isLive && root.visibility == View.VISIBLE &&
+            (mediaTab == 0 || mediaTab == 2) && activity.pageActive && artworkQueue.size > 1
 
     private fun updateArtistFrameDescription() {
         val title = activity.t("artist.image.title")
@@ -1213,7 +1229,7 @@ internal class PlayerPage(private val activity: MainActivity) {
     }
 
     private fun scheduleArtistCarousel() {
-        if (!canRunArtistCarousel() || artistCarouselScheduled) return
+        if (!canRunMediaCarousel() || artistCarouselScheduled) return
         artistCarouselScheduled = true
         activity.main.postDelayed(artistCarouselTick, ARTIST_CAROUSEL_INTERVAL_MS)
     }

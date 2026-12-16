@@ -17,17 +17,19 @@ import java.security.MessageDigest
 
 class AppUpdateTest {
     private val digest = "a".repeat(64)
-    private fun release(url: String = "https://github.com/oh-jy/8dmusic-core/releases/download/v2.19.0/app-release-no-asr.apk", hash: String = "sha256:$digest") =
-        """{"tag_name":"mainv2-v2.19.0","body":"更新说明","assets":[{"name":"app-release-no-asr.apk","browser_download_url":"$url","digest":"$hash"}]}"""
+    private val assetUrl = "https://github.com/oh-jy/8dmusic-core/releases/download/mainv2-v2.19.0-261216101/app-release-no-asr.apk"
+    private fun release(tag: String = "mainv2-v2.19.0-261216101", url: String = assetUrl, hash: String = "sha256:$digest") =
+        """{"tag_name":"$tag","body":"更新说明","assets":[{"name":"app-release-no-asr.apk","browser_download_url":"$url","digest":"$hash"}]}"""
 
     @Test fun comparesNumericVersions() {
-        assertTrue(isNewerRelease("2.19.0", "2.9.9"))
-        assertFalse(isNewerRelease("2.18.7", "2.18.7"))
-        assertFalse(isNewerRelease("2.17.9", "2.18.0"))
+        assertTrue(isNewerRelease(parseAppRelease(release(), false), 261216100))
+        assertFalse(isNewerRelease(parseAppRelease(release(), false), 261216101))
+        assertFalse(isNewerRelease(parseAppRelease(release(), false), 261216102))
+        assertTrue(isNewerRelease(parseAppRelease(release(tag = "mainv2-v2.18.7-261216102"), false), 261216101))
     }
 
     @Test fun downloadFallbacksOnlyWrapTrustedGithubRelease() {
-        val url = "https://github.com/oh-jy/8dmusic-core/releases/download/v2.19.0/app-release-no-asr.apk"
+        val url = assetUrl
         assertEquals(listOf(url, "https://ghfast.top/$url", "https://gh-proxy.com/$url"), updateDownloadSources(url))
         assertFailsWith<IllegalArgumentException> { updateDownloadSources("https://github.com.evil.test/oh-jy/8dmusic-core/releases/download/x/a.apk") }
         assertFailsWith<IllegalArgumentException> { updateDownloadSources("https://github.com/oh-jy/8dmusic-core/releases/download/x/a.apk?token=x") }
@@ -36,10 +38,13 @@ class AppUpdateTest {
     @Test fun matchesVariantAndRequiresTrustedAsset() {
         val result = parseAppRelease(release(), false)
         assertEquals("2.19.0", result.version)
+        assertEquals(261216101L, result.versionCode)
         assertEquals(digest, result.sha256)
         assertNull(parseAppRelease(release(), true).apkUrl)
         assertFailsWith<IllegalArgumentException> { parseAppRelease(release(url = "https://example.com/app.apk"), false) }
         assertFailsWith<IllegalArgumentException> { parseAppRelease(release(hash = ""), false) }
+        assertFailsWith<IllegalArgumentException> { parseAppRelease(release(tag = "mainv2-v2.19.0"), false) }
+        assertFailsWith<IllegalStateException> { parseAppRelease(release(tag = "mainv2-v2.19.0-runtime"), false) }
     }
 
     @Test fun onlyStablePublishedReleasesAreAccepted() {
@@ -47,12 +52,12 @@ class AppUpdateTest {
             val unpublished = release().replace("\"body\":", "\"$flag\":true,\"body\":")
             assertFailsWith<IllegalArgumentException> { parseAppRelease(unpublished, false) }
         }
-        val beta = release().replace("\"tag_name\":\"mainv2-v2.19.0\"", "\"tag_name\":\"beta-latest\",\"name\":\"测试版 v2.19.0\",\"prerelease\":true")
+        val beta = release().replace("\"tag_name\":\"mainv2-v2.19.0-261216101\"", "\"tag_name\":\"beta-latest\",\"name\":\"测试版 v2.19.0\",\"prerelease\":true")
         assertFailsWith<IllegalArgumentException> { parseAppRelease(beta, false) }
     }
 
     @Test fun releaseAssetDigestsAreParsed() {
-        val json = """{"tag_name":"mainv2-v2.19.0","assets":[{"name":"all-platforms-provider.jar","browser_download_url":"https://github.com/oh-jy/8dmusic-core/releases/download/v2.19.0/all-platforms-provider.jar","digest":"sha256:$digest"},{"name":"all-fm-base64.txt","browser_download_url":"https://github.com/oh-jy/8dmusic-core/releases/download/v2.19.0/all-fm-base64.txt","digest":"sha256:${"b".repeat(64)}"}]}"""
+        val json = """{"tag_name":"mainv2-v2.19.0-261216101","assets":[{"name":"all-platforms-provider.jar","browser_download_url":"https://github.com/oh-jy/8dmusic-core/releases/download/mainv2-v2.19.0-261216101/all-platforms-provider.jar","digest":"sha256:$digest"},{"name":"all-fm-base64.txt","browser_download_url":"https://github.com/oh-jy/8dmusic-core/releases/download/mainv2-v2.19.0-261216101/all-fm-base64.txt","digest":"sha256:${"b".repeat(64)}"}]}"""
         val assets = parseReleaseAssets(json)
         assertEquals(2, assets.size)
         assertEquals("all-platforms-provider.jar", assets[0].name)
@@ -70,7 +75,7 @@ class AppUpdateTest {
                 releaseModelAsset(json.replace("github.com/", "evil.test/"), name)
             }
             assertFailsWith<IllegalArgumentException> {
-                releaseModelAsset(json.replace("/v2.19.0/$name", "/v2.19.0/other.zip"), name)
+                releaseModelAsset(json.replace("/mainv2-v2.19.0-261216101/$name", "/mainv2-v2.19.0-261216101/other.zip"), name)
             }
             assertFailsWith<IllegalArgumentException> {
                 releaseModelAsset(json.replace("\"body\":", "\"draft\":true,\"body\":"), name)

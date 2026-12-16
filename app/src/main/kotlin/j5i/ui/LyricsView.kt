@@ -23,6 +23,8 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.graphics.ColorUtils
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import j5i.spatial8d.audio.LyricsResult
 import kotlin.math.abs
 
@@ -66,6 +68,20 @@ class LyricsView(context: Context) : FrameLayout(context) {
             resetPreview()
             applyColors()
         }
+    var backgroundAlpha = 100
+        set(value) { field = value.coerceIn(10, 100); applyColors(); secondary?.backgroundAlpha = value }
+    var backgroundBlur = 28f
+        set(value) { field = value.coerceIn(0f, 28f); applyColors(); secondary?.backgroundBlur = value }
+    var topSafe = 0
+        set(value) { field = value; applySafePadding(); secondary?.topSafe = value }
+    var bottomSafe = 0
+        set(value) { field = value; applySafePadding(); secondary?.bottomSafe = value }
+    var safeTop = 0
+        set(value) { field = value; applySafePadding(); secondary?.safeTop = value }
+    var safeBottom = 0
+        set(value) { field = value; applySafePadding(); secondary?.safeBottom = value }
+    var enforceSafeArea = false
+        set(value) { field = value; applySafePadding(); secondary?.enforceSafeArea = value }
     var seekEnabled = true
         set(value) {
             field = value
@@ -76,18 +92,16 @@ class LyricsView(context: Context) : FrameLayout(context) {
     private val palette get() = ThemeUi.palette(dark)
     private val artwork = ImageView(context).apply {
         scaleType = ImageView.ScaleType.CENTER_CROP
-        alpha = .65f
-        if (android.os.Build.VERSION.SDK_INT >= 31)
-            setRenderEffect(RenderEffect.createBlurEffect(28f, 28f, Shader.TileMode.CLAMP))
     }
     private val glass = object : android.view.View(context) {
         private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
         override fun onDraw(canvas: Canvas) {
             val p = palette
+            val alpha = (255L * backgroundAlpha / 100L).toInt()
             fillPaint.shader = LinearGradient(0f, 0f, 0f, height.toFloat(),
-                intArrayOf(ColorUtils.setAlphaComponent(p.surface, 132),
-                    ColorUtils.setAlphaComponent(p.surface, 60),
-                    ColorUtils.setAlphaComponent(p.surface, 112)),
+                intArrayOf(ColorUtils.setAlphaComponent(p.surface, (132L * alpha / 255L).toInt()),
+                    ColorUtils.setAlphaComponent(p.surface, (60L * alpha / 255L).toInt()),
+                    ColorUtils.setAlphaComponent(p.surface, (112L * alpha / 255L).toInt())),
                 floatArrayOf(0f, .48f, 1f), Shader.TileMode.CLAMP)
             canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), fillPaint)
             fillPaint.shader = null
@@ -108,7 +122,18 @@ class LyricsView(context: Context) : FrameLayout(context) {
 
     fun setArtwork(bitmap: Bitmap?) {
         artwork.setImageBitmap(bitmap)
+        applyArtworkEffects()
         secondary?.setArtwork(bitmap)
+    }
+
+    private fun applyArtworkEffects() {
+        artwork.alpha = backgroundAlpha / 100f
+        if (android.os.Build.VERSION.SDK_INT >= 31) {
+            artwork.setRenderEffect(if (backgroundBlur > 0f)
+                RenderEffect.createBlurEffect(backgroundBlur, backgroundBlur, Shader.TileMode.CLAMP)
+            else null)
+        }
+        glass.invalidate()
     }
 
     fun applyVisualStyle(lines: Int, effect: Int, fontSize: Int) {
@@ -234,6 +259,14 @@ class LyricsView(context: Context) : FrameLayout(context) {
 
     init {
         contentDescription = t("lyrics.gestures")
+        ViewCompat.setOnApplyWindowInsetsListener(scroller) { _, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            if (!enforceSafeArea) {
+                if (topSafe == 0) topSafe = bars.top
+                if (bottomSafe == 0) bottomSafe = bars.bottom
+            }
+            insets
+        }
         addView(artwork, LayoutParams(-1, -1))
         addView(glass, LayoutParams(-1, -1))
         addView(scroller, LayoutParams(-1, -1))
@@ -310,6 +343,13 @@ class LyricsView(context: Context) : FrameLayout(context) {
         other.visualClock = visualClock
         other.transparentBackground = transparentBackground
         other.fullScreen = fullScreen
+        other.safeTop = safeTop
+        other.safeBottom = safeBottom
+        other.enforceSafeArea = enforceSafeArea
+        other.backgroundAlpha = backgroundAlpha
+        other.backgroundBlur = backgroundBlur
+        other.topSafe = topSafe
+        other.bottomSafe = bottomSafe
         other.seekEnabled = seekEnabled
         other.applyVisualStyle(lyricLines, lyricEffect, lyricFontSize)
         other.setArtwork(artwork.drawable?.let { (it as? android.graphics.drawable.BitmapDrawable)?.bitmap })
@@ -482,6 +522,7 @@ class LyricsView(context: Context) : FrameLayout(context) {
     private fun applyColors() {
         val p = palette
         setBackgroundColor(if (transparentBackground) Color.TRANSPARENT else p.surface)
+        applyArtworkEffects()
         glass.invalidate()
         timeLabel.background = null
         timeLabel.setPadding(dp(16f), 0, dp(16f), 0)
@@ -544,10 +585,22 @@ class LyricsView(context: Context) : FrameLayout(context) {
     }
 
     private fun updatePadding() {
-        val compact = rows.isEmpty()
-        val topPadding = if (compact) dp(8f) else ((height - rows.first().height) / 2).coerceAtLeast(0)
-        val bottomPadding = if (compact) dp(8f) else dp(24f)
-        content.setPadding(0, topPadding, 0, bottomPadding)
+        val topInset = topSafe + safeTop
+        val bottomInset = bottomSafe + safeBottom
+        if (enforceSafeArea) {
+            scroller.setPadding(dp(16f), topInset, dp(16f), bottomInset)
+            scroller.clipToPadding = true
+            content.setPadding(0, 0, 0, 0)
+            return
+        }
+        content.setPadding(0, dp(8f), 0, dp(8f))
+        scroller.setPadding(dp(16f), 0, dp(16f), 0)
+        scroller.clipToPadding = false
+    }
+
+    private fun applySafePadding() {
+        updatePadding()
+        secondary?.applySafePadding()
     }
 
     private fun scrollToLine(index: Int, animated: Boolean = true) {

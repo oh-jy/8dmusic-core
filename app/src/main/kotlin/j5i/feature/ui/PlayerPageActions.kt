@@ -20,14 +20,14 @@ import j5i.spatial8d.audio.PlaybackService
 import j5i.spatial8d.data.MusicItem
 import j5i.spatial8d.ui.ThemeUi
 
-internal fun MainActivity.openPlayerPage(tab: Int? = null) {
+internal fun MainActivity.openPlayerPage(tab: Int? = null, restoreTab: Boolean = true) {
     val player = playerPage?.root ?: return
     setPageSwipeEnabled(false)
     player.bringToFront()
     player.visibility = android.view.View.VISIBLE
     updatePlayerSystemBars()
     androidx.core.view.ViewCompat.requestApplyInsets(player)
-    if (tab == 2 || tab == 3) playerPage?.selectLyricsTab()
+    if (tab == 2 || tab == 3) playerPage?.selectLyricsTab(remember = !restoreTab)
     playerPage?.refresh()
     playerPage?.onPageShown()
 }
@@ -458,15 +458,25 @@ internal fun MainActivity.showLyricsAppearance() {
     lateinit var linesButton: android.widget.Button
     lateinit var sizeButton: android.widget.Button
     lateinit var effectButton: android.widget.Button
+    lateinit var backgroundAlphaLabel: android.widget.TextView
+    lateinit var backgroundBlurLabel: android.widget.TextView
     fun paintLabels() {
         val creative = visualizerView.creative
         linesButton.text = "${t("visual.lyrics.lines")}：${t(lyricLineOptions.first { it.second == detailLyricLines() }.first)}"
         sizeButton.text = "${t("visual.lyrics.font_size")}：${creative.lyricFontSize}%"
         effectButton.text = "${t("visual.lyrics.effect")}：${t(lyricEffectKeys[creative.lyricEffect.coerceIn(0, lyricEffectKeys.lastIndex)])}"
+        backgroundAlphaLabel.text = "${t("lyrics.background.opacity")}：${creative.lyricBackgroundAlpha}%"
+        backgroundBlurLabel.text = "${t("lyrics.background.blur")}：${creative.lyricBackgroundBlur}"
     }
-    fun applyStyle(updated: j5i.spatial8d.ui.VisualCreative) {
+    fun applyStyle(source: j5i.spatial8d.ui.VisualCreative) {
+        val updated = source.copy(
+            lyricBackgroundAlpha = source.lyricBackgroundAlpha.coerceIn(10, 100),
+            lyricBackgroundBlur = source.lyricBackgroundBlur.coerceIn(0, 28)
+        )
         visualizerView.setCreative(updated)
         lyricsView.applyVisualStyle(detailLyricLines(), updated.lyricEffect, updated.lyricFontSize)
+        lyricsView.backgroundAlpha = updated.lyricBackgroundAlpha
+        lyricsView.backgroundBlur = updated.lyricBackgroundBlur.toFloat()
         paintLabels()
         refreshPlayback()
     }
@@ -502,6 +512,37 @@ internal fun MainActivity.showLyricsAppearance() {
             }
         }
         addView(effectButton, LinearLayout.LayoutParams(-1, -2))
+        val creative = visualizerView.creative
+        backgroundAlphaLabel = ThemeUi.text(this@showLyricsAppearance,
+            "${t("lyrics.background.opacity")}：${creative.lyricBackgroundAlpha}%", 13f, palette)
+        addView(backgroundAlphaLabel, LinearLayout.LayoutParams(-1, -2))
+        addView(SeekBar(this@showLyricsAppearance).apply {
+            max = 90
+            progress = creative.lyricBackgroundAlpha - 10
+            ThemeUi.configureSeekBar(this, palette)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(bar: SeekBar?, amount: Int, fromUser: Boolean) {
+                    if (fromUser) applyStyle(visualizerView.creative.copy(lyricBackgroundAlpha = amount + 10))
+                }
+                override fun onStartTrackingTouch(bar: SeekBar?) = Unit
+                override fun onStopTrackingTouch(bar: SeekBar?) = Unit
+            })
+        }, LinearLayout.LayoutParams(-1, -2))
+        backgroundBlurLabel = ThemeUi.text(this@showLyricsAppearance,
+            "${t("lyrics.background.blur")}：${creative.lyricBackgroundBlur}", 13f, palette)
+        addView(backgroundBlurLabel, LinearLayout.LayoutParams(-1, -2))
+        addView(SeekBar(this@showLyricsAppearance).apply {
+            max = 28
+            progress = creative.lyricBackgroundBlur
+            ThemeUi.configureSeekBar(this, palette)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(bar: SeekBar?, amount: Int, fromUser: Boolean) {
+                    if (fromUser) applyStyle(visualizerView.creative.copy(lyricBackgroundBlur = amount))
+                }
+                override fun onStartTrackingTouch(bar: SeekBar?) = Unit
+                override fun onStopTrackingTouch(bar: SeekBar?) = Unit
+            })
+        }, LinearLayout.LayoutParams(-1, -2))
         addView(ThemeUi.button(this@showLyricsAppearance, palette,
             t("creative.config"), ThemeUi.ROLE_TEXT) {
             dialog.dismiss()

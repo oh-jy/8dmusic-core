@@ -438,7 +438,7 @@ internal fun MainActivity.curveCard(): LinearLayout {
                     1 -> true to SPATIAL_CURVE_MODE
                     2 -> true to 4
                     3 -> true to 1
-                    else -> true to SPATIAL_AVATAR_MODE
+                    else -> true to 4
                 })
                 onExpand = { showVisualizerSheet() }
                 onChooseEffect = { showVisualEffectPicker() }

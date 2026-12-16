@@ -2,7 +2,7 @@
 
 稳定版从 `https://api.github.com/repos/oh-jy/8dmusic-core/releases/latest` 读取 GitHub Latest Release，发布时须将对应 Release 标记为 Latest，而不是仅创建标签。测试版从 `https://api.github.com/repos/oh-jy/8dmusic-core/releases/tags/beta-latest` 读取固定标签的预发布 Release；更新测试版时维护该 Release 和资产，标题以 `v主版本.次版本.修订号` 结尾，例如 `测试版 v2.19.0`，并保持预发布状态，不替换稳定版 Latest。
 
-- 标签以 `v主版本.次版本.修订号` 结尾，例如 `mainv2-v2.19.0`；版本号须与 APK 的 `versionName` 一致。
+- 标签以 `v主版本.次版本.修订号-<versionCode>` 结尾，例如 `mainv2-v2.19.0-261216101`；`versionName` 仅用于展示，`versionCode` 用于新旧判断。
 - Release 正文填写本次更新说明，应用原样展示。
 - 主包统一使用 `app-release-no-asr.apk` 兼容现有更新协议。分离与 ASR 推理运行时通过 Release 独立附件 `inference-runtime.zip` 下载或本地导入，模型通过 `separation-model.zip`、`separation-model-fast.zip`、`asr-model.zip` 分发，启用状态在应用内管理。
 - GitHub 资产须提供 `sha256:` 摘要；应用下载后校验摘要，交由系统安装器校验包名、版本代码和签名。升级 APK 必须使用与已安装版本相同的签名，且 `versionCode` 更大。

@@ -135,7 +135,7 @@ internal fun MainActivity.buildMiniPlayerBar(): LinearLayout {
         setHorizontallyScrolling(true)
         setPadding(0, 0, 0, 0)
         isSelected = true
-        setOnClickListener { if (isLive) openPlayerPage() else openLyricsTab() }
+        setOnClickListener { openPlayerPage(restoreTab = true) }
     }
     subtitleRow.addView(statusTxt, LinearLayout.LayoutParams(
         0, lineHeight, 1f

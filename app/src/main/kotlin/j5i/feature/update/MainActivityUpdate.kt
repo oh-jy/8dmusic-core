@@ -42,7 +42,14 @@ private fun clientForWifi(wifi: Network): OkHttpClient = updateClient.newBuilder
         override fun lookup(hostname: String) = wifi.getAllByName(hostname).toList()
     }).build()
 
-internal data class AppRelease(val version: String, val notes: String, val apkUrl: String?, val sha256: String?)
+internal data class AppRelease(
+    val version: String,
+    val versionCode: Long,
+    val notes: String,
+    val apkUrl: String?,
+    val sha256: String?,
+    val json: String,
+)
 
 internal data class ReleaseAsset(val name: String, val url: String, val sha256: String?)
 
@@ -146,10 +153,14 @@ internal fun downloadReleaseModel(context: Context, assetName: String, active: (
 
 internal fun parseAppRelease(json: String, withAsr: Boolean): AppRelease {
     val release = JSONObject(json)
-    val versionPattern = Regex("(?:^|[^0-9])(\\d+\\.\\d+\\.\\d+)$")
+    val versionPattern = Regex("(?:^|[^0-9])(\\d+\\.\\d+\\.\\d+)(?:[-+](\\d+))?$")
     val tag = release.getString("tag_name")
     require(!release.optBoolean("prerelease") && !release.optBoolean("draft")) { "update.error.release_type" }
-    val version = versionPattern.find(tag)?.groupValues?.get(1) ?: error("update.error.release_version")
+    val versionMatch = versionPattern.find(tag) ?: error("update.error.release_version")
+    val version = versionMatch.groupValues[1]
+    val versionCode = requireNotNull(
+        versionMatch.groupValues[2].takeIf { it.isNotBlank() }?.toLongOrNull()
+    ) { "update.error.release_version_code" }
     val assetName = if (withAsr) "app-release-asr.apk" else "app-release-no-asr.apk"
     val assets = release.getJSONArray("assets")
     for (index in 0 until assets.length()) {
@@ -159,24 +170,22 @@ internal fun parseAppRelease(json: String, withAsr: Boolean): AppRelease {
         updateDownloadSources(url)
         val digest = asset.optString("digest").removePrefix("sha256:")
         require(digest.matches(Regex("[a-fA-F0-9]{64}"))) { "update.error.hash" }
-        return AppRelease(version, release.optString("body"), url, digest.lowercase())
+        return AppRelease(version, versionCode, release.optString("body"), url, digest.lowercase(), json)
     }
-    return AppRelease(version, release.optString("body"), null, null)
+    return AppRelease(version, versionCode, release.optString("body"), null, null, json)
 }
 
-internal fun isNewerRelease(latest: String, current: String): Boolean {
-    val pattern = Regex("^(\\d+)\\.(\\d+)\\.(\\d+)$")
-    val left = pattern.matchEntire(latest) ?: error("update.error.latest_version")
-    val right = pattern.matchEntire(current) ?: error("update.error.current_version")
-    for (index in 1..3) {
-        val comparison = left.groupValues[index].toLong().compareTo(right.groupValues[index].toLong())
-        if (comparison != 0) return comparison > 0
-    }
-    return false
-}
+internal fun isNewerRelease(latest: AppRelease, currentVersionCode: Long): Boolean =
+    latest.versionCode > currentVersionCode
 
-internal fun MainActivity.hasAvailableUpdate(): Boolean = preferences.getString(UPDATE_LATEST_VERSION, null)
-    ?.let { runCatching { isNewerRelease(it, BuildConfig.VERSION_NAME) }.getOrDefault(false) } == true
+internal fun MainActivity.hasAvailableUpdate(): Boolean {
+    val cached = preferences.getString(UPDATE_LATEST_VERSION, null) ?: return false
+    val currentVersionCode = runCatching {
+        packageManager.getPackageInfo(packageName, 0).longVersionCode
+    }.getOrNull() ?: return false
+    return runCatching { isNewerRelease(parseAppRelease(cached, false), currentVersionCode) }
+        .getOrDefault(false)
+}
 
 internal fun MainActivity.showUpdateManager() = checkAppUpdate()
 
@@ -258,7 +267,8 @@ internal fun MainActivity.checkAppUpdate(automatic: Boolean = false) {
         val result = runCatching {
             val client = if (wifi == null) updateClient else clientForWifi(wifi)
             client.newCall(Request.Builder().url(UPDATE_URL).header("Accept", "application/vnd.github+json")
-                .header("User-Agent", "8dmusic-android").build()).execute().use { response ->
+                .header("User-Agent", "8dmusic-android")
+                .header("X-GitHub-Api-Version", "2022-11-28").build()).execute().use { response ->
                 check(response.isSuccessful) { t("update.github").format(response.code) }
                 val release = parseAppRelease(response.body?.string() ?: error(t("update.empty")), false)
                 val file = if (release.sha256 != null) updateCacheFile(release) else null
@@ -270,8 +280,9 @@ internal fun MainActivity.checkAppUpdate(automatic: Boolean = false) {
             if (isFinishing || isDestroyed || (automatic && !pageActive) || (!automatic && dialog?.isShowing != true)) return@runOnUiThread
             result.fold(onSuccess = { (release, cached) ->
                 dialog?.dismiss()
-                preferences.edit().putString(UPDATE_LATEST_VERSION, release.version).apply()
-                val newer = runCatching { isNewerRelease(release.version, BuildConfig.VERSION_NAME) }
+                preferences.edit().putString(UPDATE_LATEST_VERSION, release.json).apply()
+                val currentVersionCode = packageManager.getPackageInfo(packageName, 0).longVersionCode
+                val newer = runCatching { isNewerRelease(release, currentVersionCode) }
                 val currentWifi = activeWifi()
                 if (newer.isFailure) {
                     if (!automatic) showUpdateMessage(t("update.check_failed"), newer.exceptionOrNull()?.let { updateError(it, t("update.version.invalid")) } ?: t("update.version.invalid"))

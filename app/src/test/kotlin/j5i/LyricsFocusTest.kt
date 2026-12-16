@@ -39,4 +39,11 @@ class LyricsFocusTest {
             assertEquals(mode, VisualCreative.decode(VisualCreative(lyricLines = mode).encode()).lyricLines)
         }
     }
+
+    @Test fun lyricBackgroundSettingsRoundTrip() {
+        val original = VisualCreative(lyricBackgroundAlpha = 40, lyricBackgroundBlur = 8)
+        val decoded = VisualCreative.decode(original.encode())
+        assertEquals(40, decoded.lyricBackgroundAlpha)
+        assertEquals(8, decoded.lyricBackgroundBlur)
+    }
 }
