@@ -7,6 +7,9 @@ import java.util.Calendar
 import java.util.Locale
 import java.util.TimeZone
 
+/** 不足 10 秒的试听不进入最近播放和统计。 */
+const val MIN_PLAYBACK_HISTORY_SECONDS = 10
+
 /** 单次完整听歌会话：切歌、暂停超时或播放完成时落一条。 */
 data class PlaybackHistoryEntry(
     val trackKey: String,
@@ -47,17 +50,30 @@ internal object HistoryTime {
 class PlaybackHistoryStore(private val preferences: SharedPreferences) {
 
     fun record(entry: PlaybackHistoryEntry) {
-        if (entry.listenedSeconds <= 0 || entry.trackKey.isBlank()) return
+        if (entry.listenedSeconds < MIN_PLAYBACK_HISTORY_SECONDS || entry.trackKey.isBlank()) return
         val entries = readAll().toMutableList()
         entries.removeAll { it.trackKey == entry.trackKey && it.playedAt == entry.playedAt }
         entries.add(entry)
         write(entries.filterRecent().trim())
     }
 
-    fun entries(): List<PlaybackHistoryEntry> = readAll().sortedByDescending { it.playedAt }
+    fun entries(): List<PlaybackHistoryEntry> = readAll()
+        .filter { it.listenedSeconds >= MIN_PLAYBACK_HISTORY_SECONDS }
+        .sortedByDescending { it.playedAt }
 
     fun clear() {
         preferences.edit().remove(KEY).apply()
+    }
+
+    fun remove(entry: PlaybackHistoryEntry) = removeEntries(setOf(historyId(entry)))
+
+    fun remove(entries: Collection<PlaybackHistoryEntry>) =
+        removeEntries(entries.map(::historyId).toSet())
+
+    private fun removeEntries(ids: Set<String>) {
+        if (ids.isEmpty()) return
+        val kept = readAll().filterNot { historyId(it) in ids }
+        write(kept)
     }
 
     fun clearOlderThan(cutoffMillis: Long) {
@@ -115,3 +131,6 @@ class PlaybackHistoryStore(private val preferences: SharedPreferences) {
         private const val MAX_ENTRIES = 5000
     }
 }
+
+/** 同一时刻同一首歌只对应一条历史，作为删除的稳定标识。 */
+internal fun historyId(entry: PlaybackHistoryEntry): String = "${entry.playedAt}|${entry.trackKey}"

@@ -1,8 +1,15 @@
 package j5i.spatial8d.feature.ui
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.AnimatorSet
+import android.animation.ObjectAnimator
 import android.content.Intent
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
+import android.view.animation.AccelerateInterpolator
+import android.view.animation.DecelerateInterpolator
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
@@ -16,32 +23,178 @@ import j5i.spatial8d.feature.source.openOnlineSearch
 import j5i.spatial8d.feature.source.showProviderManager
 import j5i.spatial8d.feature.source.showSourceSheet
 import j5i.spatial8d.feature.source.tryRadioSource
+import j5i.spatial8d.audio.Lyrics
 import j5i.spatial8d.audio.PlaybackService
 import j5i.spatial8d.data.MusicItem
 import j5i.spatial8d.ui.ThemeUi
 
 internal fun MainActivity.openPlayerPage(tab: Int? = null, restoreTab: Boolean = true) {
     val player = playerPage?.root ?: return
+    cancelPlayerPageTransition()
+    cancelHomeTransition()
+    playerPageClosing = false
+    val alreadyOpen = player.visibility == View.VISIBLE &&
+        player.alpha >= 0.999f && player.translationY == 0f &&
+        player.scaleX >= 0.999f && player.scaleY >= 0.999f
     setPageSwipeEnabled(false)
+    if (player.visibility != View.VISIBLE) {
+        player.alpha = 0f
+        player.translationY = ThemeUi.dp(this, 44f).toFloat()
+        player.scaleX = 0.965f
+        player.scaleY = 0.965f
+    }
     player.bringToFront()
-    player.visibility = android.view.View.VISIBLE
+    player.visibility = View.VISIBLE
     updatePlayerSystemBars()
     androidx.core.view.ViewCompat.requestApplyInsets(player)
     if (tab == 2 || tab == 3) playerPage?.selectLyricsTab(remember = !restoreTab)
     playerPage?.refresh()
     playerPage?.onPageShown()
+    if (!alreadyOpen) {
+        player.post {
+            if (player.visibility == View.VISIBLE && !playerPageClosing) {
+                startPlayerPageTransition(player, show = true)
+            }
+        }
+    }
 }
 
 internal fun MainActivity.closePlayerPage() {
+    val player = playerPage?.root
+    if (player == null || player.visibility != View.VISIBLE) {
+        finishClosePlayerPage()
+        return
+    }
+    if (playerPageClosing) return
+    cancelPlayerPageTransition()
+    playerPageClosing = true
+    startPlayerPageTransition(player, show = false) {
+        playerPageClosing = false
+        finishClosePlayerPage()
+    }
+}
+
+private fun MainActivity.finishClosePlayerPage() {
     playerPage?.stopImageMotion()
     playerPage?.stopArtistCarousel()
     playerPage?.hideOverlays()
     playerPage?.detachLyrics()
     detachVisualizer()
-    playerPage?.root?.visibility = android.view.View.GONE
+    playerPage?.root?.let { player ->
+        player.visibility = View.GONE
+        player.alpha = 1f
+        player.translationY = 0f
+        player.scaleX = 1f
+        player.scaleY = 1f
+    }
     updatePlayerSystemBars()
     setPageSwipeEnabled(true)
     homeQueuePanel?.scrollToCurrent()
+    animateHomeRestore()
+}
+
+private fun MainActivity.cancelPlayerPageTransition() {
+    playerPageTransition?.cancel()
+    playerPageTransition = null
+}
+
+private fun MainActivity.startPlayerPageTransition(
+    player: View,
+    show: Boolean,
+    onFinished: (() -> Unit)? = null
+) {
+    cancelPlayerPageTransition()
+    val parent = player.parent as? View
+    val playerWidth = player.width.takeIf { it > 0 } ?: parent?.width ?: 1
+    val playerHeight = player.height.takeIf { it > 0 } ?: parent?.height ?: 1
+    player.pivotX = playerWidth / 2f
+    player.pivotY = playerHeight.toFloat()
+    val home = runCatching { root }.getOrNull()
+    val bar = runCatching { playerBar }.getOrNull()
+    val offset = ThemeUi.dp(this, 44f).toFloat()
+    val animators = mutableListOf<Animator>()
+    if (show) {
+        animators += ObjectAnimator.ofFloat(player, View.ALPHA, player.alpha, 1f)
+        animators += ObjectAnimator.ofFloat(player, View.TRANSLATION_Y, player.translationY, 0f)
+        animators += ObjectAnimator.ofFloat(player, View.SCALE_X, player.scaleX, 1f)
+        animators += ObjectAnimator.ofFloat(player, View.SCALE_Y, player.scaleY, 1f)
+        home?.let { view ->
+            view.pivotX = view.width / 2f
+            view.pivotY = view.height / 2f
+            animators += ObjectAnimator.ofFloat(view, View.ALPHA, view.alpha, 0f)
+            animators += ObjectAnimator.ofFloat(view, View.SCALE_X, view.scaleX, 0.985f)
+            animators += ObjectAnimator.ofFloat(view, View.SCALE_Y, view.scaleY, 0.985f)
+        }
+        bar?.let { view ->
+            view.pivotX = view.width / 2f
+            view.pivotY = view.height / 2f
+            animators += ObjectAnimator.ofFloat(view, View.ALPHA, view.alpha, 0f)
+            animators += ObjectAnimator.ofFloat(view, View.TRANSLATION_Y, view.translationY, offset)
+            animators += ObjectAnimator.ofFloat(view, View.SCALE_X, view.scaleX, 0.97f)
+            animators += ObjectAnimator.ofFloat(view, View.SCALE_Y, view.scaleY, 0.97f)
+        }
+    } else {
+        animators += ObjectAnimator.ofFloat(player, View.ALPHA, player.alpha, 0f)
+        animators += ObjectAnimator.ofFloat(player, View.TRANSLATION_Y, player.translationY, offset)
+        animators += ObjectAnimator.ofFloat(player, View.SCALE_X, player.scaleX, 0.965f)
+        animators += ObjectAnimator.ofFloat(player, View.SCALE_Y, player.scaleY, 0.965f)
+    }
+    val set = AnimatorSet().apply {
+        playTogether(animators)
+        duration = if (show) 340L else 260L
+        interpolator = if (show) DecelerateInterpolator() else AccelerateInterpolator()
+    }
+    var cancelled = false
+    set.addListener(object : AnimatorListenerAdapter() {
+        override fun onAnimationCancel(animation: Animator) {
+            cancelled = true
+        }
+
+        override fun onAnimationEnd(animation: Animator) {
+            if (cancelled || playerPageTransition !== animation) return
+            playerPageTransition = null
+            onFinished?.invoke()
+        }
+    })
+    playerPageTransition = set
+    set.start()
+}
+
+private fun MainActivity.animateHomeRestore() {
+    cancelHomeTransition()
+    val home = runCatching { root }.getOrNull()
+    val bar = runCatching { playerBar }.getOrNull()
+    val animators = mutableListOf<Animator>()
+    home?.let { view ->
+        animators += ObjectAnimator.ofFloat(view, View.ALPHA, view.alpha, 1f)
+        animators += ObjectAnimator.ofFloat(view, View.SCALE_X, view.scaleX, 1f)
+        animators += ObjectAnimator.ofFloat(view, View.SCALE_Y, view.scaleY, 1f)
+    }
+    bar?.let { view ->
+        animators += ObjectAnimator.ofFloat(view, View.ALPHA, view.alpha, 1f)
+        animators += ObjectAnimator.ofFloat(view, View.TRANSLATION_Y, view.translationY, 0f)
+        animators += ObjectAnimator.ofFloat(view, View.SCALE_X, view.scaleX, 1f)
+        animators += ObjectAnimator.ofFloat(view, View.SCALE_Y, view.scaleY, 1f)
+    }
+    if (animators.isEmpty()) return
+    val set = AnimatorSet().apply {
+        playTogether(animators)
+        duration = 220L
+        interpolator = DecelerateInterpolator()
+        addListener(object : AnimatorListenerAdapter() {
+            override fun onAnimationEnd(animation: Animator) {
+                if (homeTransition === animation) homeTransition = null
+            }
+        })
+    }
+    homeTransition = set
+    set.start()
+}
+
+private fun MainActivity.cancelHomeTransition() {
+    val animator = homeTransition
+    homeTransition = null
+    animator?.cancel()
 }
 
 /** FM 模式下从播放详情页回到 FM 独立列表页，不依赖来源解锁状态，避免点击无反应。 */
@@ -157,6 +310,7 @@ internal fun MainActivity.showLyricsSearch() {
         it == "未知专辑" || it.startsWith("plugin:") || it.startsWith("provider:")
     }.orEmpty())
     online("playlist.search_same_mv", title, true)
+    actions += t("score.title") to { showSheetMusicSearch(Lyrics.searchTitle(item.name, item.artist)) }
     actions += t("player.search.custom") to {
         lateinit var query: android.widget.EditText
         lateinit var dialog: android.app.Dialog
@@ -176,7 +330,7 @@ internal fun MainActivity.showLyricsSearch() {
         }
         dialog.show()
     }
-    pickOption(t("player.related_search"), actions.map { it.first }, -1) { actions[it].second() }
+    pickOption(t("player.related_search"), actions.map { it.first }, -1, twoColumns = true) { actions[it].second() }
 }
 
 internal fun MainActivity.showEqualizerPresetPicker() {

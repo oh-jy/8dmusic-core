@@ -15,10 +15,12 @@ import android.graphics.RadialGradient
 import android.graphics.Shader
 import android.text.TextUtils
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -321,6 +323,25 @@ object ThemeUi {
             index % 2 == 0 -> palette.surfaceAlt
             else -> palette.surface
         }, 8f)
+
+    /** 列表项按压缩放反馈；不消费触摸事件，保留原有点击与滚动行为。 */
+    fun pressFeedback(view: View, scale: Float = 0.985f) {
+        view.setOnTouchListener { target, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    target.animate().cancel()
+                    target.animate().scaleX(scale).scaleY(scale).setDuration(90)
+                        .setInterpolator(DecelerateInterpolator()).start()
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    target.animate().cancel()
+                    target.animate().scaleX(1f).scaleY(1f).setDuration(150)
+                        .setInterpolator(DecelerateInterpolator()).start()
+                }
+            }
+            false
+        }
+    }
 
     fun text(context: Context, value: String, sp: Float, p: Palette, bold: Boolean = false, role: String = ROLE_TEXT): TextView =
         TextView(context).apply {

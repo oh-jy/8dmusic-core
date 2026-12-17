@@ -56,6 +56,14 @@ class ProviderBrokerPolicyTest {
         }
     }
 
+    @Test fun allowsKuwoCharsetHeader() {
+        val request = ProviderBrokerPolicy.parse(
+            """{"method":"GET","url":"http://search.kuwo.cn/r.s","headers":{"User-Agent":"Mozilla/5.0","Referer":"https://www.kuwo.cn/","Accept":"application/json,text/plain,*/*","Accept-Charset":"utf-8"},"responseCharset":"utf-8"}""",
+            listOf("search.kuwo.cn", "www.kuwo.cn")
+        )
+        assertEquals("utf-8", request.headers["accept-charset"])
+    }
+
     @Test fun credentialsStayOnInitialHost() {
         kotlin.test.assertTrue(ProviderNetwork.forwardHeader("Cookie", "example.com", "EXAMPLE.com"))
         kotlin.test.assertFalse(ProviderNetwork.forwardHeader("Cookie", "example.com", "other.example.com"))

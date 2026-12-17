@@ -4,8 +4,6 @@ import android.annotation.SuppressLint
 import android.animation.ValueAnimator
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
-import android.animation.AnimatorSet
-import android.animation.ObjectAnimator
 import android.content.Context
 import android.graphics.Typeface
 import android.graphics.Canvas
@@ -13,13 +11,19 @@ import android.graphics.Paint
 import android.graphics.Color
 import android.graphics.Bitmap
 import android.graphics.LinearGradient
+import android.graphics.Outline
+import android.graphics.Path
+import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.RenderEffect
 import android.view.Gravity
 import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
+import android.view.View
 import android.view.ViewConfiguration
+import android.view.ViewOutlineProvider
 import android.view.animation.AccelerateDecelerateInterpolator
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -46,13 +50,10 @@ internal fun lyricEffectTiming(startMs: Long, endMs: Long?, positionMs: Long, re
 internal fun lyricRowVisible(index: Int, centerIndex: Int, mode: Int): Boolean =
     mode == 0 || abs(index - centerIndex.coerceAtLeast(0)) <= if (mode == 3) 1 else 0
 
-internal enum class LyricsImageTransition { FADE, SLIDE, ZOOM }
+internal enum class LyricsImageTransition { FADE, SLIDE, ZOOM, SCATTER, GATHER, IRIS, RIPPLE }
 
-internal fun nextLyricsImageTransition(): LyricsImageTransition = when (kotlin.random.Random.nextInt(3)) {
-    0 -> LyricsImageTransition.FADE
-    1 -> LyricsImageTransition.SLIDE
-    else -> LyricsImageTransition.ZOOM
-}
+internal fun nextLyricsImageTransition(): LyricsImageTransition =
+    LyricsImageTransition.entries[kotlin.random.Random.nextInt(LyricsImageTransition.entries.size)]
 
 /**
  * 可嵌入空间曲线同尺寸面板的歌词视图。进度单位是毫秒，主线程周期性调用 setPosition。
@@ -65,7 +66,12 @@ class LyricsView(context: Context) : FrameLayout(context) {
     var onExpand: (() -> Unit)? = null
 
     var dark = true
-        set(value) { field = value; applyColors(); secondary?.dark = value }
+        set(value) {
+            if (field == value) return
+            field = value
+            applyColors()
+            secondary?.dark = value
+        }
     var transparentBackground = false
         set(value) {
             if (field == value) return
@@ -75,16 +81,30 @@ class LyricsView(context: Context) : FrameLayout(context) {
         }
     var fullScreen = false
         set(value) {
+            if (field == value) return
             field = value
+            invalidateOutline()
             applyTextSize()
             secondary?.fullScreen = value
             resetPreview()
             applyColors()
         }
     var backgroundAlpha = 100
-        set(value) { field = value.coerceIn(0, 100); applyColors(); secondary?.backgroundAlpha = value }
+        set(value) {
+            val next = value.coerceIn(0, 100)
+            if (field == next) return
+            field = next
+            applyColors()
+            secondary?.backgroundAlpha = next
+        }
     var backgroundBlur = 28f
-        set(value) { field = value.coerceIn(0f, 28f); applyColors(); secondary?.backgroundBlur = value }
+        set(value) {
+            val next = value.coerceIn(0f, 28f)
+            if (field == next) return
+            field = next
+            applyColors()
+            secondary?.backgroundBlur = next
+        }
     var topSafe = 0
         set(value) { field = value; applySafePadding(); secondary?.topSafe = value }
     var bottomSafe = 0
@@ -106,11 +126,11 @@ class LyricsView(context: Context) : FrameLayout(context) {
     private val artwork = ImageView(context).apply {
         scaleType = ImageView.ScaleType.CENTER_CROP
     }
-    private val artworkNext = ImageView(context).apply {
-        scaleType = ImageView.ScaleType.CENTER_CROP
-        alpha = 0f
+    private val artworkTransitionView = ArtworkTransitionView(context).apply {
         visibility = INVISIBLE
     }
+    private var artworkTransitionAnimator: ValueAnimator? = null
+    private var pendingArtwork: Bitmap? = null
     private var artworkTransitionRunning = false
     private val glass = object : android.view.View(context) {
         private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -140,99 +160,79 @@ class LyricsView(context: Context) : FrameLayout(context) {
         }
 
     fun setArtwork(bitmap: Bitmap?) {
+        if (artworkTransitionAnimator != null) cancelArtworkTransition(commit = true)
         val previous = (artwork.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap
         if (previous?.sameAs(bitmap) == true) {
-            secondary?.artworkAlpha = backgroundAlpha / 100f
+            applyArtworkEffects()
+            secondary?.setArtwork(bitmap)
             return
         }
-        artworkNext.animate().cancel()
-        artwork.animate().cancel()
         artworkTransitionRunning = false
-        if (previous != null && bitmap != null && isAttachedToWindow && isShown) {
-            artworkNext.setImageBitmap(bitmap)
+        if (previous != null && bitmap != null && isAttachedToWindow && isShown && width > 0 && height > 0) {
             artworkTransitionRunning = true
-            transitionArtwork(artwork, artworkNext, nextLyricsImageTransition()) {
-                artwork.setImageBitmap(bitmap)
-                artwork.visibility = VISIBLE
-                artworkNext.setImageDrawable(null)
-                artworkNext.visibility = INVISIBLE
-                artworkTransitionRunning = false
-            }
+            pendingArtwork = bitmap
+            transitionArtwork(previous, bitmap, nextLyricsImageTransition())
         } else {
             artwork.setImageBitmap(bitmap)
-            artwork.alpha = backgroundAlpha / 100f
             artwork.visibility = VISIBLE
-            artworkNext.setImageDrawable(null)
-            artworkNext.alpha = 0f
-            artworkNext.visibility = INVISIBLE
+            artworkTransitionView.clear()
+            artwork.alpha = backgroundAlpha / 100f
         }
         applyArtworkEffects()
         secondary?.setArtwork(bitmap)
     }
 
-    internal var artworkAlpha: Float
-        get() = artwork.alpha
-        set(value) { artwork.alpha = value }
-
     private fun transitionArtwork(
-        outgoing: ImageView, incoming: ImageView, transition: LyricsImageTransition, onEnd: () -> Unit
+        from: Bitmap, to: Bitmap, transition: LyricsImageTransition
     ) {
-        incoming.alpha = 0f
-        incoming.scaleX = 1f
-        incoming.scaleY = 1f
-        incoming.translationX = 0f
-        incoming.visibility = VISIBLE
-        val duration = 420L
-        val interpolator = AccelerateDecelerateInterpolator()
-        val incomingAnimators = mutableListOf<Animator>(
-            ObjectAnimator.ofFloat(incoming, "alpha", 0f, backgroundAlpha / 100f)
-        )
-        val outgoingAnimators = mutableListOf<Animator>(
-            ObjectAnimator.ofFloat(outgoing, "alpha", backgroundAlpha / 100f, 0f)
-        )
-        when (transition) {
-            LyricsImageTransition.FADE -> Unit
-            LyricsImageTransition.SLIDE -> {
-                val distance = width.toFloat().coerceAtLeast(1f) * .18f
-                incomingAnimators += ObjectAnimator.ofFloat(incoming, "translationX", distance, 0f)
-                outgoingAnimators += ObjectAnimator.ofFloat(outgoing, "translationX", 0f, -distance)
-            }
-            LyricsImageTransition.ZOOM -> {
-                incomingAnimators += ObjectAnimator.ofFloat(incoming, "scaleX", 1.12f, 1f)
-                incomingAnimators += ObjectAnimator.ofFloat(incoming, "scaleY", 1.12f, 1f)
-                outgoingAnimators += ObjectAnimator.ofFloat(outgoing, "scaleX", 1f, 1.06f)
-                outgoingAnimators += ObjectAnimator.ofFloat(outgoing, "scaleY", 1f, 1.06f)
-            }
-        }
-        (incomingAnimators + outgoingAnimators).forEach {
-            it.duration = duration
-            it.interpolator = interpolator
-        }
-        AnimatorSet().apply {
-            playTogether(incomingAnimators + outgoingAnimators)
+        artwork.alpha = 0f
+        artworkTransitionView.start(from, to, transition, palette.accent)
+        applyArtworkEffects()
+        val animator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 520L
+            interpolator = AccelerateDecelerateInterpolator()
+            addUpdateListener { artworkTransitionView.progress = it.animatedValue as Float }
             addListener(object : AnimatorListenerAdapter() {
                 override fun onAnimationEnd(animation: Animator) {
-                    outgoing.alpha = backgroundAlpha / 100f
-                    outgoing.translationX = 0f
-                    outgoing.scaleX = 1f
-                    outgoing.scaleY = 1f
-                    onEnd()
+                    if (artworkTransitionAnimator !== animation) return
+                    artworkTransitionAnimator = null
+                    pendingArtwork = null
+                    artworkTransitionRunning = false
+                    artwork.setImageBitmap(to)
+                    artwork.alpha = backgroundAlpha / 100f
+                    artworkTransitionView.clear()
+                    applyArtworkEffects()
                 }
-                override fun onAnimationCancel(animation: Animator) = onEnd()
             })
-            start()
         }
+        artworkTransitionAnimator = animator
+        animator.start()
+    }
+
+    private fun cancelArtworkTransition(commit: Boolean) {
+        val animator = artworkTransitionAnimator
+        artworkTransitionAnimator = null
+        animator?.cancel()
+        val pending = pendingArtwork
+        pendingArtwork = null
+        artworkTransitionRunning = false
+        artworkTransitionView.clear()
+        if (commit && pending != null) artwork.setImageBitmap(pending)
+        artwork.alpha = backgroundAlpha / 100f
+        applyArtworkEffects()
     }
 
     private fun applyArtworkEffects() {
-        artwork.alpha = backgroundAlpha / 100f
-        if (artworkNext.visibility == VISIBLE && !artworkTransitionRunning) {
-            artworkNext.alpha = backgroundAlpha / 100f
-        }
+        val alpha = backgroundAlpha / 100f
+        if (!artworkTransitionRunning) artwork.alpha = alpha
+        artworkTransitionView.alpha = alpha
+        artworkTransitionView.accent = palette.accent
         if (android.os.Build.VERSION.SDK_INT >= 31) {
-            artwork.setRenderEffect(if (backgroundBlur > 0f)
+            val effect = if (backgroundBlur > 0f)
                 RenderEffect.createBlurEffect(backgroundBlur, backgroundBlur, Shader.TileMode.CLAMP)
-            else null)
+            else null
+            artwork.setRenderEffect(effect)
+            artworkTransitionView.setRenderEffect(effect)
         }
         glass.invalidate()
     }
@@ -360,6 +360,15 @@ class LyricsView(context: Context) : FrameLayout(context) {
 
     init {
         contentDescription = t("lyrics.gestures")
+        clipToOutline = true
+        outlineProvider = object : ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: Outline) {
+                val maxRadius = minOf(view.width, view.height) / 2f
+                val radius = if (fullScreen) 0f else
+                    minOf(ThemeUi.dp(view.context, ThemeUi.CARD_RADIUS).toFloat(), maxRadius)
+                outline.setRoundRect(0, 0, view.width, view.height, radius)
+            }
+        }
         ViewCompat.setOnApplyWindowInsetsListener(scroller) { _, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
             if (!enforceSafeArea) {
@@ -369,7 +378,7 @@ class LyricsView(context: Context) : FrameLayout(context) {
             insets
         }
         addView(artwork, LayoutParams(-1, -1))
-        addView(artworkNext, LayoutParams(-1, -1))
+        addView(artworkTransitionView, LayoutParams(-1, -1))
         addView(glass, LayoutParams(-1, -1))
         addView(scroller, LayoutParams(-1, -1))
         addView(timeLabel, LayoutParams(-2, dp(48f), Gravity.CENTER_VERTICAL or Gravity.END).apply {
@@ -438,6 +447,7 @@ class LyricsView(context: Context) : FrameLayout(context) {
         onManual = leftEdit
         setLyrics(left)
         val other = secondary ?: LyricsView(context).also {
+            it.clipToOutline = false
             secondary = it
             addView(it, LayoutParams(0, -1, Gravity.END))
         }
@@ -523,7 +533,7 @@ class LyricsView(context: Context) : FrameLayout(context) {
     }
 
     private fun updatePreview() {
-        val center = scroller.scrollY + scroller.height / 2
+        val center = scroller.scrollY + viewportHeight() / 2
         previewIndex = rows.indices.minByOrNull { index ->
             abs(rows[index].top + rows[index].height / 2 - center)
         } ?: -1
@@ -597,6 +607,7 @@ class LyricsView(context: Context) : FrameLayout(context) {
 
     override fun onDetachedFromWindow() {
         focusAnimator?.cancel()
+        if (artworkTransitionAnimator != null) cancelArtworkTransition(commit = true)
         touching = false
         resetPreview()
         super.onDetachedFromWindow()
@@ -689,15 +700,24 @@ class LyricsView(context: Context) : FrameLayout(context) {
     private fun updatePadding() {
         val topInset = topSafe + safeTop
         val bottomInset = bottomSafe + safeBottom
+        val horizontal = dp(16f)
         if (enforceSafeArea) {
-            scroller.setPadding(dp(16f), topInset, dp(16f), bottomInset)
-            scroller.clipToPadding = true
-            content.setPadding(0, 0, 0, 0)
-            return
+            if (scroller.paddingLeft != horizontal || scroller.paddingTop != topInset ||
+                scroller.paddingRight != horizontal || scroller.paddingBottom != bottomInset) {
+                scroller.setPadding(horizontal, topInset, horizontal, bottomInset)
+            }
+            if (!scroller.clipToPadding) scroller.clipToPadding = true
+        } else {
+            if (scroller.paddingLeft != horizontal || scroller.paddingTop != 0 ||
+                scroller.paddingRight != horizontal || scroller.paddingBottom != 0) {
+                scroller.setPadding(horizontal, 0, horizontal, 0)
+            }
+            if (scroller.clipToPadding) scroller.clipToPadding = false
         }
-        content.setPadding(0, dp(8f), 0, dp(8f))
-        scroller.setPadding(dp(16f), 0, dp(16f), 0)
-        scroller.clipToPadding = false
+        val half = (viewportHeight() / 2).coerceAtLeast(dp(8f))
+        if (content.paddingTop != half || content.paddingBottom != half) {
+            content.setPadding(0, half, 0, half)
+        }
     }
 
     private fun applySafePadding() {
@@ -705,15 +725,266 @@ class LyricsView(context: Context) : FrameLayout(context) {
         secondary?.applySafePadding()
     }
 
+    private fun viewportHeight(): Int =
+        (scroller.height - scroller.paddingTop - scroller.paddingBottom).coerceAtLeast(1)
+
     private fun scrollToLine(index: Int, animated: Boolean = true) {
-        val target = if (index < 0) 0 else rows.getOrNull(index)?.let {
-            (it.top + it.height / 2 - scroller.height / 2).coerceAtLeast(0)
-        } ?: 0
+        val viewport = viewportHeight()
+        val row = rows.getOrNull(index.coerceAtLeast(0))
+        val target = when {
+            row != null -> row.top + row.height / 2 - viewport / 2
+            content.childCount > 0 -> {
+                val child = content.getChildAt(0)
+                child.top + child.height / 2 - viewport / 2
+            }
+            else -> 0
+        }.coerceIn(0, (content.height - viewport).coerceAtLeast(0))
         if (abs(scroller.scrollY - target) < 2) return
         if (animated) scroller.smoothScrollTo(0, target) else scroller.scrollTo(0, target)
     }
 
     private fun dp(value: Float) = ThemeUi.dp(context, value)
+}
+
+private class ArtworkTransitionView(context: Context) : View(context) {
+    private var from: Bitmap? = null
+    private var to: Bitmap? = null
+    private var transition = LyricsImageTransition.FADE
+    private var currentProgress = 0f
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val clipPath = Path()
+    private val srcRect = Rect()
+    private val tileDst = RectF()
+    private val fullDst = RectF()
+    var accent: Int = Color.WHITE
+
+    var progress: Float
+        get() = currentProgress
+        set(value) {
+            currentProgress = value.coerceIn(0f, 1f)
+            invalidate()
+        }
+
+    fun start(from: Bitmap, to: Bitmap, transition: LyricsImageTransition, accent: Int) {
+        this.from = from
+        this.to = to
+        this.transition = transition
+        this.accent = accent
+        currentProgress = 0f
+        visibility = VISIBLE
+        invalidate()
+    }
+
+    fun clear() {
+        from = null
+        to = null
+        currentProgress = 0f
+        visibility = INVISIBLE
+        invalidate()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val old = from ?: return
+        val new = to ?: return
+        if (width <= 0 || height <= 0) return
+        val w = width.toFloat()
+        val h = height.toFloat()
+        val t = currentProgress
+        when (transition) {
+            LyricsImageTransition.FADE -> {
+                drawFull(canvas, old, 1f)
+                drawFull(canvas, new, t)
+            }
+            LyricsImageTransition.SLIDE -> {
+                val shift = w * 0.22f
+                drawFull(canvas, old, 1f)
+                drawFull(canvas, new, t, tx = shift * (1f - t))
+            }
+            LyricsImageTransition.ZOOM -> {
+                drawFull(canvas, old, 1f, scale = 1f + 0.04f * t)
+                drawFull(canvas, new, t, scale = 1.12f - 0.12f * t)
+            }
+            LyricsImageTransition.SCATTER -> drawScatter(canvas, old, new, t)
+            LyricsImageTransition.GATHER -> drawGather(canvas, old, new, t)
+            LyricsImageTransition.IRIS -> drawIris(canvas, old, new, t)
+            LyricsImageTransition.RIPPLE -> drawRipple(canvas, old, new, t)
+        }
+    }
+
+    private fun drawScatter(canvas: Canvas, old: Bitmap, new: Bitmap, t: Float) {
+        val cols = 8
+        val rows = 11
+        drawFull(canvas, new, 1f)
+        for (row in 0 until rows) {
+            for (col in 0 until cols) {
+                val jitter = jitter(col, row, 7)
+                val local = ((t - 0.10f * jitter) / (1f - 0.10f * jitter)).coerceIn(0f, 1f)
+                val cx = (col + 0.5f) / cols - 0.5f
+                val cy = (row + 0.5f) / rows - 0.5f
+                val distance = width * 0.28f * local * (0.65f + 0.7f * jitter(col, row, 13))
+                val dx = cx * 2f * distance + (jitter(col, row, 19) - 0.5f) * width * 0.05f * local
+                val dy = cy * 2f * distance + (jitter(col, row, 23) - 0.5f) * height * 0.05f * local
+                drawTile(canvas, old, col, row, cols, rows, dx, dy, 1f - smooth(local))
+            }
+        }
+    }
+
+    private fun drawGather(canvas: Canvas, old: Bitmap, new: Bitmap, t: Float) {
+        val cols = 8
+        val rows = 11
+        drawFull(canvas, old, 1f)
+        for (row in 0 until rows) {
+            for (col in 0 until cols) {
+                val jitter = jitter(col, row, 31)
+                val delay = 0.18f * jitter
+                val local = ((t - delay) / (1f - delay)).coerceIn(0f, 1f)
+                val eased = smooth(local)
+                val cx = (col + 0.5f) / cols - 0.5f
+                val cy = (row + 0.5f) / rows - 0.5f
+                val distance = width * 0.30f * (1f - eased) * (0.65f + 0.7f * jitter(col, row, 37))
+                val dx = cx * 2f * distance + (jitter(col, row, 41) - 0.5f) * width * 0.05f * (1f - eased)
+                val dy = cy * 2f * distance + (jitter(col, row, 43) - 0.5f) * height * 0.05f * (1f - eased)
+                drawTile(canvas, new, col, row, cols, rows, dx, dy, eased)
+            }
+        }
+    }
+
+    private fun drawIris(canvas: Canvas, old: Bitmap, new: Bitmap, t: Float) {
+        val cx = width / 2f
+        val cy = height / 2f
+        val maxRadius = kotlin.math.hypot(width / 2.0, height / 2.0).toFloat() + 2f
+        val eased = easeOutCubic(t)
+        drawFull(canvas, old, 1f)
+        clipPath.reset()
+        clipPath.addCircle(cx, cy, maxRadius * eased, Path.Direction.CW)
+        val save = canvas.save()
+        canvas.clipPath(clipPath)
+        drawFull(canvas, new, 1f)
+        canvas.restoreToCount(save)
+        if (eased < 0.999f) {
+            ringPaint.strokeWidth = 2.5f * resources.displayMetrics.density
+            ringPaint.color = ColorUtils.setAlphaComponent(accent, ((1f - eased) * 120f).toInt().coerceIn(0, 255))
+            canvas.drawCircle(cx, cy, maxRadius * eased, ringPaint)
+        }
+    }
+
+    private fun drawRipple(canvas: Canvas, old: Bitmap, new: Bitmap, t: Float) {
+        val cx = width / 2f
+        val cy = height / 2f
+        val maxRadius = kotlin.math.hypot(width / 2.0, height / 2.0).toFloat() + 2f
+        val eased = easeOutCubic(t)
+        drawFull(canvas, old, 1f)
+        clipPath.reset()
+        clipPath.addCircle(cx, cy, maxRadius * eased, Path.Direction.CW)
+        val save = canvas.save()
+        canvas.clipPath(clipPath)
+        drawFull(canvas, new, 1f)
+        canvas.restoreToCount(save)
+        val density = resources.displayMetrics.density
+        for (index in 0 until 3) {
+            val phase = t * 1.22f - index * 0.17f
+            if (phase <= 0f || phase >= 1f) continue
+            val radius = maxRadius * easeOutCubic(phase)
+            ringPaint.strokeWidth = (1.2f + 1.8f * (1f - phase)) * density
+            ringPaint.color = ColorUtils.setAlphaComponent(accent, ((1f - phase) * 110f).toInt().coerceIn(0, 255))
+            canvas.drawCircle(cx, cy, radius, ringPaint)
+        }
+    }
+
+    private fun drawFull(
+        canvas: Canvas,
+        bitmap: Bitmap,
+        alpha: Float,
+        tx: Float = 0f,
+        ty: Float = 0f,
+        scale: Float = 1f
+    ) {
+        if (alpha <= 0.001f) return
+        val dst = cropRect(bitmap, fullDst)
+        val save = canvas.save()
+        if (tx != 0f || ty != 0f || scale != 1f) {
+            canvas.translate(width / 2f + tx, height / 2f + ty)
+            canvas.scale(scale, scale)
+            canvas.translate(-width / 2f, -height / 2f)
+        }
+        paint.alpha = (alpha.coerceIn(0f, 1f) * 255f).toInt()
+        canvas.drawBitmap(bitmap, null, dst, paint)
+        canvas.restoreToCount(save)
+    }
+
+    private fun drawTile(
+        canvas: Canvas,
+        bitmap: Bitmap,
+        col: Int,
+        row: Int,
+        cols: Int,
+        rows: Int,
+        dx: Float,
+        dy: Float,
+        alpha: Float
+    ) {
+        if (alpha <= 0.001f) return
+        val vw = width.toFloat()
+        val vh = height.toFloat()
+        val bw = bitmap.width.toFloat().coerceAtLeast(1f)
+        val bh = bitmap.height.toFloat().coerceAtLeast(1f)
+        val scale = maxOf(vw / bw, vh / bh)
+        val dw = bw * scale
+        val dh = bh * scale
+        val left = (vw - dw) / 2f
+        val top = (vh - dh) / 2f
+        val overlap = 0.75f
+        val dstLeft = vw * col / cols - overlap
+        val dstTop = vh * row / rows - overlap
+        val dstRight = vw * (col + 1) / cols + overlap
+        val dstBottom = vh * (row + 1) / rows + overlap
+        val sx0 = ((dstLeft - left) / scale).coerceIn(0f, bw)
+        val sy0 = ((dstTop - top) / scale).coerceIn(0f, bh)
+        val sx1 = ((dstRight - left) / scale).coerceIn(0f, bw)
+        val sy1 = ((dstBottom - top) / scale).coerceIn(0f, bh)
+        if (sx1 <= sx0 || sy1 <= sy0) return
+        srcRect.set(
+            sx0.toInt(),
+            sy0.toInt(),
+            kotlin.math.ceil(sx1.toDouble()).toInt().coerceAtMost(bitmap.width),
+            kotlin.math.ceil(sy1.toDouble()).toInt().coerceAtMost(bitmap.height)
+        )
+        tileDst.set(dstLeft + dx, dstTop + dy, dstRight + dx, dstBottom + dy)
+        paint.alpha = (alpha.coerceIn(0f, 1f) * 255f).toInt()
+        canvas.drawBitmap(bitmap, srcRect, tileDst, paint)
+    }
+
+    private fun cropRect(bitmap: Bitmap, out: RectF): RectF {
+        val vw = width.toFloat().coerceAtLeast(1f)
+        val vh = height.toFloat().coerceAtLeast(1f)
+        val bw = bitmap.width.toFloat().coerceAtLeast(1f)
+        val bh = bitmap.height.toFloat().coerceAtLeast(1f)
+        val scale = maxOf(vw / bw, vh / bh)
+        val dw = bw * scale
+        val dh = bh * scale
+        val left = (vw - dw) / 2f
+        val top = (vh - dh) / 2f
+        out.set(left, top, left + dw, top + dh)
+        return out
+    }
+
+    private fun smooth(value: Float): Float {
+        val t = value.coerceIn(0f, 1f)
+        return t * t * (3f - 2f * t)
+    }
+
+    private fun easeOutCubic(value: Float): Float {
+        val t = 1f - value.coerceIn(0f, 1f)
+        return 1f - t * t * t
+    }
+
+    private fun jitter(col: Int, row: Int, salt: Int): Float {
+        var n = (col * 73856093) xor (row * 19349663) xor (salt * 83492791)
+        n = (n xor (n ushr 13)) * 1274126177
+        n = n xor (n ushr 16)
+        return (n and 0x7fffffff) / 2147483647f
+    }
 }
 
 private class EffectLyricText(context: Context) : TextView(context) {

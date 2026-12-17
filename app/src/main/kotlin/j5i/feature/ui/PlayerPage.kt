@@ -747,14 +747,21 @@ internal class PlayerPage(private val activity: MainActivity) {
         if (!activity.isLive && mediaTab == 1) activity.attachVisualizerView(visualHost)
         else activity.detachVisualizer()
         if (!activity.isLive && mediaTab == 2) {
-            activity.lyricsView.transparentBackground = true
+            applyLyricsAppearance()
             activity.attachLyricsView(lyricsHost)
-            activity.lyricsView.applyVisualStyle(activity.detailLyricLines(),
-                activity.visualizerView.creative.lyricEffect,
-                activity.visualizerView.creative.lyricFontSize)
         }
         if (canRunMediaCarousel()) scheduleArtistCarousel() else stopArtistCarousel()
         refreshImageMotion()
+    }
+
+    private fun applyLyricsAppearance() {
+        val creative = activity.visualizerView.creative
+        val lyrics = activity.lyricsView
+        lyrics.dark = activity.dark
+        lyrics.transparentBackground = true
+        lyrics.backgroundAlpha = creative.lyricBackgroundAlpha
+        lyrics.backgroundBlur = creative.lyricBackgroundBlur.toFloat()
+        lyrics.applyVisualStyle(activity.detailLyricLines(), creative.lyricEffect, creative.lyricFontSize)
     }
 
     private fun captionAvailable(): Boolean = activity.isLive && activity.offlineAsrEnabled &&
@@ -991,7 +998,7 @@ internal class PlayerPage(private val activity: MainActivity) {
             activity.attachVisualizerView(visualHost)
         }
         if (!live && root.visibility == View.VISIBLE && mediaTab == 2 && activity.lyricsFullscreenDialog?.isShowing != true) {
-            activity.lyricsView.transparentBackground = true
+            applyLyricsAppearance()
             activity.attachLyricsView(lyricsHost)
         }
         val player = activity.service?.player?.takeUnless { live }
@@ -1012,9 +1019,7 @@ internal class PlayerPage(private val activity: MainActivity) {
                 j5i.spatial8d.audio.Lyrics.displayTitleWithArtist(item.name, item.artist)
             } ?: activity.t("no.song")
         topTitleView.text = displayedTitle
-        titleView.text = if (live) displayedTitle
-            else activity.currentItem?.name
-                ?.let { j5i.spatial8d.audio.Lyrics.displayTitle(it) } ?: activity.t("no.song")
+        titleView.text = displayedTitle
         val artist = activity.currentItem?.artist.orEmpty()
         subtitleView.text = if (live) listOfNotNull(station?.region, station?.city, station?.note)
             .filter { it.isNotBlank() }.distinct().joinToString(" · ").ifBlank { activity.t("ui.radio.live") }

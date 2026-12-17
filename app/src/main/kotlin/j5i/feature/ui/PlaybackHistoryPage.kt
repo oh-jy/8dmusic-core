@@ -1,6 +1,7 @@
 package j5i.spatial8d.feature.ui
 
 import android.app.Dialog
+import android.widget.CheckBox
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -19,6 +20,7 @@ import j5i.spatial8d.audio.Lyrics
 import j5i.spatial8d.data.MusicItem
 import j5i.spatial8d.data.PlaybackHistoryEntry
 import j5i.spatial8d.data.PlaybackStats
+import j5i.spatial8d.data.historyId
 import j5i.spatial8d.feature.playback.load
 import j5i.spatial8d.feature.source.playRadioUrl
 import j5i.spatial8d.ui.AppLanguage
@@ -27,15 +29,23 @@ import j5i.spatial8d.ui.ThemeUi
 /** 听歌统计页：最近播放 / 歌手 / 歌曲 / 时间 四个 tab，共享一次聚合。 */
 internal fun MainActivity.showPlaybackHistory() {
     lateinit var historyDialog: Dialog
-    val stats = PlaybackStats(playbackHistory.entries())
+    var entries = playbackHistory.entries()
+    var stats = PlaybackStats(entries)
+    val selectedIds = mutableSetOf<String>()
     val tabs = listOf(t("history.tab.recent"), t("history.tab.artist"), t("history.tab.song"),
         t("history.tab.time"))
     var selected = 0
     val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+    val tabHost = ThemeUi.row(this)
     val scroll = ScrollView(this).apply {
         addView(content, ViewGroup.LayoutParams(-1, -2))
         clipToPadding = false
     }
+    var render: () -> Unit = {}
+    var renderTabs: () -> Unit = {}
+    var refreshData: (Boolean) -> Unit = {}
+    var confirmDelete: (Set<String>) -> Unit = {}
+    var updateSelectionUi: () -> Unit = {}
 
     fun statsCard(label: String, value: String, color: Int): LinearLayout =
         LinearLayout(this).apply {
@@ -104,6 +114,7 @@ internal fun MainActivity.showPlaybackHistory() {
             return@apply
         }
         tracks.forEachIndexed { index, entry ->
+            val id = historyId(entry)
             val songTitle = Lyrics.displaySongTitle(entry.name, entry.artist)
                 .ifBlank { entry.name }
                 .ifBlank { t("history.title") }
@@ -113,6 +124,17 @@ internal fun MainActivity.showPlaybackHistory() {
                     android.graphics.Color.argb(14, palette.text shr 16 and 0xff, palette.text shr 8 and 0xff,
                         palette.text and 0xff), 8f) else null
                 isClickable = true
+                addView(CheckBox(this@showPlaybackHistory).apply {
+                    layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
+                        gravity = android.view.Gravity.CENTER_VERTICAL
+                    }
+                    isChecked = id in selectedIds
+                    buttonTintList = android.content.res.ColorStateList.valueOf(palette.accent)
+                    setOnCheckedChangeListener { _, checked ->
+                        if (checked) selectedIds += id else selectedIds -= id
+                        updateSelectionUi()
+                    }
+                }, LinearLayout.LayoutParams(-2, -2))
                 addView(LinearLayout(context).apply {
                     orientation = LinearLayout.VERTICAL
                     addView(ThemeUi.text(this@showPlaybackHistory,
@@ -131,8 +153,12 @@ internal fun MainActivity.showPlaybackHistory() {
                     setPadding(ThemeUi.dp(context, 8f), 0, 0, 0)
                 })
                 setOnClickListener {
-                    historyDialog.dismiss()
-                    playHistoryEntry(entry)
+                    pickOption(songTitle, listOf(t("history.tab.recent"), t("history.delete.one")), 0) { action ->
+                        if (action == 0) {
+                            historyDialog.dismiss()
+                            playHistoryEntry(entry)
+                        } else confirmDelete(setOf(id))
+                    }
                 }
             })
         }
@@ -253,13 +279,50 @@ internal fun MainActivity.showPlaybackHistory() {
         }
     }
 
-    fun render() {
+    render = fun() {
         content.removeAllViews()
+        updateSelectionUi = {}
         content.addView(summaryCards(), LinearLayout.LayoutParams(-1, -2).apply {
             bottomMargin = ThemeUi.dp(this@showPlaybackHistory, 10f)
         })
         when (selected) {
             0 -> {
+                content.addView(ThemeUi.row(this@showPlaybackHistory).apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    val selectButton = ThemeUi.button(this@showPlaybackHistory, palette,
+                        t("history.select_all"), ThemeUi.ROLE_CONTROL, 36f).apply {
+                        setOnClickListener {
+                            if (selectedIds.size == entries.size && entries.isNotEmpty()) selectedIds.clear()
+                            else selectedIds.addAll(entries.map(::historyId))
+                            render()
+                        }
+                    }
+                    addView(selectButton, LinearLayout.LayoutParams(-2, -2))
+                    val deleteButton = ThemeUi.button(this@showPlaybackHistory, palette,
+                        t("history.delete_selected"), ThemeUi.ROLE_ACCENT_FILL, 36f).apply {
+                        setOnClickListener { confirmDelete(selectedIds.toSet()) }
+                    }
+                    addView(deleteButton, LinearLayout.LayoutParams(-2, -2).apply {
+                        leftMargin = ThemeUi.dp(context, 8f)
+                    })
+                    val selectionCount = ThemeUi.text(this@showPlaybackHistory,
+                        "${selectedIds.size}/${entries.size}", 10f, palette, role = ThemeUi.ROLE_SUB).apply {
+                        gravity = Gravity.END
+                    }
+                    addView(selectionCount, LinearLayout.LayoutParams(0, -2, 1f).apply {
+                        leftMargin = ThemeUi.dp(context, 8f)
+                    })
+                    updateSelectionUi = {
+                        selectButton.text = if (selectedIds.size == entries.size && entries.isNotEmpty())
+                            t("history.select_none") else t("history.select_all")
+                        deleteButton.isEnabled = selectedIds.isNotEmpty()
+                        deleteButton.alpha = if (deleteButton.isEnabled) 1f else .45f
+                        selectionCount.text = "${selectedIds.size}/${entries.size}"
+                    }
+                    updateSelectionUi()
+                }, LinearLayout.LayoutParams(-1, -2).apply {
+                    bottomMargin = ThemeUi.dp(this@showPlaybackHistory, 8f)
+                })
                 content.addView(ThemeUi.text(this@showPlaybackHistory, t("history.chart.14d"), 12f, palette,
                     bold = true, role = ThemeUi.ROLE_ACCENT))
                 content.addView(dailyBars())
@@ -275,24 +338,63 @@ internal fun MainActivity.showPlaybackHistory() {
         }
     }
 
-    fun renderTabs(host: LinearLayout) {
-        host.removeAllViews()
+    renderTabs = fun() {
+        tabHost.removeAllViews()
         tabs.forEachIndexed { index, label ->
-            host.addView(ThemeUi.text(this@showPlaybackHistory, label, 11.5f, palette,
+            tabHost.addView(ThemeUi.text(this@showPlaybackHistory, label, 11.5f, palette,
                 bold = index == selected,
                 role = if (index == selected) ThemeUi.ROLE_ACCENT else ThemeUi.ROLE_SUB).apply {
                 gravity = Gravity.CENTER
                 minHeight = ThemeUi.controlHeight(this@showPlaybackHistory, 34f)
                 background = ThemeUi.bgDrawable(context, if (index == selected) palette.control else palette.surfaceAlt, 10f)
-                setOnClickListener { selected = index; renderTabs(host); render() }
+                setOnClickListener { selected = index; renderTabs(); render() }
             }, LinearLayout.LayoutParams(0, -2, 1f).apply {
                 if (index > 0) marginStart = ThemeUi.dp(this@showPlaybackHistory, 4f)
             })
         }
     }
 
-    val tabHost = ThemeUi.row(this)
-    renderTabs(tabHost)
+    refreshData = fun(rebuildTabs: Boolean) {
+        entries = playbackHistory.entries()
+        stats = PlaybackStats(entries)
+        selectedIds.retainAll(entries.map(::historyId).toSet())
+        if (rebuildTabs) renderTabs()
+        render()
+    }
+
+    confirmDelete = fun(ids: Set<String>) {
+        if (ids.isEmpty()) return
+        lateinit var confirm: Dialog
+        confirm = Dialog(this).apply {
+            val body = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(ThemeUi.dp(context, 20f), ThemeUi.dp(context, 18f),
+                    ThemeUi.dp(context, 20f), ThemeUi.dp(context, 14f))
+                background = ThemeUi.bgDrawable(context, palette.surface, 14f)
+                addView(ThemeUi.text(context, t("history.delete.confirm").format(ids.size),
+                    ThemeUi.TEXT_BODY, palette))
+                addView(ThemeUi.button(context, palette, t("history.delete_selected"),
+                    ThemeUi.ROLE_ACCENT_FILL).apply {
+                    setOnClickListener {
+                        dismiss()
+                        playbackHistory.remove(entries.filter { historyId(it) in ids })
+                        selectedIds.removeAll(ids)
+                        toast(t("history.delete_selected"))
+                        refreshData(true)
+                    }
+                }, LinearLayout.LayoutParams(-1, -2).apply {
+                    topMargin = ThemeUi.dp(context, 16f)
+                })
+            }
+            setContentView(body)
+            window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
+            setCanceledOnTouchOutside(false)
+            setOnShowListener { window?.setLayout(ThemeUi.dp(context, 280f), -2) }
+        }
+        confirm.show()
+    }
+
+    renderTabs()
     render()
     historyDialog = ThemeUi.showSheet(this, palette, t("history.title"), fullHeight = true, compactPicker = true) {
         addView(tabHost, LinearLayout.LayoutParams(-1, -2).apply {
@@ -302,7 +404,14 @@ internal fun MainActivity.showPlaybackHistory() {
     }.apply {
         setOnDismissListener { /* 数据快照，无状态需清理 */ }
     }
-    addHistoryMenu(historyDialog) { selected = 0; renderTabs(tabHost); render() }
+    addHistoryMenu(historyDialog,
+        onRefresh = { refreshData(true) },
+        onManage = {
+            selected = 0
+            selectedIds.clear()
+            renderTabs()
+            render()
+        })
     historyDialog.show()
 }
 
@@ -347,7 +456,7 @@ private fun MainActivity.historyDuration(seconds: Int): String {
 }
 
 /** 统计页右上角菜单：导出 CSV 到 Download/8DTransfer，清空需确认。 */
-private fun MainActivity.addHistoryMenu(dialog: Dialog, onClear: () -> Unit) {
+private fun MainActivity.addHistoryMenu(dialog: Dialog, onRefresh: () -> Unit, onManage: () -> Unit) {
     val header = dialog.findViewById<ViewGroup>(android.R.id.content)
         ?.findViewWithTag<ViewGroup>("sheetHeader") ?: return
     (header.getChildAt(0) as? TextView)?.setPadding(0, 0, ThemeUi.dp(this, 104f), 0)
@@ -359,15 +468,17 @@ private fun MainActivity.addHistoryMenu(dialog: Dialog, onClear: () -> Unit) {
         minHeight = ThemeUi.dp(this@addHistoryMenu, 40f)
         minWidth = ThemeUi.dp(this@addHistoryMenu, 40f)
         setOnClickListener {
-            pickOption(t("player.more"), listOf(t("history.menu.export"), t("history.menu.clear")), 0) { index ->
+            pickOption(t("player.more"), listOf(t("history.menu.manage"), t("history.menu.export"),
+                t("history.menu.clear")), 0) { index ->
                 when (index) {
-                    0 -> exportPlaybackHistoryCsv()
+                    0 -> onManage()
+                    1 -> exportPlaybackHistoryCsv()
                     else -> pickOption(t("history.clear.confirm"),
                         listOf(t("cancel"), t("history.menu.clear")), 0) { action ->
                         if (action != 0) {
                         playbackHistory.clear()
                         toast(t("history.menu.clear"))
-                        onClear()
+                        onRefresh()
                     }
                 }
                 }

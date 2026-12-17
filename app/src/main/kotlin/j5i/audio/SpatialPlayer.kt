@@ -86,6 +86,7 @@ class SpatialPlayer(context: Context) {
     var onReverseUnavailable: (() -> Unit)? = null
     var onSeekOutsideWindow: ((Double) -> Unit)? = null
     var onPcm: ((ByteArray, Int) -> Unit)? = null
+    val outputSampleRate: Int get() = sampleRate
     var seekRestartSupported = false
 
     private val lock = Any()
@@ -169,7 +170,7 @@ class SpatialPlayer(context: Context) {
         }
     }
     private var remoteDurationSec = 0.0
-    private var sampleRate = 44100
+    @Volatile private var sampleRate = 44100
     private var track: AudioTrack? = null
     internal val audioSessionId: Int get() = track?.audioSessionId ?: -1
     @Volatile private var equalizerGains = IntArray(5)

@@ -327,7 +327,17 @@ class VisualizerView(context: Context) : LinearLayout(context) {
                     swipeHandled = true
                     while (touches.size > gestureTouchStart) touches.removeAt(touches.lastIndex)
                     canvas.visualTouches = touches.toList()
-                } else if (!swipeHandled && !(exclusive && visualMode == 4) && abs(dy) > dp(12f) && abs(dy) > abs(dx) * 1.25f) {
+                } else if (!swipeHandled && exclusive && visualMode == NATURE_MERGED_MODE &&
+                    isVerticalGraphSwipe(dx, dy, dp(48f).toFloat())) {
+                    val next = nextNatureVisual(natureVisual, dy < 0f)
+                    natureVisualStyle.setSelection(next)
+                    applyNatureVisual(next)
+                    showNatureVisualStyle()
+                    swipeHandled = true
+                    while (touches.size > gestureTouchStart) touches.removeAt(touches.lastIndex)
+                    canvas.visualTouches = touches.toList()
+                } else if (!swipeHandled && !(exclusive && (visualMode == 4 || visualMode == NATURE_MERGED_MODE)) &&
+                    abs(dy) > dp(12f) && abs(dy) > abs(dx) * 1.25f) {
                     parent?.requestDisallowInterceptTouchEvent(false)
                 }
                 if (!swipeHandled && (abs(dx) > dp(10f) || abs(dy) > dp(10f)) &&
@@ -349,6 +359,7 @@ class VisualizerView(context: Context) : LinearLayout(context) {
                         return true
                     }
                     if (exclusive && visualMode == 4 && !canvas.exporting) showGraphStyle()
+                    if (exclusive && visualMode == NATURE_MERGED_MODE && !canvas.exporting) showNatureVisualStyle()
                     if (touches.size >= 500) touches.removeAt(0)
                     touches.add(VisualTouch((event.x / canvas.width).coerceIn(0f, 1f), (event.y / canvas.height).coerceIn(0f, 1f), visualPositionMs))
                     canvas.visualTouches = touches.toList()
@@ -361,6 +372,7 @@ class VisualizerView(context: Context) : LinearLayout(context) {
         return true
     }
     private val graphView = WaveformView(context)
+    private var natureVisual = creativePreferences.getInt("nature_visual", 0).coerceIn(natureVisualKeys.indices)
     private val graphStyle: Spinner = Spinner(context).apply {
         adapter = ArrayAdapter(context, android.R.layout.simple_spinner_item, graphStyleKeys.map { t(it) }).apply {
             setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
@@ -387,6 +399,40 @@ class VisualizerView(context: Context) : LinearLayout(context) {
         graphStyle.visibility = View.VISIBLE
         removeCallbacks(hideGraphStyle)
         postDelayed(hideGraphStyle, 5000L)
+    }
+    private val natureVisualStyle: Spinner = Spinner(context).apply {
+        adapter = ArrayAdapter(context, android.R.layout.simple_spinner_item, natureVisualKeys.map { t(it) }).apply {
+            setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        }
+        setSelection(natureVisual)
+        setOnTouchListener { _, event ->
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                this@VisualizerView.removeCallbacks(hideNatureVisualStyle)
+                this@VisualizerView.postDelayed(hideNatureVisualStyle, 10000L)
+            }
+            false
+        }
+        onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                applyNatureVisual(position)
+            }
+        }
+    }
+    private val hideNatureVisualStyle = Runnable { natureVisualStyle.visibility = View.GONE }
+    private fun applyNatureVisual(index: Int) {
+        val next = index.coerceIn(natureVisualKeys.indices)
+        if (natureVisual == next && canvas.natureVisual == next) return
+        natureVisual = next
+        canvas.natureVisual = next
+        creativePreferences.edit().putInt("nature_visual", next).apply()
+        canvas.invalidate()
+    }
+    private fun showNatureVisualStyle() {
+        if (compact || canvas.exporting) return
+        natureVisualStyle.visibility = View.VISIBLE
+        removeCallbacks(hideNatureVisualStyle)
+        postDelayed(hideNatureVisualStyle, 5000L)
     }
     private val lyricOverlay = LyricOverlay(context, pcmClock)
     private var exclusive = false
@@ -463,6 +509,7 @@ class VisualizerView(context: Context) : LinearLayout(context) {
         stage.addView(sandButton, FrameLayout.LayoutParams(-2, dp(44f), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
         stage.addView(sandLiveLabel, FrameLayout.LayoutParams(-1, -1))
         stage.addView(graphStyle, FrameLayout.LayoutParams(dp(126f), dp(40f), Gravity.TOP or Gravity.START))
+        stage.addView(natureVisualStyle, FrameLayout.LayoutParams(dp(126f), dp(40f), Gravity.TOP or Gravity.START))
         layoutEmbeddedControls()
         stage.addView(effectButton)
         updateMode()
@@ -477,14 +524,28 @@ class VisualizerView(context: Context) : LinearLayout(context) {
         showVisualControls(4_200L)
     }
 
-    fun accept(data: ByteArray, bytes: Int) {
-        // 输出线程只生成不可变 PCM 快照；主线程永远只消费最新一包，不排队积压。
-        val chunk = data.copyOf(bytes)
-        pendingPcm.set(chunk)
+    fun accept(data: ByteArray, bytes: Int, sampleRate: Int = 0) {
+        // 输出线程只生成不可变 PCM 快照；主线程按到达顺序排空，声谱不能丢包。
+        val limit = minOf(bytes, data.size).coerceAtLeast(0)
+        if (limit <= 0) return
+        val entry = TimedPcm(System.nanoTime(), data.copyOf(limit), sampleRate)
+        synchronized(pcmInboxLock) {
+            pcmInbox.addLast(entry)
+            pcmInboxBytes += entry.data.size
+            while (pcmInbox.size > 1 && pcmInboxBytes > maxPcmInboxBytes) {
+                pcmInboxBytes -= pcmInbox.removeFirst().data.size
+                droppedPcm++
+            }
+        }
         receivedPcm++
         schedulePcm()
     }
-    private val pendingPcm = java.util.concurrent.atomic.AtomicReference<ByteArray?>(null)
+    private data class TimedPcm(val atNs: Long, val data: ByteArray, val sampleRate: Int)
+    private val pcmInbox = ArrayDeque<TimedPcm>()
+    private val pcmInboxLock = Any()
+    private var pcmInboxBytes = 0
+    private var droppedPcm = 0L
+    private val maxPcmInboxBytes = 2 * 1024 * 1024
     private val renderPosted = java.util.concurrent.atomic.AtomicBoolean(false)
     private var receivedPcm = 0L
     private var consumedPcm = 0L
@@ -506,13 +567,14 @@ class VisualizerView(context: Context) : LinearLayout(context) {
         val exclusive: Boolean, val mode: Int, val layers: BooleanArray,
         val single: Int, val dark: Boolean, val palette: ThemeUi.Palette, val creative: VisualCreative, val touches: List<VisualTouch>, val background: String?, val graphStyle: Int,
         val sandImages: List<SandImage>, val sandDuration: Long, val randomSeed: Long,
+        val natureVisual: Int = 0,
         val dualLyrics: Pair<LyricsResult?, LyricsResult?>? = null,
         val dualSwap: ((Double) -> Boolean)? = null,
         val dualDurations: Pair<Double, Double>? = null,
         val spatialPreset: j5i.spatial8d.core.SpacePreset? = null
     )
     internal fun exportState() = ExportState(exclusive, visualMode, layers.copyOf(), singleVisualLayer,
-        dark, ThemeUi.palette(dark), creative, touches.toList(), creativeBackground, graphView.style, canvas.sandImages, canvas.sandDuration, kotlin.random.Random.nextLong(), spatialPreset = spatialCurve.preset)
+        dark, ThemeUi.palette(dark), creative, touches.toList(), creativeBackground, graphView.style, canvas.sandImages, canvas.sandDuration, kotlin.random.Random.nextLong(), natureVisual = natureVisual, spatialPreset = spatialCurve.preset)
 
     internal fun prepareExport(state: ExportState, lyrics: LyricsResult?, width: Int, height: Int, sampleRate: Int) {
         exportDualLyrics = state.dualLyrics
@@ -522,6 +584,8 @@ class VisualizerView(context: Context) : LinearLayout(context) {
         spatialPalette = state.palette
         setSpatialPreset(state.spatialPreset)
         state.layers.copyInto(layers)
+        natureVisual = state.natureVisual.coerceIn(natureVisualKeys.indices)
+        canvas.natureVisual = natureVisual
         restoreVisualState(state.exclusive to state.mode, state.single)
         canvas.exportPalette = state.palette
         canvas.creative = state.creative
@@ -532,14 +596,16 @@ class VisualizerView(context: Context) : LinearLayout(context) {
         canvas.exporting = true
         canvas.sandImages = state.sandImages
         canvas.sandDuration = state.sandDuration
-        val modes = state.creative.randomModes.filter { it != 39 || state.sandImages.isNotEmpty() }
+        val modes = state.creative.randomModes.filter { normalizeVisualMode(it).first != 39 || state.sandImages.isNotEmpty() }
         exportRandomTimeline = if (state.creative.randomVisual && modes.isNotEmpty())
             RandomVisualTimeline(modes, state.creative.randomMinSeconds, state.creative.randomMaxSeconds, state.randomSeed) else null
         sandButton.visibility = View.GONE
         canvas.immersive = true
-        canvas.sampleRate = sampleRate
+        canvas.applySampleRate(sampleRate)
+        canvas.resetSpectrogramState()
         graphView.style = state.graphStyle
         graphStyle.visibility = View.GONE
+        natureVisualStyle.visibility = View.GONE
         effectButton.visibility = View.GONE
         setLyrics(lyrics)
         measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY))
@@ -548,8 +614,16 @@ class VisualizerView(context: Context) : LinearLayout(context) {
 
     internal fun drawExportFrame(target: Canvas, data: ByteArray, bytes: Int, timeUs: Long, lyricPositionMs: Long) {
         spatialCurve.position = timeUs / 1_000_000.0
-        exportRandomTimeline?.modeAt(timeUs)?.let { mode ->
-            if ((mode == 0 && exclusive) || (mode != 0 && (!exclusive || visualMode != mode))) {
+        exportRandomTimeline?.modeAt(timeUs)?.let { rawMode ->
+            val normalized = normalizeVisualMode(rawMode)
+            val mode = normalized.first
+            val scene = normalized.second
+            val sceneChanged = scene != null && natureVisual != scene
+            if (scene != null) {
+                natureVisual = scene
+                canvas.natureVisual = scene
+            }
+            if ((mode == 0 && exclusive) || (mode != 0 && (!exclusive || visualMode != mode || sceneChanged))) {
                 restoreVisualState((mode != 0) to mode)
                 measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY))
                 layout(0, 0, width, height)
@@ -578,11 +652,16 @@ class VisualizerView(context: Context) : LinearLayout(context) {
         draw(target)
     }
     fun restoreVisualState(state: Pair<Boolean, Int>, single: Int = -1) {
+        val normalized = normalizeVisualMode(state.second)
+        normalized.second?.let { scene ->
+            natureVisual = scene
+            canvas.natureVisual = scene
+        }
         exclusive = state.first
         visualMode = when {
             !state.first -> 0
             state.second == SPATIAL_CURVE_MODE ||
-                exclusiveVisualModes.any { it.second == state.second } -> state.second
+                exclusiveVisualModes.any { it.second == normalized.first } -> normalized.first
             else -> SPATIAL_AVATAR_MODE
         }
         if (single in singleModes.indices) {
@@ -595,18 +674,33 @@ class VisualizerView(context: Context) : LinearLayout(context) {
     private val consumePcm = object : Runnable {
         override fun run() {
             renderPosted.set(false)
-            val latest = pendingPcm.getAndSet(null)
-            if (latest != null && isAttachedToWindow) {
-                canvas.accept(latest, latest.size)
+            if (!isAttachedToWindow) return
+            val drained = synchronized(pcmInboxLock) {
+                if (pcmInbox.isEmpty()) emptyList() else {
+                    val list = ArrayList<TimedPcm>(pcmInbox.size)
+                    while (pcmInbox.isNotEmpty()) list += pcmInbox.removeFirst()
+                    pcmInboxBytes = 0
+                    list
+                }
+            }
+            if (drained.isNotEmpty()) {
+                for (index in drained.indices) {
+                    val entry = drained[index]
+                    if (entry.sampleRate > 0) canvas.applySampleRate(entry.sampleRate)
+                    canvas.accept(entry.data, entry.data.size, entry.atNs, index == drained.lastIndex)
+                }
+                val latest = drained.last().data
                 graphView.accept(latest, latest.size)
                 if (graphView.visibility == View.VISIBLE) graphView.setSpectrum(canvas.spectrumSnapshot())
-                consumedPcm++
+                consumedPcm += drained.size
             }
             diagnoseRender()
             // 消费期间到达的新包必须重新排队，不能因旧标记而永久滞留。
-            if (pendingPcm.get() != null) schedulePcm()
+            if (hasPendingPcm()) schedulePcm()
         }
     }
+
+    private fun hasPendingPcm(): Boolean = synchronized(pcmInboxLock) { pcmInbox.isNotEmpty() }
 
     private fun schedulePcm() {
         if (!isAttachedToWindow || renderPosted.getAndSet(true)) return
@@ -621,10 +715,15 @@ class VisualizerView(context: Context) : LinearLayout(context) {
     override fun onDetachedFromWindow() {
         removeCallbacks(hideControls)
         removeCallbacks(hideGraphStyle)
+        removeCallbacks(hideNatureVisualStyle)
         graphStyle.visibility = View.GONE
+        natureVisualStyle.visibility = View.GONE
         removeCallbacks(consumePcm)
         renderPosted.set(false)
-        pendingPcm.set(null)
+        synchronized(pcmInboxLock) {
+            pcmInbox.clear()
+            pcmInboxBytes = 0
+        }
         super.onDetachedFromWindow()
     }
 
@@ -658,6 +757,8 @@ class VisualizerView(context: Context) : LinearLayout(context) {
 
     private fun updateMode() {
         canvas.mode = if (!exclusive) 0 else visualMode
+        canvas.natureVisual = natureVisual
+        if (natureVisualStyle.selectedItemPosition != natureVisual) natureVisualStyle.setSelection(natureVisual)
         if (canvas.mode == 39) canvas.updateSand()
         canvas.layers = layers.copyOf()
         canvas.singleLayer = singleVisualLayer
@@ -672,6 +773,11 @@ class VisualizerView(context: Context) : LinearLayout(context) {
         if (graphView.visibility != View.VISIBLE || canvas.exporting) {
             removeCallbacks(hideGraphStyle)
             graphStyle.visibility = View.GONE
+        }
+        val natureActive = exclusive && visualMode == NATURE_MERGED_MODE
+        if (!natureActive || canvas.exporting) {
+            removeCallbacks(hideNatureVisualStyle)
+            natureVisualStyle.visibility = View.GONE
         }
         val avatarOnly = exclusive && visualMode == SPATIAL_AVATAR_MODE
         val avatar = avatarOnly || overlaySpatialAvatar
@@ -697,6 +803,7 @@ class VisualizerView(context: Context) : LinearLayout(context) {
             spatialHeader.visibility = View.GONE
             spatialInfo.visibility = View.GONE
             graphStyle.visibility = View.GONE
+            natureVisualStyle.visibility = View.GONE
             sandButton.visibility = View.GONE
             sandLiveLabel.visibility = View.GONE
         }
@@ -725,11 +832,17 @@ class VisualizerView(context: Context) : LinearLayout(context) {
     private fun restyle() {
         val palette = ThemeUi.palette(dark)
         val selectedGraphStyle = graphView.style
+        val selectedNatureVisual = natureVisual
         graphStyle.adapter = ArrayAdapter(context, android.R.layout.simple_spinner_item, graphStyleKeys.map { t(it) }).apply {
             setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
         }
         ThemeUi.configureSpinner(graphStyle, palette)
         graphStyle.setSelection(selectedGraphStyle)
+        natureVisualStyle.adapter = ArrayAdapter(context, android.R.layout.simple_spinner_item, natureVisualKeys.map { t(it) }).apply {
+            setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        }
+        ThemeUi.configureSpinner(natureVisualStyle, palette)
+        natureVisualStyle.setSelection(selectedNatureVisual)
         effectButton.setTextColor(palette.accent)
         effectButton.background = ColorDrawable(Color.TRANSPARENT)
         sandButton.setTextColor(palette.text)
@@ -796,11 +909,17 @@ class VisualizerView(context: Context) : LinearLayout(context) {
         private var peak = .0
         private var correlation = .0
         private var phase = 0f
-        private val spectrum = DoubleArray(256)
+        var natureVisual = 0
+        private val spectrum = DoubleArray(SPECTRUM_BIN_COUNT)
         fun spectrumSnapshot(): DoubleArray = synchronized(analysisLock) { spectrum.copyOf() }
-        private val spectrogramRows = ArrayDeque<IntArray>()
+        private val spectrogramRows = ArrayDeque<ByteArray>()
+        private val spectrogramPixels = IntArray(SPECTROGRAM_COLUMNS * SPECTROGRAM_ROWS)
+        private var spectrogramBitmap: Bitmap? = null
+        private var spectrogramDirty = true
+        private var spectrogramBlend = false
         private var spectrogramGeneration = pcmClock.generation
-        private var lastSpectrogramAt = 0L
+        private val spectrogramAnalyzer = SpectrogramAnalyzer()
+        private var spectrogramResetPending = false
         private val particlePaths = Array(4) { Path() }
         private val travelPaths = Array(4) { Path() }
         private val dreamPaths = Array(6) { Path() }
@@ -882,7 +1001,11 @@ class VisualizerView(context: Context) : LinearLayout(context) {
         private val sphereBounds = RectF()
         // PCM 写出比实际听感提前约 80ms；每帧只消费已到时间的样本，不能反复读取队首。
         private val visualQueue = ArrayDeque<Pair<Long, ByteArray>>()
-        private val delayedSpectrum = DoubleArray(256)
+        private var visualQueuedFrames = 0
+        private val delayedSpectrum = DoubleArray(SPECTRUM_BIN_COUNT)
+        private val delayedHistory = ShortArray(2048 * 2)
+        private var delayedTotal = 0L
+        private var lastDelayedAnalysisNs = 0L
         private var delayedRms = 0f
         private var delayedPeak = 0f
         // 平滑响度（RMS 滑动平均）和基于真实时间的帧推进，避免动画被解码 buffer 节奏拉扯。
@@ -893,22 +1016,67 @@ class VisualizerView(context: Context) : LinearLayout(context) {
         var drawCount = 0L
             private set
 
-        fun accept(data: ByteArray, bytes: Int) {
+        fun applySampleRate(rate: Int) {
+            val clamped = rate.coerceIn(8000, 192000)
             synchronized(analysisLock) {
-                visualQueue.addLast(System.nanoTime() + VISUAL_DELAY_NS to data.copyOf(bytes))
-                val targetFrames = 44100 * 80 / 1000
-                while (visualQueue.size > 1 &&
-                    visualQueue.sumOf { it.second.size / 4 } > targetFrames * 2) {
-                    visualQueue.removeFirst()
-                }
-                analyzeImmediate(data, bytes)
+                if (sampleRate == clamped) return
+                sampleRate = clamped
+                spectrogramAnalyzer.setSampleRate(clamped)
+            }
+        }
+
+        fun resetSpectrogramState() {
+            synchronized(analysisLock) {
+                visualQueue.clear()
+                visualQueuedFrames = 0
+                spectrogramResetPending = false
+                resetSpectrogram()
+            }
+        }
+
+        fun accept(data: ByteArray, bytes: Int, atNs: Long, immediate: Boolean = true) {
+            synchronized(analysisLock) {
+                enqueueDelayed(data, bytes, atNs)
+                if (immediate) analyzeImmediate(data, bytes)
+            }
+        }
+
+        private fun enqueueDelayed(data: ByteArray, bytes: Int, atNs: Long) {
+            val totalFrames = minOf(bytes, data.size).coerceAtLeast(0) / 4
+            if (totalFrames <= 0) return
+            val rate = sampleRate.coerceAtLeast(8000)
+            var frameOffset = 0
+            while (frameOffset < totalFrames) {
+                val frames = min(1024, totalFrames - frameOffset)
+                val slice = ByteArray(frames * 4)
+                System.arraycopy(data, frameOffset * 4, slice, 0, frames * 4)
+                val due = atNs + VISUAL_DELAY_NS + frameOffset.toLong() * 1_000_000_000L / rate
+                visualQueue.addLast(due to slice)
+                visualQueuedFrames += frames
+                frameOffset += frames
+            }
+            val maxFrames = rate * 3
+            while (visualQueue.size > 1 && visualQueuedFrames > maxFrames) {
+                visualQueuedFrames -= visualQueue.removeFirst().second.size / 4
+                spectrogramResetPending = true
             }
         }
 
         fun acceptOffline(data: ByteArray, bytes: Int) {
             synchronized(analysisLock) {
+                if (spectrogramGeneration != pcmClock.generation) {
+                    spectrogramGeneration = pcmClock.generation
+                    resetSpectrogram()
+                }
+                val startedAt = System.nanoTime()
                 analyzeImmediate(data, bytes)
-                analyzeDelayed(data.copyOf(bytes))
+                appendDelayed(data, bytes)
+                analyzeDelayedSpectrum(startedAt)
+                spectrogramAnalyzer.addPcm(data, bytes) { row ->
+                    spectrogramRows.addFirst(row)
+                    while (spectrogramRows.size > SPECTROGRAM_ROWS) spectrogramRows.removeLast()
+                    spectrogramDirty = true
+                }
             }
         }
 
@@ -917,7 +1085,10 @@ class VisualizerView(context: Context) : LinearLayout(context) {
             if (clockGeneration != pcmClock.generation) {
                 clockGeneration = pcmClock.generation
                 visualQueue.clear()
+                visualQueuedFrames = 0
                 delayedSpectrum.fill(0.0)
+                delayedTotal = 0L
+                lastDelayedAnalysisNs = 0L
                 terrainHistory.clear()
                 effectTime = 0.0
                 additionalVisuals.reset()
@@ -930,13 +1101,31 @@ class VisualizerView(context: Context) : LinearLayout(context) {
                 travelExploded.fill(false)
                 lastTravelBeat = 0L
                 lastBeatBurstMs = 0L
+                resetSpectrogram()
+            }
+            if (spectrogramResetPending) {
+                spectrogramResetPending = false
+                resetSpectrogram()
             }
             val now = System.nanoTime()
-            var latest: ByteArray? = null
+            val analysisStartedAt = now
+            var consumed = false
             while (visualQueue.firstOrNull()?.first?.let { it <= now } == true) {
-                latest = visualQueue.removeFirst().second
+                val chunk = visualQueue.removeFirst().second
+                visualQueuedFrames = (visualQueuedFrames - chunk.size / 4).coerceAtLeast(0)
+                appendDelayed(chunk, chunk.size)
+                consumed = true
+                spectrogramAnalyzer.addPcm(chunk, chunk.size) { row ->
+                    spectrogramRows.addFirst(row)
+                    while (spectrogramRows.size > SPECTROGRAM_ROWS) spectrogramRows.removeLast()
+                    spectrogramDirty = true
+                }
             }
-            latest?.let(::analyzeDelayed)
+            if (consumed && (lastDelayedAnalysisNs == 0L ||
+                analysisStartedAt - lastDelayedAnalysisNs >= DELAYED_ANALYSIS_INTERVAL_NS)) {
+                lastDelayedAnalysisNs = analysisStartedAt
+                analyzeDelayedSpectrum(analysisStartedAt)
+            }
             delayedRms = pcmClock.rms.toFloat() * creative.intensity / 100f
             delayedPeak = pcmClock.peak.toFloat()
         }
@@ -975,41 +1164,33 @@ class VisualizerView(context: Context) : LinearLayout(context) {
                 smoothPeak = maxOf(smoothPeak * 0.90f, peak.toFloat())
             }
             analyze()
-            if (spectrogramGeneration != pcmClock.generation) {
-                spectrogramGeneration = pcmClock.generation
-                spectrogramRows.clear()
-                lastSpectrogramAt = 0L
-            }
-            val sampleTime = pcmClock.nowNs()
-            if (sampleTime - lastSpectrogramAt >= 100_000_000L) {
-                val row = IntArray(128)
-                for (x in row.indices) {
-                    val level = spectrum[x * 2].toFloat()
-                    row[x] = Color.HSVToColor(floatArrayOf(240f - level * 240f, .85f, .12f + level * .88f))
-                }
-                spectrogramRows.addFirst(row)
-                while (spectrogramRows.size > 96) spectrogramRows.removeLast()
-                lastSpectrogramAt = sampleTime
-            }
             postInvalidateOnAnimation()
             PerfTrace.sample("visual.analyzeImmediateNs", System.nanoTime() - startedAt)
         }
 
-        private fun analyzeDelayed(data: ByteArray) {
-            val startedAt = System.nanoTime()
-            val input = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
-            val samples = ShortArray(input.remaining())
-            input.get(samples)
-            val frames = min(samples.size / 2, 1024)
+        private fun appendDelayed(data: ByteArray, bytes: Int) {
+            val limit = minOf(bytes, data.size).coerceAtLeast(0)
+            if (limit <= 0) return
+            val input = ByteBuffer.wrap(data, 0, limit).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+            while (input.remaining() >= 2) {
+                delayedHistory[(delayedTotal % delayedHistory.size).toInt()] = input.get()
+                delayedHistory[((delayedTotal + 1) % delayedHistory.size).toInt()] = input.get()
+                delayedTotal += 2
+            }
+        }
+
+        private fun analyzeDelayedSpectrum(startedAt: Long) {
+            val frames = min(delayedTotal / 2, 1024).toInt()
             if (frames == 0) return
-            val start = samples.size / 2 - frames
+            val start = (((delayedTotal - frames * 2) % delayedHistory.size + delayedHistory.size) %
+                delayedHistory.size).toInt()
             for (band in delayedSpectrum.indices) {
-                val hz = 40.0 * Math.pow(500.0, band / 255.0)
+                val hz = spectrumBinHz(band, delayedSpectrum.size, sampleRate)
                 val coefficient = 2 * cos(2 * PI * hz / sampleRate)
                 var s1 = .0
                 var s2 = .0
                 for (i in 0 until frames) {
-                    val s0 = samples[(start + i) * 2] / 32768.0 + coefficient * s1 - s2
+                    val s0 = delayedHistory[(start + i * 2) % delayedHistory.size] / 32768.0 + coefficient * s1 - s2
                     s2 = s1
                     s1 = s0
                 }
@@ -1036,7 +1217,7 @@ class VisualizerView(context: Context) : LinearLayout(context) {
             if (available == 0) return
             val start = ((total - available * 2) % history.size + history.size).toInt() % history.size
             for (band in spectrum.indices) {
-                val hz = 40.0 * Math.pow(500.0, band / 255.0)
+                val hz = spectrumBinHz(band, spectrum.size, sampleRate)
                 val omega = 2 * PI * hz / sampleRate
                 val coefficient = 2 * cos(omega)
                 var s1 = .0
@@ -1065,6 +1246,12 @@ class VisualizerView(context: Context) : LinearLayout(context) {
                 frameSeconds = frameDeltaSeconds()
                 if (pcmClock.active) effectTime += frameSeconds
                 val palette = exportPalette ?: ThemeUi.palette(dark)
+                val effectiveMode = if (mode == NATURE_MERGED_MODE) when (natureVisual.coerceIn(natureVisualKeys.indices)) {
+                    1 -> 21
+                    2 -> 23
+                    3 -> 25
+                    else -> 20
+                } else mode
                 val embedded = compact && !immersive && !exporting
                 val blendBackground = embedded && creativeBackground == null
                 val surface = if (embedded) palette.background else palette.surface
@@ -1201,7 +1388,7 @@ class VisualizerView(context: Context) : LinearLayout(context) {
                     15 -> drawFilaments(c)
                     16 -> drawOrbits(c)
                     17 -> drawSeasons(c)
-                    in 18..33 -> additionalVisuals.draw(c, width.toFloat(), height.toFloat(), mode, effectTime, delayedSpectrum,
+                    in 18..33 -> additionalVisuals.draw(c, width.toFloat(), height.toFloat(), effectiveMode, effectTime, delayedSpectrum,
                         delayedRms, beatPulse(), pcmClock.beatAtNs, resources.displayMetrics.density, dark, surface, creative.density / 100f,
                         blendBackground)
                     else -> drawCombined(c)
@@ -1350,7 +1537,7 @@ class VisualizerView(context: Context) : LinearLayout(context) {
             paint.alpha = 140
             c.drawRect(0f, baseline - dp(.5f), width.toFloat(), baseline + dp(.5f), paint)
             for (i in 0 until 64) {
-                val level = spectrum[i * 4].toFloat().coerceAtLeast(.015f)
+                val level = spectrumColumnLevel(spectrum, i, 64).coerceAtLeast(.015f)
                 paint.color = Color.HSVToColor(floatArrayOf(215f - level * 150f, .75f, .95f))
                 paint.alpha = 195
                 val barHeight = maxOf(level * maxBar, dp(2f))
@@ -1440,11 +1627,12 @@ class VisualizerView(context: Context) : LinearLayout(context) {
         private fun drawSpectrum(c: Canvas, top: Float, bottom: Float) {
             label(c, AppLanguage.text(context, "visual.spectrum"), bottom)
             val baseline = bottom - dp(15f)
-            val bar = width / 64f
-            for (i in 0 until 64) {
-                val level = spectrum[i * 4].toFloat()
+            val bar = width / 128f
+            val inset = maxOf(.5f, bar * .12f)
+            for (i in 0 until 128) {
+                val level = spectrumColumnLevel(spectrum, i, 128)
                 paint.color = Color.HSVToColor(floatArrayOf(215f - level * 150f, .75f, .95f))
-                c.drawRect(i * bar + 1, baseline - level * (bottom - top - dp(28f)), (i + 1) * bar - 1, baseline, paint)
+                c.drawRect(i * bar + inset, baseline - level * (bottom - top - dp(28f)), (i + 1) * bar - inset, baseline, paint)
             }
         }
 
@@ -1472,40 +1660,74 @@ class VisualizerView(context: Context) : LinearLayout(context) {
             c.drawCircle(x, y, dp(6f), paint)
         }
 
-        private fun drawSpectrogram(c: Canvas, blendBackground: Boolean) {
-            val top = 0f
-            if (spectrogramGeneration != pcmClock.generation) {
-                spectrogramGeneration = pcmClock.generation
-                spectrogramRows.clear()
-                lastSpectrogramAt = 0L
-            }
-            val cellW = width / 128f
-            val cellH = (height - top) / 96f
-            spectrogramRows.forEachIndexed { y, source ->
-                for (x in 0 until 128) {
-                    paint.color = source[x]
-                    if (blendBackground) {
-                        val color = source[x]
-                        val brightness = max(Color.red(color), max(Color.green(color), Color.blue(color))) / 255f
-                        paint.alpha = (((brightness - .12f) / .88f).coerceIn(0f, 1f) * 255).toInt()
-                    }
-                    c.drawRect(x * cellW, top + y * cellH, (x + 1) * cellW + 1,
-                        top + (y + 1) * cellH + 1, paint)
+        private fun resetSpectrogram() {
+            spectrogramRows.clear()
+            spectrogramAnalyzer.reset()
+            spectrogramGeneration = pcmClock.generation
+            spectrogramDirty = true
+        }
+
+        private fun rebuildSpectrogramBitmap(blendBackground: Boolean) {
+            val colors = spectrogramPalette
+            spectrogramPixels.fill(if (blendBackground) 0 else colors[0])
+            spectrogramRows.forEachIndexed { y, row ->
+                val offset = y * SPECTROGRAM_COLUMNS
+                for (x in 0 until SPECTROGRAM_COLUMNS) {
+                    val level = (row[x].toInt() and 0xff) / 255f
+                    val color = colors[(level * 255f + 0.5f).toInt().coerceIn(0, 255)]
+                    spectrogramPixels[offset + x] = if (blendBackground) {
+                        Color.argb((level * 255f + 0.5f).toInt().coerceIn(0, 255),
+                            Color.red(color), Color.green(color), Color.blue(color))
+                    } else color
                 }
             }
+            val bitmap = spectrogramBitmap ?: Bitmap.createBitmap(
+                SPECTROGRAM_COLUMNS, SPECTROGRAM_ROWS, Bitmap.Config.ARGB_8888).also {
+                spectrogramBitmap = it
+            }
+            bitmap.setPixels(spectrogramPixels, 0, SPECTROGRAM_COLUMNS, 0, 0, SPECTROGRAM_COLUMNS, SPECTROGRAM_ROWS)
+            spectrogramDirty = false
+            spectrogramBlend = blendBackground
+        }
+
+        private fun drawSpectrogram(c: Canvas, blendBackground: Boolean) {
+            if (spectrogramGeneration != pcmClock.generation) {
+                resetSpectrogram()
+            }
+            if (spectrogramDirty || spectrogramBlend != blendBackground) {
+                rebuildSpectrogramBitmap(blendBackground)
+            }
+            val bitmap = spectrogramBitmap ?: return
+            val oldFilter = paint.isFilterBitmap
+            val oldDither = paint.isDither
+            val oldAlpha = paint.alpha
+            val oldShader = paint.shader
+            effectBounds.set(0f, 0f, width.toFloat(), height.toFloat())
+            paint.isFilterBitmap = true
+            paint.isDither = true
             paint.alpha = 255
+            paint.shader = null
+            c.drawBitmap(bitmap, null, effectBounds, paint)
+            paint.isFilterBitmap = oldFilter
+            paint.isDither = oldDither
+            paint.alpha = oldAlpha
+            paint.shader = oldShader
         }
 
         private fun drawEffectTitle(c: Canvas, key: String) {
             if (compact) return
+            val palette = exportPalette ?: ThemeUi.palette(dark)
+            val title = if (mode == NATURE_MERGED_MODE) {
+                "${AppLanguage.text(context, "visual.nature")} · ${AppLanguage.text(context, natureVisualKeys[natureVisual.coerceIn(natureVisualKeys.indices)])}"
+            } else AppLanguage.text(context, key)
             paint.shader = null
             paint.style = Paint.Style.FILL
             paint.alpha = 255
             paint.textSize = dp(9f)
-            paint.color = (exportPalette ?: ThemeUi.palette(dark)).sub
+            paint.color = palette.sub
             paint.textAlign = Paint.Align.LEFT
             paint.setShadowLayer(dp(2f), 0f, 0f, if (dark) Color.BLACK else Color.WHITE)
-            c.drawText(AppLanguage.text(context, key), dp(6f), dp(14f), paint)
+            c.drawText(title, dp(6f), dp(14f), paint)
             paint.clearShadowLayer()
         }
 

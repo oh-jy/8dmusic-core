@@ -30,6 +30,7 @@ import j5i.spatial8d.ui.visualModeGroups
 import j5i.spatial8d.ui.SPATIAL_CURVE_MODE
 import j5i.spatial8d.ui.SPATIAL_AVATAR_MODE
 import j5i.spatial8d.ui.visualizerPanel
+import j5i.spatial8d.ui.normalizeVisualMode
 import java.util.Locale
 import kotlin.math.roundToInt
 import kotlin.math.pow
@@ -775,7 +776,7 @@ internal fun MainActivity.showVisualCreative(scrollY: Int = 0) {
         range.addView(rangeButton(false), LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = gap })
         addView(range)
         addView(ThemeUi.button(this@showVisualCreative, palette, t("creative.random_visual.choose").format(current.randomModes.size), ThemeUi.ROLE_CONTROL) {
-            val selected = current.randomModes.toMutableSet()
+            val selected = current.randomModes.map { normalizeVisualMode(it).first }.toMutableSet()
             val checks = mutableListOf<Pair<Int, android.widget.CheckBox>>()
             val picker = ThemeUi.showSheet(this@showVisualCreative, palette, t("creative.random_visual.title")) {
                 val groups = listOf(t("analysis") to 0) + exclusiveVisualModes.map { t(it.first) to it.second }
@@ -1052,22 +1053,25 @@ internal fun MainActivity.installPcmRenderer() {
         visualizerView.pcmClock.onBeat = { energy ->
             if (visualizerView.creative.rhythmFlash) onRhythmFlashPulse(energy.coerceIn(0.0, 1.0).toFloat())
         }
-        val render: (ByteArray, Int) -> Unit = { data, bytes ->
+        val render: (ByteArray, Int, Int) -> Unit = { data, bytes, sampleRate ->
             val startedAt = System.nanoTime()
             visualizerView.pcmClock.accept(data, bytes)
             if (isViewReady(this@installPcmRenderer::visualization)) visualization.acceptPcm(data, bytes)
             val visible = curvePanel != 1 && curvePanel != 4 || drivingDialog?.isShowing == true ||
                 popupVisualizer != null || visualizerInPlayer()
             if (isViewReady(this@installPcmRenderer::visualizerView) && (visible || startedAt - lastHistoryAt >= 100_000_000L)) {
-                visualizerView.accept(data, bytes)
+                visualizerView.accept(data, bytes, sampleRate)
                 lastHistoryAt = startedAt
             }
         PerfTrace.sample("visual.fanoutNs", System.nanoTime() - startedAt)
         }
-        service?.player?.onPcm = render
+        service?.player?.onPcm = { data, bytes ->
+            render(data, bytes, service?.player?.outputSampleRate ?: 44_100)
+        }
         service?.radio?.onPcm = { data, bytes ->
-            render(data, bytes)
-            if (isLive && offlineAsrEnabled) offlineAsr.acceptPcm(data, bytes, service?.radio?.outputSampleRate ?: 44_100, 2)
+            val sampleRate = service?.radio?.outputSampleRate ?: 44_100
+            render(data, bytes, sampleRate)
+            if (isLive && offlineAsrEnabled) offlineAsr.acceptPcm(data, bytes, sampleRate, 2)
         }
     }
 

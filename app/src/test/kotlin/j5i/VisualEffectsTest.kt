@@ -116,6 +116,118 @@ class VisualEffectsTest {
         assertEquals(0, nextGraphStyle(graphStyleKeys.lastIndex, true))
         assertEquals(graphStyleKeys.lastIndex, nextGraphStyle(0, false))
     }
+    @Test fun mergedNatureVisualKeepsLegacyRecipesAndCyclesScenes() {
+        assertEquals(20 to null, normalizeVisualMode(20))
+        assertEquals(20 to 1, normalizeVisualMode(21))
+        assertEquals(20 to 2, normalizeVisualMode(23))
+        assertEquals(20 to 3, normalizeVisualMode(25))
+        assertEquals(5 to null, normalizeVisualMode(5))
+        assertEquals(1, nextNatureVisual(0, true))
+        assertEquals(3, nextNatureVisual(0, false))
+        assertEquals(0, nextNatureVisual(3, true))
+        assertTrue(isVerticalGraphSwipe(8f, -70f, 48f))
+        val legacy = VisualCreative(mode = 23)
+        assertEquals(legacy, VisualCreative.decode(legacy.encode()))
+    }
+    @Test fun spectrumCoversExpandedRangeAndAllBins() {
+        assertEquals(20.0, spectrumBinHz(0, 256, 44100), .0001)
+        assertEquals(20000.0, spectrumBinHz(255, 256, 44100), .01)
+        assertEquals(15680.0, spectrumBinHz(255, 256, 32000), .01)
+        val levels = doubleArrayOf(.1, .9, .2, .8)
+        assertEquals(.9f, spectrumColumnLevel(levels, 0, 2), .0001f)
+        assertEquals(.8f, spectrumColumnLevel(levels, 1, 2), .0001f)
+    }
+    @Test fun spectrogramRowsFollowAudioClockAcrossPacketSizes() {
+        val frames = 44100
+        val pcm = sinePcm(frames, 1000.0)
+        fun rowsFor(chunkFrames: Int): List<ByteArray> {
+            val analyzer = SpectrogramAnalyzer()
+            val rows = mutableListOf<ByteArray>()
+            var offset = 0
+            while (offset < frames) {
+                val count = minOf(chunkFrames, frames - offset)
+                val chunk = ByteArray(count * 4)
+                System.arraycopy(pcm, offset * 4, chunk, 0, chunk.size)
+                analyzer.addPcm(chunk, chunk.size) { rows += it }
+                offset += count
+            }
+            return rows
+        }
+        val whole = rowsFor(frames)
+        val small = rowsFor(512)
+        val medium = rowsFor(4096)
+        val expected = 1 + (frames - SPECTROGRAM_WINDOW_FRAMES) / SpectrogramAnalyzer().hopFrames
+        assertEquals(expected, whole.size)
+        assertEquals(whole.size, small.size)
+        assertEquals(whole.size, medium.size)
+        for (index in whole.indices) {
+            assertTrue(whole[index].contentEquals(small[index]))
+            assertTrue(whole[index].contentEquals(medium[index]))
+        }
+    }
+    @Test fun spectrogramMapsTonesToMatchingLogFrequencyAndStaysSmooth() {
+        fun analyzeTone(hz: Double): List<ByteArray> {
+            val analyzer = SpectrogramAnalyzer()
+            val pcm = sinePcm(22050, hz)
+            val rows = mutableListOf<ByteArray>()
+            analyzer.addPcm(pcm, pcm.size) { rows += it }
+            return rows
+        }
+        val low = analyzeTone(1000.0)
+        val high = analyzeTone(8000.0)
+        val lowRow = low.last()
+        val highRow = high.last()
+        val lowPeak = lowRow.indices.maxByOrNull { lowRow[it].toInt() and 0xff }!!
+        val highPeak = highRow.indices.maxByOrNull { highRow[it].toInt() and 0xff }!!
+        assertTrue(abs(spectrumBinHz(lowPeak, SPECTROGRAM_COLUMNS, 44100) - 1000.0) < 120.0)
+        assertTrue(abs(spectrumBinHz(highPeak, SPECTROGRAM_COLUMNS, 44100) - 8000.0) < 900.0)
+        assertTrue(highPeak > lowPeak)
+        val lowPeakLevel = lowRow[lowPeak].toInt() and 0xff
+        assertTrue(lowPeakLevel in 170..230, "tone peak $lowPeakLevel should stay bright without clipping to white")
+        for (index in 2 until low.size) {
+            val before = low[index - 1][lowPeak].toInt() and 0xff
+            val after = low[index][lowPeak].toInt() and 0xff
+            assertTrue(abs(before - after) <= 24, "row $index jumped $before -> $after")
+        }
+        val silent = SpectrogramAnalyzer()
+        var silentRow: ByteArray? = null
+        val zeros = ByteArray(44100 * 4)
+        silent.addPcm(zeros, zeros.size) { silentRow = it }
+        assertTrue(silentRow!!.all { (it.toInt() and 0xff) <= 2 })
+    }
+    @Test fun spectrogramPaletteIsSmoothHeatmap() {
+        assertEquals(256, spectrogramPalette.size)
+        assertEquals(0, spectrogramPalette.first() and 0xffffff)
+        assertEquals(0xffffff, spectrogramPalette.last() and 0xffffff)
+        for (index in 1 until spectrogramPalette.size) {
+            val before = spectrogramPalette[index - 1]
+            val after = spectrogramPalette[index]
+            for (shift in listOf(16, 8, 0)) {
+                val delta = abs(((before shr shift) and 0xff) - ((after shr shift) and 0xff))
+                assertTrue(delta <= 8, "palette jumped by $delta at $index")
+            }
+        }
+    }
+    private fun sinePcm(frames: Int, hz: Double, sampleRate: Int = 44100, amplitude: Double = 0.5): ByteArray {
+        val data = ByteArray(frames * 4)
+        for (frame in 0 until frames) {
+            val value = (kotlin.math.sin(2.0 * kotlin.math.PI * hz * frame / sampleRate) * amplitude * 32767)
+                .toInt().coerceIn(-32768, 32767)
+            val offset = frame * 4
+            data[offset] = value.toByte()
+            data[offset + 1] = (value shr 8).toByte()
+            data[offset + 2] = value.toByte()
+            data[offset + 3] = (value shr 8).toByte()
+        }
+        return data
+    }
+    @Test fun graphColorsBlendBetweenThemeAccents() {
+        val red = 0xffff0000.toInt()
+        val green = 0xff00ff00.toInt()
+        assertEquals(red, blendVisualColor(red, green, 0f))
+        assertEquals(green, blendVisualColor(red, green, 1f))
+        assertEquals(0xff7f7f00.toInt(), blendVisualColor(red, green, .5f))
+    }
     @Test fun flowerProjectionHasDepthAndPerspective() {
         val near = projectFlowerPoint(.4, .2, .5, .8, 100f)
         val far = projectFlowerPoint(.4, .2, -.5, .8, 100f)
@@ -207,9 +319,10 @@ class VisualEffectsTest {
     @Test fun ripplesFollowMobiusAndPhotoEffectsStayTogether() {
         val modes = exclusiveVisualModes.map { it.second }
         assertEquals(22, modes[modes.indexOf(12) + 1])
-        assertEquals(listOf(20, 21, 23, 25), modes.drop(modes.indexOf(20)).take(4))
+        assertEquals(26, modes[modes.indexOf(20) + 1])
+        assertTrue(modes.none { it in listOf(21, 23, 25) })
         assertTrue(visualModeGroups.any { (_, ids) -> ids.containsAll(listOf(12, 22)) })
-        assertTrue(visualModeGroups.any { (_, ids) -> ids.containsAll(listOf(20, 21, 23, 25)) })
+        assertTrue(visualModeGroups.any { (_, ids) -> 20 in ids && ids.none { it in listOf(21, 23, 25) } })
     }
     @Test fun seasonTerrainIsContinuousAcrossWrapAndFrames() {
         for (depth in listOf(0f, .5f, 1f)) {
@@ -345,7 +458,7 @@ class VisualEffectsTest {
     @Test fun drivingCyclesThroughEveryEffectInBothDirections() {
         val modes = exclusiveVisualModes.map { it.second }
         val effects = modes.filter { it != SPATIAL_AVATAR_MODE }
-        assertEquals((1..40).filter { it != 9 && it != 24 }.toSet(), effects.toSet())
+        assertEquals((1..40).filter { it != 9 && it != 24 && it !in listOf(21, 23, 25) }.toSet(), effects.toSet())
         assertEquals(effects.toSet(), visualModeGroups.flatMap { it.second }.toSet())
         assertEquals(effects.size, visualModeGroups.sumOf { it.second.size })
         var current = 3

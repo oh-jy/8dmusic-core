@@ -17,6 +17,8 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.view.animation.AccelerateInterpolator
+import android.view.animation.DecelerateInterpolator
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -96,6 +98,8 @@ class PlaylistDialog(
     }
     private var saveOpen = false
     private var reorderMode = false
+    private var dismissing = false
+    private var dismissAnimationToken = 0
     private var filtersExpanded = !embedded
     private var folderPath = emptyList<String>()
     private val rowViews = mutableMapOf<Long, View>()
@@ -105,7 +109,16 @@ class PlaylistDialog(
 
     fun dismiss() {
         resetDrag()
-        if (!embedded) dialog?.dismiss()
+        if (!embedded) {
+            dismissing = false
+            dismissAnimationToken++
+            if (::root.isInitialized) {
+                root.animate().cancel()
+                root.alpha = 1f
+                root.translationY = 0f
+            }
+            dialog?.dismiss()
+        }
     }
 
     fun refreshContent() {
@@ -137,6 +150,11 @@ class PlaylistDialog(
     fun show() {
         if (embedded) return
         if (!::root.isInitialized) buildContent()
+        dismissing = false
+        dismissAnimationToken++
+        root.animate().cancel()
+        root.alpha = 0f
+        root.translationY = dp(28).toFloat()
         dialog = Dialog(context).apply {
             setContentView(root, ViewGroup.LayoutParams(-1, -1))
             window?.setBackgroundDrawable(null)
@@ -146,11 +164,46 @@ class PlaylistDialog(
         }
         dialog?.show()
         dialog?.let { ThemeUi.layoutSheet(it) }
+        root.animate()
+            .alpha(1f)
+            .translationY(0f)
+            .setDuration(220L)
+            .setInterpolator(DecelerateInterpolator())
+            .start()
     }
 
     private fun close() {
+        if (dismissing) return
         resetDrag()
-        if (!embedded) dialog?.dismiss()
+        dismissAnimated()
+    }
+
+    private fun dismissAnimated(delayMs: Long = 0L) {
+        if (embedded) return
+        val d = dialog ?: return
+        if (!d.isShowing || dismissing) return
+        if (!::root.isInitialized) {
+            d.dismiss()
+            return
+        }
+        dismissing = true
+        val token = ++dismissAnimationToken
+        root.animate().cancel()
+        root.animate()
+            .alpha(0f)
+            .translationY(dp(28).toFloat())
+            .setStartDelay(delayMs)
+            .setDuration(210L)
+            .setInterpolator(AccelerateInterpolator())
+            .withEndAction {
+                if (token != dismissAnimationToken || !d.isShowing) return@withEndAction
+                dismissing = false
+                root.alpha = 1f
+                root.translationY = 0f
+                resetDrag()
+                d.dismiss()
+            }
+            .start()
     }
 
     private fun buildContent() {
@@ -564,6 +617,7 @@ class PlaylistDialog(
             isClickable = true
             isFocusable = true
             setOnClickListener { action() }
+            ThemeUi.pressFeedback(this)
             addView(ThemeUi.text(c, label, if (compact) 12f else 13f, p, bold = true).apply {
                 ThemeUi.hideOverflow(this)
             }, LinearLayout.LayoutParams(0, -2, 1f))
@@ -589,6 +643,7 @@ class PlaylistDialog(
                 folderPath = folderPath.dropLast(1)
                 refresh(scrollToPlaying = false)
             }
+            ThemeUi.pressFeedback(this)
             addView(ThemeUi.text(c, "↑ ${t("local.group.back")}", ThemeUi.TEXT_META, p,
                 role = ThemeUi.ROLE_ACCENT))
             addView(ThemeUi.text(c, folderPath.joinToString(" / "), ThemeUi.TEXT_CAPTION, p,
@@ -698,6 +753,7 @@ class PlaylistDialog(
         row.setOnClickListener {
             if (dragging < 0 && (!reorderMode || !draggable)) play(song)
         }
+        ThemeUi.pressFeedback(row)
         if (draggable) {
             row.findViewWithTag<TextView>("dragHandle")?.setOnTouchListener { view, event ->
                 when (event.actionMasked) {
@@ -717,8 +773,9 @@ class PlaylistDialog(
     }
 
     private fun play(song: MusicItem) {
+        if (dismissing) return
         onPlay(song)
-        if (!embedded) dismiss()
+        if (!embedded) dismissAnimated(70L)
     }
 
     private fun searchOnline(query: String, mvOnly: Boolean = false) {

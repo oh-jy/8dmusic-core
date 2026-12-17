@@ -6,16 +6,33 @@ import j5i.spatial8d.feature.update.*
 import j5i.spatial8d.feature.cache.*
 import j5i.spatial8d.MainActivity
 import android.app.Dialog
+import android.graphics.BitmapFactory
+import android.os.Build
+import android.view.ContextThemeWrapper
 import android.view.Gravity
 import android.view.ViewGroup
+import android.provider.MediaStore
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import j5i.spatial8d.audio.Lyrics
 import j5i.spatial8d.audio.LyricsCandidate
 import j5i.spatial8d.audio.LyricsResult
 import j5i.spatial8d.data.MusicItem
 import j5i.spatial8d.ui.ThemeUi
+import java.io.File
+import java.util.concurrent.TimeUnit
 import java.util.WeakHashMap
+
+private val scoreImageClient = OkHttpClient.Builder()
+    .connectTimeout(12, TimeUnit.SECONDS)
+    .readTimeout(20, TimeUnit.SECONDS)
+    .build()
+private const val scoreImageMaxBytes = 20L * 1024 * 1024
+
+private data class ScoreImage(val bytes: ByteArray, val extension: String, val mime: String)
 
 private data class DualLyricsState(
     val leftItem: MusicItem, val rightItem: MusicItem,
@@ -100,8 +117,204 @@ internal fun MainActivity.showLyricsActions(item: MusicItem, result: LyricsResul
     pushLyricsToVisualizer()
 }) {
     pickOption(t("lyrics.correct"), listOf(t("lyrics.search.action"), t("lyrics.edit.content")), -1) { choice ->
-        if (choice == 0) showLyricsCandidates(item, onSaved) else showLyricsEditor(item, result, onSaved)
+        when (choice) {
+            0 -> showLyricsCandidates(item, onSaved)
+            else -> showLyricsEditor(item, result, onSaved)
+        }
     }
+}
+
+private fun resolveScoreImageUrl(baseUrl: String?, url: String?): String? {
+    val raw = url?.trim().orEmpty()
+    if (raw.isEmpty() || raw.startsWith("data:", true)) return null
+    val resolved = runCatching { java.net.URI(baseUrl.orEmpty()).resolve(raw).toString() }.getOrDefault(raw)
+    return resolved.takeIf {
+        it.startsWith("http://", true) || it.startsWith("https://", true)
+    }
+}
+
+private fun MainActivity.fetchScoreImage(url: String, onResult: (ScoreImage?) -> Unit) {
+    Thread {
+        val result = runCatching {
+            val response = scoreImageClient.newCall(Request.Builder()
+                .url(url)
+                .header("User-Agent", "Mozilla/5.0")
+                .build()).execute()
+            response.use { value ->
+                require(value.isSuccessful) { "HTTP ${value.code}" }
+                val body = requireNotNull(value.body) { "Empty response" }
+                require(body.contentLength() <= scoreImageMaxBytes) { t("score.image.too_large") }
+                val bytes = body.bytes()
+                require(bytes.size <= scoreImageMaxBytes) { t("score.image.too_large") }
+                val mime = body.contentType()?.toString()?.substringBefore(';')?.trim().orEmpty()
+                    .takeIf { it.startsWith("image/") } ?: "image/jpeg"
+                val extension = when {
+                    mime.contains("png") -> "png"
+                    mime.contains("webp") -> "webp"
+                    mime.contains("gif") -> "gif"
+                    mime.contains("jpeg") || mime.contains("jpg") -> "jpg"
+                    else -> url.substringBefore('?').substringAfterLast('.', "")
+                        .takeIf { it.length in 3..4 && it.all(Char::isLetterOrDigit) } ?: "jpg"
+                }
+                ScoreImage(bytes, extension, mime)
+            }
+        }.getOrNull()
+        main.post { onResult(result) }
+    }.start()
+}
+
+private fun MainActivity.showScoreImageFullscreen(image: ScoreImage) {
+    val bitmap = runCatching { BitmapFactory.decodeByteArray(image.bytes, 0, image.bytes.size) }
+        .getOrNull() ?: run { toast(t("score.image.failed")); return }
+    lateinit var dialog: Dialog
+    dialog = Dialog(this, android.R.style.Theme_DeviceDefault_NoActionBar_Fullscreen).apply {
+        val root = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(palette.background)
+        }
+        root.addView(ImageView(context).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setImageBitmap(bitmap)
+            contentDescription = t("score.title")
+        }, LinearLayout.LayoutParams(-1, 0, 1f))
+        root.addView(ThemeUi.button(context, palette, t("close"), ThemeUi.ROLE_ACCENT_FILL) {
+            dialog.dismiss()
+        }, LinearLayout.LayoutParams(-1, -2).apply {
+            topMargin = ThemeUi.dp(context, 8f)
+            bottomMargin = ThemeUi.dp(context, 8f)
+        })
+        setContentView(root)
+        setOnDismissListener { bitmap.recycle() }
+    }
+    dialog.show()
+}
+
+private fun MainActivity.saveScoreImage(image: ScoreImage) {
+    val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date())
+    val name = "score-$stamp.${image.extension}"
+    runCatching {
+        if (Build.VERSION.SDK_INT >= 29) {
+            val values = android.content.ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, name)
+                put(MediaStore.Downloads.MIME_TYPE, image.mime)
+                put(MediaStore.Downloads.RELATIVE_PATH, "${android.os.Environment.DIRECTORY_DOWNLOADS}/8DTransfer")
+                put(MediaStore.Downloads.IS_PENDING, 1)
+            }
+            val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: error("Cannot create image file")
+            try {
+                requireNotNull(contentResolver.openOutputStream(uri, "w")).use { it.write(image.bytes) }
+                contentResolver.update(uri, android.content.ContentValues().apply {
+                    put(MediaStore.Downloads.IS_PENDING, 0)
+                }, null, null)
+            } catch (error: Exception) {
+                contentResolver.delete(uri, null, null)
+                throw error
+            }
+        } else {
+            val directory = File(getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS), "8DTransfer").apply { mkdirs() }
+            File(directory, name).writeBytes(image.bytes)
+        }
+    }.onSuccess { toast(t("score.image.saved")) }
+        .onFailure { toast("${t("score.image.failed")}: ${it.message}") }
+}
+
+private fun MainActivity.showScoreImageActions(url: String) {
+    pickOption(t("score.title"), listOf(t("score.image.view"), t("score.image.download")), -1) { choice ->
+        fetchScoreImage(url) { image ->
+            if (image == null) {
+                toast(t("score.image.failed"))
+                return@fetchScoreImage
+            }
+            when (choice) {
+                0 -> showScoreImageFullscreen(image)
+                else -> saveScoreImage(image)
+            }
+        }
+    }
+}
+
+internal fun MainActivity.showSheetMusicSearch(initialQuery: String = "") {
+    lateinit var dialog: Dialog
+    dialog = ThemeUi.showSheet(this, palette, t("score.title"), t("score.hint"), fullHeight = true, compactPicker = true) {
+        addView(ThemeUi.text(this@showSheetMusicSearch, t("score.image.hint"), 11f, palette, role = ThemeUi.ROLE_SUB))
+        val input = ThemeUi.input(this@showSheetMusicSearch, palette, t("score.query")).apply {
+            setText(initialQuery)
+            setSelection(text.length)
+        }
+        addView(input, LinearLayout.LayoutParams(-1, -2))
+        val web = android.webkit.WebView(ContextThemeWrapper(
+            this@showSheetMusicSearch,
+            if (dark) android.R.style.Theme_DeviceDefault else android.R.style.Theme_DeviceDefault_Light
+        )).apply {
+            setBackgroundColor(palette.surface)
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.allowFileAccess = false
+            settings.allowContentAccess = false
+            settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            if (android.os.Build.VERSION.SDK_INT >= 33) settings.isAlgorithmicDarkeningAllowed = true
+            setOnLongClickListener {
+                val webView = it as android.webkit.WebView
+                val hit = webView.hitTestResult
+                val imageUrl = if (hit.type == android.webkit.WebView.HitTestResult.IMAGE_TYPE ||
+                    hit.type == android.webkit.WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE) {
+                    resolveScoreImageUrl(webView.url, hit.extra)
+                } else null
+                if (imageUrl == null) false else {
+                    showScoreImageActions(imageUrl)
+                    true
+                }
+            }
+            setDownloadListener { url, _, _, _, _ ->
+                val imageUrl = resolveScoreImageUrl(this.url, url)
+                if (imageUrl == null) {
+                    toast(t("score.image.failed"))
+                    return@setDownloadListener
+                }
+                fetchScoreImage(imageUrl) { image ->
+                    if (image == null) toast(t("score.image.failed")) else saveScoreImage(image)
+                }
+            }
+            webViewClient = object : android.webkit.WebViewClient() {
+                override fun shouldOverrideUrlLoading(
+                    view: android.webkit.WebView,
+                    request: android.webkit.WebResourceRequest
+                ): Boolean = shouldOverrideUrlLoading(view, request.url.toString())
+
+                @Suppress("DEPRECATION")
+                override fun shouldOverrideUrlLoading(
+                    view: android.webkit.WebView,
+                    url: String
+                ): Boolean = android.net.Uri.parse(url).scheme !in setOf("http", "https")
+            }
+        }
+        fun openQuery(query: String) {
+            if (query.isEmpty()) {
+                toast(t("score.empty"))
+                return
+            }
+            val encoded = java.net.URLEncoder.encode(query, "UTF-8")
+            web.loadUrl("https://www.bing.com/search?q=$encoded")
+        }
+        addView(ThemeUi.row(this@showSheetMusicSearch).apply {
+            addView(ThemeUi.button(this@showSheetMusicSearch, palette, t("score.open"), ThemeUi.ROLE_ACCENT_FILL) {
+                openQuery(input.text.toString().trim())
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            listOf("score.staff", "score.numbered", "score.guitar").forEach { key ->
+                addView(ThemeUi.button(this@showSheetMusicSearch, palette, t(key), ThemeUi.ROLE_CONTROL) {
+                    openQuery("${input.text.toString().trim()} ${t(key)}".trim())
+                }, LinearLayout.LayoutParams(0, -2, 1f).apply {
+                    leftMargin = ThemeUi.dp(context, 4f)
+                })
+            }
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ThemeUi.dp(this@showSheetMusicSearch, 8f) })
+        addView(web, LinearLayout.LayoutParams(-1, 0, 1f).apply {
+            topMargin = ThemeUi.dp(this@showSheetMusicSearch, 8f)
+        })
+        if (input.text.isNotBlank()) openQuery(input.text.toString().trim())
+    }
+    dialog.show()
 }
 
 internal fun MainActivity.showLyricsEditor(item: MusicItem, result: LyricsResult?, onSaved: (LyricsResult) -> Unit) {
@@ -388,8 +601,10 @@ private class LyricsCandidateRow(
             val parts = mutableListOf<String>()
             parts += activity.t(if (candidate.synced) "lyrics.synced" else "lyrics.plain")
             if (trackDurationSeconds > 0) parts += activity.t("lyrics.current").format(activity.time(trackDurationSeconds))
-            if (candidate.lrcDurationSeconds > 0) parts += "LRC ${activity.time(candidate.lrcDurationSeconds)}"
-            else if (candidate.durationSeconds > 0) parts += activity.t("lyrics.duration").format(activity.time(candidate.durationSeconds))
+            val candidateDuration = candidate.lrcDurationSeconds.takeIf { it > 0 }
+                ?: candidate.candidateDurationSeconds.takeIf { it > 0 }
+                ?: candidate.durationSeconds
+            if (candidateDuration > 0) parts += activity.t("lyrics.duration").format(activity.time(candidateDuration))
             addView(ThemeUi.text(activity, parts.joinToString("  ·  "),
                 11f, activity.palette, role = ThemeUi.ROLE_SUB))
         }

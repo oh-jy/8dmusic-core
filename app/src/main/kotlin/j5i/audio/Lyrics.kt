@@ -47,7 +47,8 @@ data class LyricsCandidate(
     val source: String,
     val query: String,
     val synced: Boolean = false,
-    val lrcDurationSeconds: Double = 0.0
+    val lrcDurationSeconds: Double = 0.0,
+    val candidateDurationSeconds: Double = 0.0
 )
 
 /**
@@ -285,7 +286,8 @@ class Lyrics(context: Context) {
                 durationSeconds = row.optDouble("interval", 0.0),
                 source = "QQ",
                 query = mid,
-                synced = true
+                synced = true,
+                candidateDurationSeconds = row.optDouble("interval", 0.0)
             )
         }
         if (candidates.isNotEmpty()) return candidates
@@ -308,12 +310,19 @@ class Lyrics(context: Context) {
             val mid = row.optString("mid").ifBlank { row.optString("songmid") }
             val name = decode(row.optString("name").ifBlank { row.optString("songname") })
             if (mid.isBlank() || name.isBlank()) return@mapNotNull null
+            val duration = runCatching {
+                val detail = JSONObject(request("https://c.y.qq.com/v8/fcg-bin/fcg_play_single_song.fcg" +
+                    "?songmid=${encode(mid)}&format=json"))
+                (detail.optJSONArray("data") ?: JSONArray()).optJSONObject(0)
+                    ?.optDouble("interval", 0.0) ?: 0.0
+            }.getOrDefault(0.0)
             LyricsCandidate(
                 trackName = name,
                 artistName = decode(row.optString("singer")),
                 source = "QQ",
                 query = mid,
-                synced = true
+                synced = true,
+                candidateDurationSeconds = duration
             )
         }
     }

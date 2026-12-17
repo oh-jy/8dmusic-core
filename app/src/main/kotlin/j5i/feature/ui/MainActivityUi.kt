@@ -549,9 +549,13 @@ internal fun MainActivity.refreshPlayback() {
         playerPage?.updateLiveCaption(asrTranscript)
         if (isViewReady(this@refreshPlayback::lyricsView)) {
             if (isViewReady(this@refreshPlayback::visualizerView)) {
+                val creative = visualizerView.creative
                 lyricsView.visualClock = visualizerView.pcmClock
+                lyricsView.dark = dark
+                lyricsView.backgroundAlpha = creative.lyricBackgroundAlpha
+                lyricsView.backgroundBlur = creative.lyricBackgroundBlur.toFloat()
                 lyricsView.applyVisualStyle(currentLyricLines(),
-                    visualizerView.creative.lyricEffect, visualizerView.creative.lyricFontSize)
+                    creative.lyricEffect, creative.lyricFontSize)
             }
             lyricsView.seekEnabled = !isLive && player?.isPrepared == true
             lyricsView.setPosition(lyricPositionMs)
@@ -563,7 +567,7 @@ internal fun MainActivity.refreshPlayback() {
         }
         popupVisualizer?.setPosition(lyricPositionMs)
         val titleText = dual?.let { "${Lyrics.displayTitle(it.first.name)} / ${Lyrics.displayTitle(it.second.name)}" }
-            ?: currentItem?.name?.let(Lyrics::displayTitle) ?: t("no.song")
+            ?: currentItem?.let { Lyrics.displayTitleWithArtist(it.name, it.artist) } ?: t("no.song")
         if (!android.text.TextUtils.equals(songTitle.text, titleText)) songTitle.text = titleText
         refreshTrackTechnicalInfo()
         position.visibility = View.GONE
@@ -993,6 +997,7 @@ internal fun MainActivity.chooseExport() {
 
 internal fun MainActivity.pickOption(title: String, names: List<String>, selected: Int, twoColumns: Boolean = false,
         headerLabel: String? = null, headerAction: (() -> Unit)? = null,
+        optionPalette: (Int) -> ThemeUi.Palette? = { null },
         action: (Int) -> Unit) {
         lateinit var dialog: Dialog
         dialog = ThemeUi.showSheet(this, palette, title, compactPicker = true) {
@@ -1013,11 +1018,17 @@ internal fun MainActivity.pickOption(title: String, names: List<String>, selecte
             fun option(index: Int) = ThemeUi.text(this@pickOption, names[index],
                 if (twoColumns) 11f else 13f, palette,
                     bold = index == selected, role = if (index == selected) ThemeUi.ROLE_ACCENT else ThemeUi.ROLE_TEXT).apply {
+                    val preview = optionPalette(index)
+                    if (preview != null) {
+                        ThemeUi.applyTheme(this, preview)
+                        setTextColor(preview.accent)
+                    }
                     gravity = Gravity.CENTER_VERTICAL
                     ThemeUi.hideOverflow(this)
                     setPadding(ThemeUi.dp(this@pickOption, 10f), 0, ThemeUi.dp(this@pickOption, 10f), 0)
-                    background = ThemeUi.bgDrawable(this@pickOption,
-                        if (index == selected) palette.surfaceAlt else palette.surface, 8f)
+                    background = ThemeUi.bgDrawable(this@pickOption, preview?.let {
+                        if (index == selected) it.surfaceAlt else it.surface
+                    } ?: if (index == selected) palette.surfaceAlt else palette.surface, 8f)
                     setOnClickListener { dialog.dismiss(); action(index) }
                 }
             if (twoColumns) {

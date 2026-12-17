@@ -344,6 +344,7 @@ internal class HomeQueuePanel(private val activity: MainActivity) {
             includeFontPadding = false
         })
         setOnClickListener { if (!current) activity.playRadio(station) }
+        ThemeUi.pressFeedback(this)
         isClickable = true
     }
 
@@ -404,6 +405,7 @@ internal class HomeQueuePanel(private val activity: MainActivity) {
             activity.showPlaylist()
             true
         }
+        ThemeUi.pressFeedback(this)
         isClickable = true
     }
 

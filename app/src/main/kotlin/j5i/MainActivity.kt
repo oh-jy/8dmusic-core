@@ -146,6 +146,9 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
     internal var appPages: AppPageHost? = null
     internal var homeQueuePanel: HomeQueuePanel? = null
     internal var playerPage: PlayerPage? = null
+    internal var playerPageTransition: android.animation.Animator? = null
+    internal var homeTransition: android.animation.Animator? = null
+    internal var playerPageClosing = false
     internal var playerBarHeight = 0
     internal val equalizer by lazy { EqualizerController(this) }
     internal lateinit var status: TextView
@@ -257,6 +260,7 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
     internal var onlinePage = 1
     internal var onlineQuery = ""
     internal var onlineCategory: String? = null
+    internal var onlineGenre: String? = null
     internal var onlineCatalogPlaylist: String? = null
     internal var onlineResourceFilter = OnlineResourceFilter.ALL
     internal var pendingNfcOnlineSearch: String? = null
@@ -1129,6 +1133,8 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
         }
         val intent = Intent(Intent.ACTION_SEND).setType(mime)
             .putExtra(Intent.EXTRA_STREAM, shareUri)
+            .putExtra(Intent.EXTRA_SUBJECT, t("share.song.title"))
+            .putExtra(Intent.EXTRA_TEXT, Lyrics.displayTitleWithArtist(item.name, item.artist))
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         intent.clipData = android.content.ClipData.newRawUri(item.name, shareUri)
         runCatching { startActivity(Intent.createChooser(intent, t("share.song.title"))) }
@@ -1142,8 +1148,7 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
     override fun addAudio() = openAudio.launch(arrayOf("audio/*"))
 
     override fun editMetadata(item: MusicItem) {
-        currentItem = item
-        showMetadataEditor()
+        showMetadataEditor(item)
     }
 
 }

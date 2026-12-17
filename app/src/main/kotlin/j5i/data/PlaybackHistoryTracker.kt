@@ -123,12 +123,12 @@ class PlaybackHistoryTracker(
     private data class TrackMeta(val name: String, val artist: String, val album: String, val uri: String)
 
     companion object {
-        /** 有效会话最短 30 秒，避免误触算播放。 */
-        private const val MIN_SESSION_SECONDS = 30
+        /** 播放不足 10 秒的试听不建立记录，也不纳入统计。 */
+        private const val MIN_SESSION_SECONDS = MIN_PLAYBACK_HISTORY_SECONDS
         /** 两次 tick 间隔超过 5 分钟视为新会话。 */
         private const val SESSION_GAP_SECONDS = 300
         private const val SESSION_GAP_MS = SESSION_GAP_SECONDS * 1000L
-        /** 播放中每累计 30 秒落一次盘；同一会话只更新同一条记录。 */
-        private const val CHECKPOINT_SECONDS = 30
+        /** 播放中每累计 5 秒更新一次时长；同一会话只更新同一条记录。 */
+        private const val CHECKPOINT_SECONDS = 5
     }
 }

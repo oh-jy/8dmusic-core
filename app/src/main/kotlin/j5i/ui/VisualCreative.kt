@@ -61,11 +61,11 @@ internal data class VisualCreative(val hue: Int = 0, val overlay: Int = 0, val w
             val lyricBackgroundAlpha = json.optInt("lyricBackgroundAlpha", 100)
             val lyricBackgroundBlur = json.optInt("lyricBackgroundBlur", 28)
             require(hue in 0..359 && overlay in listOf(0, 18, 19, 30))
-            require(mode == null || mode == 0 || mode == SPATIAL_CURVE_MODE || exclusiveVisualModes.any { it.second == mode })
+            require(mode == null || mode == 0 || mode == SPATIAL_CURVE_MODE || isVisualModeSupported(mode))
             require(backgroundAlpha in 0..100 && density in 25..200 && brightness in 25..150 && watermarkPosition in 0..3 && intensity in 25..200 &&
                 backgroundBlur in 0..24 && outroMotif in 1..3 && outroDuration in 1..5 && outroMotifs in 1..31)
             require(randomMinSeconds in 1..60 && randomMaxSeconds in randomMinSeconds..60 && randomModes.isNotEmpty() &&
-                randomModes.distinct().size == randomModes.size && randomModes.all { it == 0 || exclusiveVisualModes.any { mode -> mode.second == it } })
+                randomModes.distinct().size == randomModes.size && randomModes.all { it == 0 || isVisualModeSupported(it) })
             require(lyricLines in listOf(0, 1, 3) && lyricOffset in -2000..2000 &&
                 lyricEffect in 0..16 && lyricFontSize in 50..200 &&
                 lyricBackgroundAlpha in 0..100 && lyricBackgroundBlur in 0..28)

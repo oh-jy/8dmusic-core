@@ -72,7 +72,8 @@ class WaveformView(context: Context) : View(context) {
         val visible = minOf(snapshotCount, snapshotSamples.size)
         val density = resources.displayMetrics.density
         val horizontalPadding = 6f * density
-        paint.color = if (dark) 0xff91b9e8.toInt() else 0xff315f91.toInt()
+        val palette = ThemeUi.palette(dark)
+        paint.color = palette.accent
         paint.strokeWidth = 1f
         val contentTop = 0f
         val contentBottom = h
@@ -95,7 +96,7 @@ class WaveformView(context: Context) : View(context) {
         val oldAlign = paint.textAlign
         paint.textAlign = Paint.Align.LEFT
         paint.textSize = 9f * density
-        paint.color = ThemeUi.palette(dark).sub
+        paint.color = palette.sub
         paint.setShadowLayer(2f * density, 0f, 0f, if (dark) android.graphics.Color.BLACK else android.graphics.Color.WHITE)
         var x = horizontalPadding
         var y = 14f * density
@@ -122,9 +123,12 @@ class WaveformView(context: Context) : View(context) {
         val amplitude = height * .48f
         val frames = visible / 2
         val bands = synchronized(lock) { spectrum.copyOf() }
-        paint.color = if (dark) 0xff48e1dc.toInt() else 0xff007e80.toInt()
+        val palette = ThemeUi.palette(dark)
+        val primary = palette.accent
+        val secondary = palette.accentAlt
+        paint.color = primary
         paint.style = Paint.Style.FILL
-        val columns = when (style) { in 5..8 -> 64; 2 -> 80; else -> 160 }
+        val columns = when (style) { in 5..8 -> 128; 2 -> 80; else -> 160 }
         val cell = width.toFloat() / columns
         fun sample(frame: Int): Float {
             val offset = (count - visible + frame.coerceIn(0, frames - 1) * 2) % data.size
@@ -139,7 +143,8 @@ class WaveformView(context: Context) : View(context) {
         }
         if (style in 5..8) {
             for (column in 0 until columns) {
-                val value = bands[column * bands.size / columns].toFloat().coerceIn(0f, 1f)
+                val value = spectrumColumnLevel(bands, column, columns)
+                paint.color = blendVisualColor(primary, secondary, column / (columns - 1f))
                 val x = (column + .5f) * cell
                 if (style == 5 || style == 8) {
                     val extent = value * amplitude
@@ -158,6 +163,7 @@ class WaveformView(context: Context) : View(context) {
             val lines = when (style) { 9 -> 5; 10 -> 12; 11 -> 7; else -> 2 }
             for (line in 0 until lines) {
                 path.rewind()
+                paint.color = if (line % 2 == 0) primary else secondary
                 paint.style = if (style == 9) Paint.Style.FILL else Paint.Style.STROKE
                 paint.strokeWidth = density * if (style == 12) 1.5f else .8f
                 paint.alpha = if (style == 9) 45 else (95 + line * 12).coerceAtMost(230)
@@ -176,6 +182,7 @@ class WaveformView(context: Context) : View(context) {
             }
         } else {
             paint.strokeWidth = if (style == 1) maxOf(1f, cell) else density
+            paint.color = primary
             for (column in 0 until columns) {
                 val value = level(column)
                 val x = (column + .5f) * cell

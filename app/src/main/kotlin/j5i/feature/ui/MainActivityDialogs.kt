@@ -7,12 +7,14 @@ import j5i.spatial8d.feature.cache.*
 import j5i.spatial8d.MainActivity
 import j5i.spatial8d.R
 import j5i.spatial8d.BuildConfig
+import j5i.spatial8d.data.MusicItem
 import androidx.core.content.pm.PackageInfoCompat
 import android.app.Dialog
 import android.os.SystemClock
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
@@ -171,9 +173,16 @@ internal fun MainActivity.showSettingsSheet() {
             val colors = listOf("theme.blue", "theme.orange", "theme.neutral", "theme.rose", "theme.violet",
                 "theme.vibrant", "theme.glass", "theme.frosted", "theme.aurora").map { t(it) }
             val selectedColor = ThemeUi.colorTheme.coerceIn(colors.indices)
+            val previewPalettes = colors.indices.map { index ->
+                val original = ThemeUi.colorTheme
+                ThemeUi.colorTheme = index
+                val preview = ThemeUi.palette(dark)
+                ThemeUi.colorTheme = original
+                preview
+            }
             buttons(entry("theme", iconRes = R.drawable.ic_settings) { showThemePicker() },
                 entry("theme.color", colors[selectedColor], iconRes = R.drawable.ic_orbit) {
-                    pickOption(t("theme.color"), colors, selectedColor) { index ->
+                    pickOption(t("theme.color"), colors, selectedColor, optionPalette = { previewPalettes.getOrNull(it) }) { index ->
                         preferences.edit().putInt("colorThemeV2", index).apply()
                         ThemeUi.colorTheme = index
                         refreshTheme()
@@ -384,6 +393,10 @@ internal fun MainActivity.updateDriving() {
 
 internal fun MainActivity.showMetadataEditor() {
         val item = currentItem ?: return
+        showMetadataEditor(item)
+}
+
+internal fun MainActivity.showMetadataEditor(item: MusicItem) {
         if (isLive || item.uri.startsWith("http")) { toast(t("metadata.read.only")); return }
         lateinit var dialog: Dialog
         dialog = ThemeUi.showSheet(this, palette, t("metadata"), fullHeight = false) {
@@ -408,7 +421,7 @@ internal fun MainActivity.showMetadataEditor() {
             addView(ThemeUi.button(this@showMetadataEditor, palette, t("metadata.save"), ThemeUi.ROLE_ACCENT_FILL) {
                 try {
                     val updated = musicStore.updateMetadata(item, title.text.toString(), artist.text.toString(), album.text.toString())
-                    currentItem = updated
+                    if (currentItem?.uri == updated.uri) currentItem = updated
                     songs = songs.map { if (it.uri == updated.uri) updated else it }.toMutableList()
                     currentQueue = currentQueue.map { if (it.uri == updated.uri) updated else it }
                     dialog.dismiss()
@@ -475,12 +488,19 @@ internal fun MainActivity.showExitDialog() {
                 })
             })
         }
-        exitDialog = Dialog(this).apply {
-            setContentView(content)
-            window?.setBackgroundDrawable(null)
-            window?.setDimAmount(0.45f)
-            window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-            setOnShowListener { window?.setLayout(ThemeUi.dp(this@showExitDialog, 292f), ViewGroup.LayoutParams.WRAP_CONTENT) }
+        val overlay = FrameLayout(this).apply {
+            setBackgroundColor(0x73000000)
+            addView(content, FrameLayout.LayoutParams(
+                ThemeUi.dp(this@showExitDialog, 292f), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+        }
+        exitDialog = Dialog(this, android.R.style.Theme_Translucent_NoTitleBar).apply {
+            setContentView(overlay, ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
+            window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            window?.setGravity(Gravity.CENTER)
+            window?.setDimAmount(0f)
+            setCanceledOnTouchOutside(false)
         }
         exitDialog?.show()
     }

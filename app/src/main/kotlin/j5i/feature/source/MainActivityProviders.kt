@@ -680,6 +680,7 @@ internal fun MainActivity.populateSourceSheet(body: LinearLayout, online: Boolea
                         minWidth = kotlin.math.ceil(maxOf(paint.measureText("LIVE ▸"), paint.measureText("${t("play")} ▸"))).toInt()
                     })
                     setOnClickListener { playRadio(station) }
+                    ThemeUi.pressFeedback(this)
                 })
             }
             if (visibleStationCount < ordered.size) rows.addView(ThemeUi.button(this, palette, t("source.more")) {
@@ -722,6 +723,7 @@ internal fun MainActivity.populateSourceSheet(body: LinearLayout, online: Boolea
             if (providerSelection != source.first) onlineAutoSource = null
             providerSelection = source.first
             onlineCategory = null
+            onlineGenre = null
             onlineCatalogPlaylist = null
             providerRequest++
             providerResults = emptyList()
@@ -757,6 +759,35 @@ internal fun MainActivity.populateSourceSheet(body: LinearLayout, online: Boolea
     body.addView(resourceFilters, LinearLayout.LayoutParams(-1, -2).apply {
         bottomMargin = ThemeUi.dp(this@populateSourceSheet, 4f)
     })
+    val genres = listOf(
+        null to t("source.filter.all"),
+        "DJ" to "DJ",
+        "轻音乐" to t("online.genre.light"),
+        "摇滚" to t("online.genre.rock"),
+        "民谣" to t("online.genre.folk"),
+        "古典" to t("online.genre.classical"),
+        "爵士" to t("online.genre.jazz"),
+        "电子" to t("online.genre.electronic")
+    )
+    body.addView(HorizontalScrollView(this).apply {
+        isHorizontalScrollBarEnabled = false
+        addView(ThemeUi.row(this@populateSourceSheet).apply {
+            genres.forEach { (genre, label) ->
+                addView(compactButton(label, onlineGenre == genre) {
+                    onlineGenre = genre
+                    onlineAutoSource = null
+                    onlinePage = 1
+                    providerRequest++
+                    providerResults = emptyList()
+                    pluginResults = emptyList()
+                    populateSourceSheet(body, true)
+                })
+            }
+        })
+        layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
+            bottomMargin = ThemeUi.dp(this@populateSourceSheet, 4f)
+        }
+    })
     val selectedPlugin = visiblePlugins.firstOrNull { it.descriptor.id == selected.first }
     val selectedData = entries.firstOrNull { it.definition.id == selected.first }
     if (selectedPlugin != null && "catalog" in selectedPlugin.descriptor.capabilities) {
@@ -768,6 +799,7 @@ internal fun MainActivity.populateSourceSheet(body: LinearLayout, online: Boolea
         ) + if (loggedIn) listOf("favorite_playlists" to t("source.category.favorite_playlists")) else emptyList()
         fun chooseCategory(category: String?) {
             onlineCategory = if (category != null && onlineCategory == category) null else category
+            onlineGenre = null
             onlineCatalogPlaylist = null
             onlineQuery = ""
             onlinePage = 1
@@ -913,6 +945,7 @@ internal fun MainActivity.populateSourceSheet(body: LinearLayout, online: Boolea
                 })
             addView(ThemeUi.text(this@populateSourceSheet, if (available) "${t("play")} ▸" else t("source.no_audio"), 10f, palette, role = ThemeUi.ROLE_ACCENT))
             setOnClickListener { play() }
+            ThemeUi.pressFeedback(this)
         })
     }
     visiblePluginResults.forEach { (id, track) ->
@@ -1176,7 +1209,7 @@ private fun MainActivity.refreshOnlineResults(body: LinearLayout, scrollY: Int) 
 private fun MainActivity.searchAggregateProviders(body: LinearLayout, providers: List<ProviderDefinition>,
     plugins: List<j5i.spatial8d.provider.ProviderPluginStore.Entry>, append: Boolean) {
     val requestId = ++providerRequest
-    val query = onlineQuery
+    val query = onlineSearchQuery()
     val page = onlinePage
     val scrollY = (0 until body.childCount).mapNotNull { body.getChildAt(it) as? ScrollView }
         .lastOrNull()?.scrollY ?: 0
@@ -1240,6 +1273,16 @@ internal fun MainActivity.refreshProviderUi() {
     }
 }
 
+internal fun MainActivity.onlineSearchQuery(): String {
+    val query = onlineQuery.trim()
+    val genre = onlineGenre?.takeIf { it !in setOf("all", "全部") && !it.startsWith("source.") }?.trim().orEmpty()
+    return when {
+        genre.isEmpty() -> query
+        query.isEmpty() -> genre
+        else -> "$query $genre"
+    }
+}
+
 /** 本地歌曲里的“搜同名/歌手/专辑/MV”统一跳转到独立在线页。 */
 internal fun MainActivity.openOnlineSearch(query: String, mvOnly: Boolean = false) {
     playlistDialog?.dismiss()
@@ -1247,6 +1290,7 @@ internal fun MainActivity.openOnlineSearch(query: String, mvOnly: Boolean = fals
     providerSelection = "@aggregate"
     onlineQuery = query
     onlineCategory = null
+    onlineGenre = null
     onlineCatalogPlaylist = null
     onlineResourceFilter = if (mvOnly) OnlineResourceFilter.MV else OnlineResourceFilter.ALL
     providerResults = emptyList()
@@ -1263,7 +1307,7 @@ internal fun MainActivity.openOnlineSearch(query: String, mvOnly: Boolean = fals
 
 private fun MainActivity.searchPluginProvider(body: LinearLayout, entry: j5i.spatial8d.provider.ProviderPluginStore.Entry, append: Boolean) {
     val requestId = ++providerRequest
-    val query = onlineQuery
+    val query = onlineSearchQuery()
     val page = onlinePage
     val scrollY = (0 until body.childCount).mapNotNull { body.getChildAt(it) as? ScrollView }
         .lastOrNull()?.scrollY ?: 0
@@ -1316,7 +1360,7 @@ private fun MainActivity.expandPluginCatalog(id: String, catalog: org.json.JSONO
 
 private fun MainActivity.searchImportedProvider(body: LinearLayout, provider: ProviderDefinition, append: Boolean) {
     val request = ++providerRequest
-    val query = onlineQuery
+    val query = onlineSearchQuery()
     val page = onlinePage
     val scrollY = (0 until body.childCount).mapNotNull { body.getChildAt(it) as? ScrollView }
         .lastOrNull()?.scrollY ?: 0

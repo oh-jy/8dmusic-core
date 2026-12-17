@@ -1,6 +1,7 @@
 package j5i.spatial8d.data
 
 import j5i.spatial8d.audio.Lyrics
+import j5i.spatial8d.audio.MediaMetadataText
 import java.util.Calendar
 import java.util.Locale
 import java.util.TimeZone
@@ -10,9 +11,10 @@ data class PlaybackStats(
     val entries: List<PlaybackHistoryEntry>,
 ) {
     private val zone: TimeZone = TimeZone.getDefault()
+    private val countedEntries = entries.filter { it.listenedSeconds >= MIN_PLAYBACK_HISTORY_SECONDS }
 
     fun listenedSecondsBetween(startMillis: Long, endMillis: Long): Int =
-        entries.filter { it.playedAt in startMillis until endMillis }.sumOf { it.listenedSeconds }
+        countedEntries.filter { it.playedAt in startMillis until endMillis }.sumOf { it.listenedSeconds }
 
     fun todaySeconds(nowMillis: Long = System.currentTimeMillis()): Int =
         listenedSecondsBetween(startOfDay(nowMillis), nowMillis + 1)
@@ -21,7 +23,7 @@ data class PlaybackStats(
         listenedSecondsBetween(startOfDay(nowMillis) - 6 * 86_400_000L, nowMillis + 1)
 
     fun streakDays(nowMillis: Long = System.currentTimeMillis()): Int {
-        val days = entries.map { HistoryTime.dayKey(it.playedAt, zone) }.toSet()
+        val days = countedEntries.map { HistoryTime.dayKey(it.playedAt, zone) }.toSet()
         if (days.isEmpty()) return 0
         var streak = 0
         var cursor = startOfDay(nowMillis)
@@ -36,18 +38,19 @@ data class PlaybackStats(
     fun topArtist(): String? = artistTotals(1).firstOrNull()?.first
 
     fun artistTotals(limit: Int = 5): List<Pair<String, Int>> =
-        entries.groupBy { it.artist.ifBlank { "未知歌手" } }
+        countedEntries.filter { MediaMetadataText.artist(it.artist).isNotEmpty() }
+            .groupBy { MediaMetadataText.artist(it.artist) }
             .mapValues { (_, rows) -> rows.sumOf { it.listenedSeconds } }
             .entries.sortedByDescending { it.value }.take(limit).map { it.key to it.value }
 
     fun trackTotals(limit: Int = 20): List<Pair<PlaybackHistoryEntry, Int>> =
-        entries.groupBy { it.trackKey }
+        countedEntries.groupBy { it.trackKey }
             .map { (_, rows) -> rows.maxByOrNull { it.playedAt }!! to rows.sumOf { it.listenedSeconds } }
             .sortedByDescending { it.second }.take(limit)
 
     /** 同一首歌跨来源/链接合并，按累计播放时长降序；代表记录取最近一次播放。 */
     fun songTotals(limit: Int = 20): List<Pair<PlaybackHistoryEntry, Int>> =
-        entries.groupBy { entry ->
+        countedEntries.groupBy { entry ->
             val title = Lyrics.displaySongTitle(entry.name, entry.artist).lowercase(Locale.ROOT)
             val artist = entry.artist.trim().lowercase(Locale.ROOT)
             "$title|$artist"
@@ -58,12 +61,12 @@ data class PlaybackStats(
             .take(limit)
 
     fun recentTracks(limit: Int = 20): List<PlaybackHistoryEntry> =
-        entries.sortedByDescending { it.playedAt }.take(limit)
+        countedEntries.sortedByDescending { it.playedAt }.take(limit)
 
     /** 最近 days 天，每天收听秒数；返回按日期升序的 dayKey→seconds 映射。 */
     fun dailySeconds(days: Int = 14, nowMillis: Long = System.currentTimeMillis()):
         List<Pair<String, Int>> {
-        val byDay = entries.groupBy { HistoryTime.dayKey(it.playedAt, zone) }
+        val byDay = countedEntries.groupBy { HistoryTime.dayKey(it.playedAt, zone) }
             .mapValues { (_, rows) -> rows.sumOf { it.listenedSeconds } }
         return (days - 1 downTo 0).map { offset ->
             val day = startOfDay(nowMillis) - offset * 86_400_000L
@@ -75,7 +78,7 @@ data class PlaybackStats(
     fun weekdayHourMatrix(nowMillis: Long = System.currentTimeMillis()): List<IntArray> {
         val matrix = List(5) { IntArray(7) }
         val weekStart = startOfWeek(nowMillis)
-        entries.filter { it.playedAt >= weekStart }.forEach { entry ->
+        countedEntries.filter { it.playedAt >= weekStart }.forEach { entry ->
             val calendar = Calendar.getInstance(zone, Locale.US).apply { timeInMillis = entry.playedAt }
             val dayIndex = (calendar.get(Calendar.DAY_OF_WEEK) + 5) % 7
             matrix[HistoryTime.hourBucket(entry.playedAt, zone)][dayIndex] += entry.listenedSeconds
@@ -85,7 +88,7 @@ data class PlaybackStats(
 
     /** 本地/在线/电台三段收听时长；电台含 FM 与回听。 */
     fun sourceBreakdown(startMillis: Long, endMillis: Long): Map<String, Int> =
-        entries.filter { it.playedAt in startMillis until endMillis }
+        countedEntries.filter { it.playedAt in startMillis until endMillis }
             .groupBy { it.source }
             .mapValues { (_, rows) -> rows.sumOf { it.listenedSeconds } }
 

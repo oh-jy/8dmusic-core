@@ -51,7 +51,7 @@ class LyricsFocusTest {
         val original = VisualCreative(lyricBackgroundAlpha = 0, lyricBackgroundBlur = 28)
         val decoded = VisualCreative.decode(original.encode())
         assertEquals(0, decoded.lyricBackgroundAlpha)
-        assertEquals(3, LyricsImageTransition.entries.size)
+        assertEquals(7, LyricsImageTransition.entries.size)
         repeat(30) { check(nextLyricsImageTransition() in LyricsImageTransition.entries) }
     }
 }
