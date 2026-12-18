@@ -340,13 +340,20 @@ class VisualEffectsTest {
         assertTrue(!isHorizontalVisualSwipe(20f, 2f, 48f))
         assertTrue(!isHorizontalVisualSwipe(60f, 70f, 48f))
     }
-    @Test fun swipeOrderStartsWithSpatialAvatarThenAnalysisGraphSpectrogram() {
+    @Test fun swipeOrderStartsWithSpatialAvatarThenAnalysisStaffGraphSpectrogram() {
         assertEquals(true to SPATIAL_AVATAR_MODE, visualizerSwipeStates.first())
         assertEquals(false to 0, visualizerSwipeStates[1])
-        assertEquals(true to 4, visualizerSwipeStates[2])
-        assertEquals(true to 1, visualizerSwipeStates[3])
+        assertEquals(true to STAFF_MODE, visualizerSwipeStates[2])
+        assertEquals(true to 4, visualizerSwipeStates[3])
+        assertEquals(true to 1, visualizerSwipeStates[4])
         assertEquals(true to 39, visualizerSwipeStates[visualizerSwipeStates.lastIndex - 1])
         assertEquals(true to SPATIAL_CURVE_MODE, visualizerSwipeStates.last())
+        assertEquals(5, visualizerPanel(true to STAFF_MODE))
+        assertEquals(2, visualizerPanel(true to 4))
+        assertEquals(1, visualizerPanel(true to SPATIAL_CURVE_MODE))
+        assertEquals(true to STAFF_MODE, nextVisualizerState(true, 4, false))
+        assertEquals(true to 4, nextVisualizerState(true, STAFF_MODE, true))
+        assertEquals(false to 0, nextVisualizerState(true, STAFF_MODE, false))
         var state = false to 0
         val sequence = mutableListOf(state)
         repeat(visualizerSwipeStates.size - 1) {
@@ -356,17 +363,19 @@ class VisualEffectsTest {
         assertEquals(visualizerSwipeStates.drop(1) + visualizerSwipeStates.first(), sequence)
         val recipe = VisualCreative(mode = SPATIAL_CURVE_MODE)
         assertEquals(recipe, VisualCreative.decode(recipe.encode()))
+        val staffRecipe = VisualCreative(mode = STAFF_MODE)
+        assertEquals(staffRecipe, VisualCreative.decode(staffRecipe.encode()))
     }
     @Test fun swipeCyclesAllModesIncludingAnalysisInBothDirections() {
         var state = false to 0
         val visited = mutableSetOf(state)
-        repeat(exclusiveVisualModes.size + 1) {
+        repeat(exclusiveVisualModes.size + 2) {
             val next = nextVisualizerState(state.first, state.second, true)
             assertEquals(state, nextVisualizerState(next.first, next.second, false))
             visited += next
             state = next
         }
-        assertEquals(exclusiveVisualModes.size + 2, visited.size)
+        assertEquals(exclusiveVisualModes.size + 3, visited.size)
         assertEquals(false to 0, nextVisualizerState(state.first, state.second, true))
         assertEquals(state, nextVisualizerState(false, 0, false))
     }

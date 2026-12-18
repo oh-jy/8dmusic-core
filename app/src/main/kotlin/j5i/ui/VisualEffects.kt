@@ -357,6 +357,7 @@ internal fun blendVisualColor(first: Int, second: Int, ratio: Float): Int {
 }
 
 internal fun visualTitleKey(mode: Int): String = when (mode) {
+    STAFF_MODE -> "visual.staff"
     1 -> "visual.spectrogram"
     2 -> "visual.particles"
     3 -> "visual.travel"
@@ -380,19 +381,22 @@ internal fun visualTitleKey(mode: Int): String = when (mode) {
 }
 
 internal const val SPATIAL_CURVE_MODE = -2
+internal const val STAFF_MODE = -5
 
 internal fun visualizerPanel(state: Pair<Boolean, Int>): Int = when {
     !state.first -> 0
     state.second == SPATIAL_CURVE_MODE -> 1
     state.second == SPATIAL_AVATAR_MODE -> 0
+    state.second == STAFF_MODE -> 5
     state.second == 1 -> 3
     else -> 2
 }
 
-/** 首页左右滑动的固定顺序：立体空间、音频分析、图谱、声谱，之后是其余效果。 */
+/** 首页左右滑动的固定顺序：立体空间、音频分析、五线谱、图谱、声谱，之后是其余效果。 */
 internal val visualizerSwipeStates = listOf(
     true to SPATIAL_AVATAR_MODE,
     false to 0,
+    true to STAFF_MODE,
     true to 4,
     true to 1
 ) + exclusiveVisualModes.map { true to it.second }

@@ -29,6 +29,7 @@ import j5i.spatial8d.ui.exclusiveVisualModes
 import j5i.spatial8d.ui.visualModeGroups
 import j5i.spatial8d.ui.SPATIAL_CURVE_MODE
 import j5i.spatial8d.ui.SPATIAL_AVATAR_MODE
+import j5i.spatial8d.ui.STAFF_MODE
 import j5i.spatial8d.ui.visualizerPanel
 import j5i.spatial8d.ui.normalizeVisualMode
 import java.util.Locale
@@ -439,6 +440,7 @@ internal fun MainActivity.curveCard(): LinearLayout {
                     1 -> true to SPATIAL_CURVE_MODE
                     2 -> true to 4
                     3 -> true to 1
+                    5 -> true to STAFF_MODE
                     else -> true to 4
                 })
                 onExpand = { showVisualizerSheet() }
@@ -580,8 +582,8 @@ internal fun MainActivity.showVisualEffectPicker() {
             }
         }
         addView(effectButton, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ThemeUi.dp(context, 6f) })
-        val analysisItems = listOf(t("analysis") to -1, t("visual.pcm") to 4,
-            t("visual.spectral") to 1, t("curve") to -2, t("visual.layers") to -3)
+        val analysisItems = listOf(t("analysis") to -1, t("visual.staff") to STAFF_MODE,
+            t("visual.pcm") to 4, t("visual.spectral") to 1, t("curve") to -2, t("visual.layers") to -3)
         visualModeGroups.forEachIndexed { groupIndex, (key, ids) ->
             addView(ThemeUi.text(this@showVisualEffectPicker, t(key), 12f, palette, bold = true, role = ThemeUi.ROLE_SUB).apply {
                 setPadding(0, ThemeUi.dp(context, 8f), 0, ThemeUi.dp(context, 4f))
@@ -595,6 +597,7 @@ internal fun MainActivity.showVisualEffectPicker() {
                             -1 -> !state.first && curvePanel == 0
                             -2 -> curvePanel == 1
                             -3 -> false
+                            STAFF_MODE -> state.first && state.second == STAFF_MODE && curvePanel == 5
                             4 -> state.first && state.second == 4 && curvePanel == 2
                             1 -> state.first && state.second == 1 && curvePanel == 3
                             else -> state.first && state.second == id && curvePanel == 2
@@ -610,6 +613,7 @@ internal fun MainActivity.showVisualEffectPicker() {
                                     -1 -> { selectCurvePanel(0); visualizerView.restoreVisualState(false to 0) }
                                     -2 -> selectCurvePanel(1)
                                     -3 -> showVisualLayerPicker()
+                                    STAFF_MODE -> { selectCurvePanel(5); visualizerView.restoreVisualState(true to id) }
                                     4 -> { selectCurvePanel(2); visualizerView.restoreVisualState(true to id) }
                                     1 -> { selectCurvePanel(3); visualizerView.restoreVisualState(true to id) }
                                     else -> { selectCurvePanel(2); visualizerView.restoreVisualState(true to id) }
@@ -1039,6 +1043,7 @@ internal fun MainActivity.selectCurvePanel(index: Int, restoreMode: Boolean = tr
         1 -> visualizerView.restoreVisualState(true to SPATIAL_CURVE_MODE)
         2 -> visualizerView.restoreVisualState(true to 4)
         3 -> visualizerView.restoreVisualState(true to 1)
+        5 -> visualizerView.restoreVisualState(true to STAFF_MODE)
     }
     lyricsView.visibility = if (index == 4 || playerPage?.containsLyrics(lyricsView) == true) View.VISIBLE else View.GONE
 }

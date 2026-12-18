@@ -523,6 +523,7 @@ internal fun MainActivity.showMiniPlayerMoreSheet() {
         Triple(t("settings.transfer"), R.drawable.ic_list_music) { showTransferSheet() },
         Triple(t("player.related_search"), R.drawable.ic_search) { showLyricsSearch() },
         Triple(t("metadata.edit"), R.drawable.ic_note) { if (!isLive) showMetadataEditor() },
+        Triple(t("tools.jianpu"), R.drawable.ic_note) { showJianpuSheet() },
         Triple(t("player.song_list"), R.drawable.ic_list_music) { showPlaylist() },
         Triple(t("settings"), R.drawable.ic_settings) { showSettingsSheet() }
     )

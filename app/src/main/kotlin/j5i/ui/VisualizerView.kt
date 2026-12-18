@@ -198,7 +198,7 @@ class VisualizerView(context: Context) : LinearLayout(context) {
         updateMode()
     }
     var dark = true
-        set(value) { field = value; canvas.dark = value; updateMode() }
+        set(value) { field = value; canvas.dark = value; staffView.dark = value; updateMode() }
     private val canvas = AudioCanvas(context, pcmClock).apply {
         onRhythmFlashPulse = { level -> this@VisualizerView.onRhythmFlashPulse?.invoke(level) }
     }
@@ -207,7 +207,7 @@ class VisualizerView(context: Context) : LinearLayout(context) {
     val spatialAvatar = SpatialVisualization(context).apply { drawStarfield = true }
     /** 首页合并卡片只保留动效画布，隐藏图例、说明和悬浮按钮。 */
     var compact = false
-        set(value) { field = value; canvas.compact = value; updateMode() }
+        set(value) { field = value; canvas.compact = value; staffView.embedded = value; updateMode() }
     private val creativePreferences = context.getSharedPreferences("visual_creative", Context.MODE_PRIVATE)
     var overlaySpatialAvatar = creativePreferences.getBoolean("spatial_overlay", false)
         set(value) {
@@ -229,6 +229,7 @@ class VisualizerView(context: Context) : LinearLayout(context) {
         creativePreferences.edit().putString("settings", value.encode()).apply()
         canvas.creative = value
         lyricOverlay.applyStyle(value.lyricLines, value.lyricOffset, value.lyricEffect, value.lyricFontSize)
+        staffView.lyricsVisible = value.lyricVisible
         if (previous.lyricVisible != value.lyricVisible) updateMode() else canvas.invalidate()
     }
     internal fun setCreativeBackground(uri: String?) {
@@ -288,10 +289,23 @@ class VisualizerView(context: Context) : LinearLayout(context) {
     private var visualPositionMs = 0L
     private var visualTrackKey: String? = null
     fun setVisualTrack(key: String?) {
-        if (visualTrackKey == key) return
-        visualTrackKey = key
-        touches.clear()
-        canvas.visualTouches = emptyList()
+        if (visualTrackKey != key) {
+            visualTrackKey = key
+            touches.clear()
+            canvas.visualTouches = emptyList()
+        }
+        staffView.setTrack(key)
+    }
+    fun refreshStaff() {
+        staffView.setTrack(visualTrackKey)
+        staffView.invalidate()
+    }
+    fun staffVisibleOnScreen(): Boolean {
+        val state = visualState
+        if (!state.first || state.second != STAFF_MODE) return false
+        if (visibility != View.VISIBLE || !isShown || !isAttachedToWindow) return false
+        val rect = Rect()
+        return getGlobalVisibleRect(rect) && !rect.isEmpty
     }
     private fun handleCanvasTouch(event: MotionEvent): Boolean {
         gestures.onTouchEvent(event)
@@ -372,6 +386,7 @@ class VisualizerView(context: Context) : LinearLayout(context) {
         return true
     }
     private val graphView = WaveformView(context)
+    private val staffView = StaffView(context)
     private var natureVisual = creativePreferences.getInt("nature_visual", 0).coerceIn(natureVisualKeys.indices)
     private val graphStyle: Spinner = Spinner(context).apply {
         adapter = ArrayAdapter(context, android.R.layout.simple_spinner_item, graphStyleKeys.map { t(it) }).apply {
@@ -490,7 +505,7 @@ class VisualizerView(context: Context) : LinearLayout(context) {
     var drivingLyrics = false
         set(value) { field = value; updateMode() }
     val showsLyrics: Boolean get() = exclusive && visualMode != SPATIAL_CURVE_MODE &&
-        visualMode != 1 && visualMode != 39 && creative.lyricVisible && lyricOverlay.hasLines
+        visualMode != STAFF_MODE && visualMode != 1 && visualMode != 39 && creative.lyricVisible && lyricOverlay.hasLines
 
     init {
         orientation = VERTICAL
@@ -505,6 +520,8 @@ class VisualizerView(context: Context) : LinearLayout(context) {
         canvas.setOnTouchListener { _, event -> handleCanvasTouch(event) }
         graphView.setOnTouchListener { _, event -> handleCanvasTouch(event) }
         stage.addView(graphView, FrameLayout.LayoutParams(-1, -1))
+        staffView.setOnTouchListener { _, event -> handleCanvasTouch(event) }
+        stage.addView(staffView, FrameLayout.LayoutParams(-1, -1))
         stage.addView(lyricOverlay, FrameLayout.LayoutParams(-1, -1))
         stage.addView(sandButton, FrameLayout.LayoutParams(-2, dp(44f), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
         stage.addView(sandLiveLabel, FrameLayout.LayoutParams(-1, -1))
@@ -515,6 +532,7 @@ class VisualizerView(context: Context) : LinearLayout(context) {
         updateMode()
         canvas.creative = creative
         lyricOverlay.applyStyle(creative.lyricLines, creative.lyricOffset, creative.lyricEffect, creative.lyricFontSize)
+        staffView.lyricsVisible = creative.lyricVisible
         lyricOverlay.onOffsetChanged = { offset ->
             creative = creative.copy(lyricOffset = offset)
             creativePreferences.edit().putString("settings", creative.encode()).apply()
@@ -644,9 +662,12 @@ class VisualizerView(context: Context) : LinearLayout(context) {
             val left = when { leftEnded -> lyrics.second; rightEnded -> lyrics.first; swapped -> lyrics.second; else -> lyrics.first }
             val right = when { leftEnded -> lyrics.second; rightEnded -> lyrics.first; swapped -> lyrics.first; else -> lyrics.second }
             lyricOverlay.setDualLyrics(left, right)
+            staffView.setLyrics(left)
         }
         lyricOverlay.setPosition(lyricPositionMs)
         canvas.visualPositionMs = lyricPositionMs
+        staffView.playing = false
+        staffView.setPosition(lyricPositionMs)
         if (canvas.mode == 39) canvas.updateSand()
         target.drawColor((canvas.exportPalette ?: ThemeUi.palette(dark)).surface)
         draw(target)
@@ -660,7 +681,7 @@ class VisualizerView(context: Context) : LinearLayout(context) {
         exclusive = state.first
         visualMode = when {
             !state.first -> 0
-            state.second == SPATIAL_CURVE_MODE ||
+            state.second == SPATIAL_CURVE_MODE || state.second == STAFF_MODE ||
                 exclusiveVisualModes.any { it.second == normalized.first } -> normalized.first
             else -> SPATIAL_AVATAR_MODE
         }
@@ -739,6 +760,7 @@ class VisualizerView(context: Context) : LinearLayout(context) {
     /** 当前歌曲歌词与播放位置，用于在穿梭模式中叠加逐行歌词字幕。 */
     fun setLyrics(result: LyricsResult?) {
         lyricOverlay.setLyrics(result)
+        staffView.setLyrics(result)
         updateMode()
     }
     private var exportDualLyrics: Pair<LyricsResult?, LyricsResult?>? = null
@@ -746,6 +768,7 @@ class VisualizerView(context: Context) : LinearLayout(context) {
     private var exportDualDurations: Pair<Double, Double>? = null
     fun setDualLyrics(left: LyricsResult?, right: LyricsResult?) {
         lyricOverlay.setDualLyrics(left, right)
+        staffView.setLyrics(left)
         updateMode()
     }
     fun setPosition(positionMs: Long) {
@@ -753,6 +776,8 @@ class VisualizerView(context: Context) : LinearLayout(context) {
         canvas.visualPositionMs = positionMs
         if (exclusive && visualMode == 39) canvas.updateSand()
         lyricOverlay.setPosition(positionMs)
+        staffView.playing = spatialCurve.playing
+        staffView.setPosition(positionMs)
     }
 
     private fun updateMode() {
@@ -763,6 +788,7 @@ class VisualizerView(context: Context) : LinearLayout(context) {
         canvas.layers = layers.copyOf()
         canvas.singleLayer = singleVisualLayer
         graphView.dark = dark
+        staffView.dark = dark
         spatialCurve.dark = dark
         spatialCurve.visibility = if (exclusive && visualMode == SPATIAL_CURVE_MODE) View.VISIBLE else View.GONE
         spatialInfo.visibility = spatialCurve.visibility
@@ -770,6 +796,7 @@ class VisualizerView(context: Context) : LinearLayout(context) {
         spatialInfo.setTextColor((spatialPalette ?: ThemeUi.palette(dark)).sub)
         spatialName.setTextColor((spatialPalette ?: ThemeUi.palette(dark)).sub)
         graphView.visibility = if (exclusive && visualMode == 4) View.VISIBLE else View.GONE
+        staffView.visibility = if (exclusive && visualMode == STAFF_MODE) View.VISIBLE else View.GONE
         if (graphView.visibility != View.VISIBLE || canvas.exporting) {
             removeCallbacks(hideGraphStyle)
             graphStyle.visibility = View.GONE
@@ -784,7 +811,8 @@ class VisualizerView(context: Context) : LinearLayout(context) {
         spatialAvatar.dark = dark
         spatialAvatar.visibility = if (avatar) View.VISIBLE else View.GONE
         canvas.visibility = if (graphView.visibility == View.VISIBLE ||
-            spatialCurve.visibility == View.VISIBLE || avatarOnly) View.GONE else View.VISIBLE
+            spatialCurve.visibility == View.VISIBLE || staffView.visibility == View.VISIBLE ||
+            avatarOnly) View.GONE else View.VISIBLE
         lyricOverlay.dark = dark
         lyricOverlay.visibility = if (showsLyrics && !drivingLyrics) View.VISIBLE else View.GONE
         val sand = exclusive && visualMode == 39
@@ -852,6 +880,7 @@ class VisualizerView(context: Context) : LinearLayout(context) {
     private fun visualLabelKey(): String = when {
         !exclusive -> "analysis"
         visualMode == SPATIAL_CURVE_MODE -> "curve"
+        visualMode == STAFF_MODE -> "visual.staff"
         visualMode == SPATIAL_AVATAR_MODE -> "visual.spatial_avatar"
         else -> visualTitleKey(visualMode)
     }

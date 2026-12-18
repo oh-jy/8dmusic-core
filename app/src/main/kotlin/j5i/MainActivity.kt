@@ -268,6 +268,9 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
     internal var providerSelection: String? = null
     internal var providerResults = listOf<Pair<String, j5i.spatial8d.provider.ProviderSearch.Track>>()
     internal var pluginResults = listOf<Pair<String, org.json.JSONObject>>()
+    internal var jianpuPanel: j5i.spatial8d.feature.ui.JianpuPanel? = null
+    internal var staffAutoKey: String? = null
+    internal var staffAutoSince = 0L
     internal var providerRequest = 0
     internal var onlinePlayingUri: String? = null
     internal var onlinePlayingId: String? = null
@@ -539,6 +542,9 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
     internal val openProviderFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) importProviderFile(uri)
     }
+    internal val openJianpuPlugin = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) jianpuPanel?.onPluginPicked(uri)
+    }
     internal val scanProvider = registerForActivityResult(com.journeyapps.barcodescanner.ScanContract()) { result ->
         result.contents?.let { importProviderQr(it) }
     }
@@ -572,6 +578,7 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        j5i.spatial8d.ui.StaffScoreStore.cleanupLegacy(applicationContext)
         displayedLanguage = AppLanguage.resolved(this)
         displayedSystemFontScale = android.content.res.Resources.getSystem().configuration.fontScale
         ThemeUi.metrics = UiMetrics.load(this)

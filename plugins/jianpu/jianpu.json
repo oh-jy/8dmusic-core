@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "type": "jianpu",
+  "id": "tool.jianpu",
+  "name": "离线简谱",
+  "versionName": "1.2.0",
+  "entryClass": "j5i.jianpu.JianpuPlugin",
+  "model": "assets/nmp.onnx",
+  "modelSha256": "2c3c1d144bfa61ad236e92e169c13535c880469a12a047d4e73451f2c059a0ec",
+  "license": "assets/LICENSE-BASIC-PITCH.txt"
+}

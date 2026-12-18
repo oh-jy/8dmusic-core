@@ -567,6 +567,7 @@ internal fun MainActivity.refreshPlayback() {
             visualizerView.setPosition(lyricPositionMs)
         }
         popupVisualizer?.setPosition(lyricPositionMs)
+        maybeAutoRecognizeStaff(lyricPositionMs)
         val titleText = dual?.let { "${Lyrics.displayTitle(it.first.name)} / ${Lyrics.displayTitle(it.second.name)}" }
             ?: currentItem?.let { Lyrics.displayTitleWithArtist(it.name, it.artist) } ?: t("no.song")
         if (!android.text.TextUtils.equals(songTitle.text, titleText)) songTitle.text = titleText
@@ -1030,10 +1031,10 @@ internal fun MainActivity.pickOption(title: String, names: List<String>, selecte
                     setPadding(ThemeUi.dp(this@pickOption, 10f), 0, ThemeUi.dp(this@pickOption, 10f), 0)
                     optionIcons(index)?.let { icon ->
                         val drawable = androidx.core.content.ContextCompat.getDrawable(this@pickOption, icon)
-                        drawable?.setTint(if (preview != null) preview.accent else palette.controlText)
+                        drawable?.setTint(preview?.accent ?: palette.accent)
                         val iconSize = ThemeUi.dp(this@pickOption, if (twoColumns) 13f else 15f)
                         drawable?.setBounds(0, 0, iconSize, iconSize)
-                        setCompoundDrawablesRelativeWithIntrinsicBounds(drawable, null, null, null)
+                        setCompoundDrawablesRelative(drawable, null, null, null)
                         compoundDrawablePadding = ThemeUi.dp(this@pickOption, 6f)
                     }
                     background = ThemeUi.bgDrawable(this@pickOption, preview?.let {

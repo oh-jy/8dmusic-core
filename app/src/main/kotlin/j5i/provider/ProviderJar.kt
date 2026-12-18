@@ -8,7 +8,7 @@ import java.util.jar.JarFile
 
 /** Verify the complete JAR before its metadata or code can be used. */
 internal object ProviderJar {
-    const val MAX_BYTES = 4 * 1024 * 1024
+    const val MAX_BYTES = 32 * 1024 * 1024
     private const val MAX_ENTRIES = 128
     private val identifier = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
     private val className = Regex("[A-Za-z_$][A-Za-z0-9_$]*(?:\\.[A-Za-z_$][A-Za-z0-9_$]*)+")
