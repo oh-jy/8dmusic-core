@@ -91,6 +91,11 @@ class DrivingView(context: Context, private var library: DrivingLibrary) : Frame
         textSize = 15f
         setOnClickListener { onClose?.invoke() }
     }
+    private val controlPanel = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        background = ThemeUi.bgDrawable(context, palette.surface, ThemeUi.SHEET_RADIUS)
+        setPadding(dp(12), dp(10), dp(12), dp(10))
+    }
 
     init {
         setBackgroundColor(palette.background)
@@ -131,10 +136,7 @@ class DrivingView(context: Context, private var library: DrivingLibrary) : Frame
 
         content.addView(scrollView, LinearLayout.LayoutParams(-1, 0, 1f))
 
-        content.addView(LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            background = ThemeUi.bgDrawable(context, palette.surface, ThemeUi.SHEET_RADIUS)
-            setPadding(dp(12), dp(10), dp(12), dp(10))
+        content.addView(controlPanel.apply {
             addView(ThemeUi.row(context).apply {
                 gravity = Gravity.CENTER
                 addView(previousButton, LinearLayout.LayoutParams(dp(72), dp(72)))
@@ -197,6 +199,7 @@ class DrivingView(context: Context, private var library: DrivingLibrary) : Frame
     fun applyTheme(dark: Boolean) {
         palette = ThemeUi.palette(dark)
         setBackgroundColor(palette.background)
+        controlPanel.background = ThemeUi.bgDrawable(context, palette.surface, ThemeUi.SHEET_RADIUS)
         currentTime.setTextColor(palette.sub)
         durationTime.setTextColor(palette.sub)
         ThemeUi.configurePlaybackSeekBar(seek, palette)
