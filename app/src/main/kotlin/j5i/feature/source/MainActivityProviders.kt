@@ -263,20 +263,21 @@ internal fun MainActivity.showProviderManager(onBack: (() -> Unit)? = null) {
             }
             refreshers += capability("separation", t("practice.separate"),
                 status = {
-                    val qualityModel = OfflineSeparation.model(this@showProviderManager, OfflineSeparation.MODEL_QUALITY)
-                    val speedModel = OfflineSeparation.model(this@showProviderManager, OfflineSeparation.MODEL_FAST)
+                    val models = OfflineSeparation.MODEL_KINDS.mapNotNull {
+                        OfflineSeparation.model(this@showProviderManager, it)
+                    }
                     val runtimeInstalled = InferenceRuntime.installed(this@showProviderManager)
                     buildString {
-                        if (qualityModel == null && speedModel == null) append(t("practice.no_model"))
-                        else append(listOfNotNull(qualityModel?.name, speedModel?.name).joinToString(" · "))
-                        if (qualityModel != null || speedModel != null) append(" · ").append(t(if (OfflineSeparation.enabled(this@showProviderManager)) "model.enabled" else "model.disabled"))
+                        if (models.isEmpty()) append(t("practice.no_model"))
+                        else append(models.joinToString(" · ") { it.name })
+                        if (models.isNotEmpty()) append(" · ").append(t(if (OfflineSeparation.enabled(this@showProviderManager)) "model.enabled" else "model.disabled"))
                         if (!runtimeInstalled) append(" · ").append(t("runtime.not_installed"))
                         if (OfflineSeparation.busy) append(" · ").append(OfflineSeparation.progress).append("%")
                     }
                 },
                 checked = { OfflineSeparation.enabled(this@showProviderManager) },
-                canToggle = { !OfflineSeparation.busy && (OfflineSeparation.model(this@showProviderManager, OfflineSeparation.MODEL_QUALITY) != null ||
-                    OfflineSeparation.model(this@showProviderManager, OfflineSeparation.MODEL_FAST) != null) &&
+                canToggle = { !OfflineSeparation.busy &&
+                    OfflineSeparation.MODEL_KINDS.any { OfflineSeparation.model(this@showProviderManager, it) != null } &&
                     InferenceRuntime.installed(this@showProviderManager) },
                 onToggle = { OfflineSeparation.setEnabled(this@showProviderManager, it) },
                 manage = {

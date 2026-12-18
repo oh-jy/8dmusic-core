@@ -20,9 +20,9 @@
 2. 选择“从 Release 下载模型”或本地导入符合下述格式的 ZIP。应用验证清单、SHA-256 和 ONNX 输入输出，验证成功后启用模型。
 3. 对当前本地歌曲开始分离。完成后可播放伴奏、人声，两份 WAV 同时加入歌曲库。可在处理期间取消。
 
-设置页也提供分离模型管理入口。模型管理提供“高质量模型”和“速度优先模型”：高质量模型保留 UVR MDX NET Inst HQ 4，速度优先模型使用更小的 UVR MDX NET Inst Main，质量略低但推理更快。点击“下载全部模型”会同时下载并安装两套权重；也可分别本地导入。实际点击“分离当前本地歌曲”时再选择本次使用哪个模型，配置侧不固定默认模型。停用会保留所有已安装模型和已有分离结果，重新启用即可继续处理。模型权重使用独立资源包，当前支持 MDX STFT 接口。
+设置页也提供分离模型管理入口。模型管理提供“高质量模型”“HQ5 模型”和“速度优先模型”：高质量模型保留 UVR MDX NET Inst HQ 4，HQ5 模型使用同架构的 UVR MDX NET Inst HQ 5，速度优先模型使用更小的 UVR MDX NET Inst Main，质量略低但推理更快。点击“下载全部模型”会同时下载并安装三套权重；也可分别本地导入。实际点击“分离当前本地歌曲”时再选择本次使用哪个模型，配置侧不固定默认模型。停用会保留所有已安装模型和已有分离结果，重新启用即可继续处理。模型权重使用独立资源包，当前支持 MDX STFT 接口。
 
-高质量模型远端附件名为 `separation-model.zip`，速度优先模型远端附件名为 `separation-model-fast.zip`，均随正式 GitHub Release 发布。下载从最新 Release 读取附件和 SHA-256，支持 GitHub 与现有镜像回退，校验通过后原子替换对应模型。网络中断、取消或错误包会保留之前的模型。首次下载模型时会同时获取共用的推理运行时 `inference-runtime.zip`；也可在“推理运行时”管理中单独下载或本地导入。
+高质量模型远端附件名为 `separation-model.zip`，HQ5 模型远端附件名为 `separation-model-hq5.zip`，速度优先模型远端附件名为 `separation-model-fast.zip`，均随正式 GitHub Release 发布。下载从最新 Release 读取附件和 SHA-256，支持 GitHub 与现有镜像回退，校验通过后原子替换对应模型。网络中断、取消或错误包会保留之前的模型。首次下载模型时会同时获取共用的推理运行时 `inference-runtime.zip`；也可在“推理运行时”管理中单独下载或本地导入。
 
 分离在设备 CPU 上运行，通常使用两个并行任务和 ONNX Runtime 的 4 个推理线程；小于 4 核的设备会降为单任务。速度、内存和温升取决于设备及模型。相邻片段并行计算，再按原顺序加权重叠合并，因此并行不会改变输出时间轴。每段只读取并重采样一次，原始音轨直接从同一段输入中取得，避免重复 I/O。结果按解码内容与模型清单缓存，临时文件在作业退出时清理。结果和模型保存在应用私有目录，卸载会清除。关闭面板后任务继续，但当前未接入前台服务，系统结束应用进程会中断任务。模型导入会实际加载模型，低内存设备仍可能受系统内存限制。
 
@@ -32,7 +32,7 @@
 
 ZIP 根目录恰好包含 `manifest.json`、`model.onnx`、`LICENSE.txt` 三个普通文件，不允许目录、重复项或其他路径。模型最大 256 MiB，清单与许可证分别最大 64 KiB。
 
-Release 的分离包使用 UVR-MDX-NET-Inst_HQ_4 原始权重。参数来自 UVR 对权重末尾 10000 KiB 的 MD5 `0f2a6bc5b49d87d64728ee40e23bceb1` 对应配置，见 `docs/models/separation-config.json`。许可依据和署名保存在 `docs/models/separation-LICENSE.txt`。以下示例说明通用格式。
+Release 的高质量分离包使用 UVR-MDX-NET-Inst_HQ_4 原始权重。参数来自 UVR 对权重末尾 10000 KiB 的 MD5 `0f2a6bc5b49d87d64728ee40e23bceb1` 对应配置，见 `docs/models/separation-config.json`。HQ5 分离包使用 UVR-MDX-NET-Inst_HQ_5 原始权重，末尾 MD5 `cb790d0c913647ced70fc6b38f5bea1a` 对应配置见 `docs/models/separation-hq5-config.json`。许可依据和署名保存在 `docs/models/separation-LICENSE.txt`。以下示例说明通用格式。
 
 ```json
 {
@@ -74,6 +74,7 @@ python tools/package-separation-model.py --model path/to/model.onnx --config pat
 ```powershell
 python tools/package-separation-model.py --kind asr --model path/to/sherpa-model-directory --license docs/models/asr-NOTICE.txt --output build/deliveries/asr-model.zip
 python tools/package-separation-model.py --model path/to/UVR-MDX-NET-Inst_HQ_4.onnx --config docs/models/separation-config.json --license docs/models/separation-LICENSE.txt --output build/deliveries/separation-model.zip
+python tools/package-separation-model.py --model path/to/UVR-MDX-NET-Inst_HQ_5.onnx --config docs/models/separation-hq5-config.json --license docs/models/separation-LICENSE.txt --output build/deliveries/separation-model-hq5.zip
 python tools/package-separation-model.py --model path/to/UVR-MDX-NET-Inst_Main.onnx --config docs/models/separation-fast-config.json --license docs/models/separation-LICENSE.txt --output build/deliveries/separation-model-fast.zip
 python tools/package-inference-runtime.py --output build/deliveries/inference-runtime.zip
 ```

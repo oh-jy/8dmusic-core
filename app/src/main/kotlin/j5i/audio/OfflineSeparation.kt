@@ -92,10 +92,18 @@ internal object OfflineSeparation {
     fun enabled(context: Context) = preferences(context).getBoolean("enabled", true)
     private fun modelPreferenceKey(kind: String) = "model.$kind"
     internal const val MODEL_QUALITY = "quality"
+    internal const val MODEL_HQ5 = "hq5"
     internal const val MODEL_FAST = "fast"
+    internal val MODEL_KINDS = listOf(MODEL_QUALITY, MODEL_HQ5, MODEL_FAST)
     private fun digestKey(value: String): String = MessageDigest.getInstance("SHA-256")
         .digest(value.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
     private fun resultKey(sourceKey: String) = "result.${digestKey(sourceKey)}"
+    private fun separationAsset(kind: String): String = when (kind) {
+        MODEL_QUALITY -> AudioModelPackage.SEPARATION_ASSET
+        MODEL_HQ5 -> AudioModelPackage.SEPARATION_HQ5_ASSET
+        MODEL_FAST -> AudioModelPackage.SEPARATION_FAST_ASSET
+        else -> error("Unsupported separation model kind: $kind")
+    }
 
     fun history(context: Context): List<Result> = preferences(context).all.keys
         .filter { it.startsWith("result.") }
@@ -211,19 +219,19 @@ internal object OfflineSeparation {
 
     fun downloadModel(context: Context, kind: String = MODEL_QUALITY) = launch(context, Phase.MODEL) { app ->
         InferenceRuntime.ensureFromRelease(app, { !cancelled.get() }) { progress = it / 4 }
-        val asset = if (kind == MODEL_FAST) AudioModelPackage.SEPARATION_FAST_ASSET else AudioModelPackage.SEPARATION_ASSET
+        val asset = separationAsset(kind)
         downloadReleaseModel(app, asset, { !cancelled.get() }, { progress = 25 + it * 3 / 4 }) { file ->
             file.inputStream().use { installModel(app, it, kind) }
         }
     }
 
     fun downloadAllModels(context: Context) = launch(context, Phase.MODEL) { app ->
-        val kinds = listOf(MODEL_QUALITY, MODEL_FAST)
+        val kinds = MODEL_KINDS
         val downloaded = mutableMapOf<String, File>()
         try {
             InferenceRuntime.ensureFromRelease(app, { !cancelled.get() }) { progress = it / 4 }
             kinds.forEachIndexed { index, kind ->
-                val asset = if (kind == MODEL_FAST) AudioModelPackage.SEPARATION_FAST_ASSET else AudioModelPackage.SEPARATION_ASSET
+                val asset = separationAsset(kind)
                 downloadReleaseModel(app, asset, { !cancelled.get() }, { progress ->
                     this@OfflineSeparation.progress = 25 + (index * 100 + progress) * 3 / (kinds.size * 4)
                 }) { file -> downloaded[kind] = file }
@@ -249,7 +257,7 @@ internal object OfflineSeparation {
                 "Cannot save model selection"
             }
             installed = true
-            val retainedModels = listOf(MODEL_QUALITY, MODEL_FAST).mapNotNull { kind ->
+            val retainedModels = MODEL_KINDS.mapNotNull { kind ->
                 preferences(app).getString(modelPreferenceKey(kind), null)
             }.toSet()
             root(app).listFiles { file -> file.name.startsWith("model-") && file != folder &&

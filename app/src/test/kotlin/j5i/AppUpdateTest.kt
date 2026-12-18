@@ -65,7 +65,7 @@ class AppUpdateTest {
     }
 
     @Test fun modelDownloadsRequireUniqueVerifiedTrustedAssets() {
-        for (name in listOf("separation-model.zip", "asr-model.zip")) {
+        for (name in listOf("separation-model.zip", "separation-model-hq5.zip", "asr-model.zip")) {
             val json = release().replace("app-release-no-asr.apk", name)
             assertEquals(name, releaseModelAsset(json, name)?.name)
             assertEquals(digest, releaseModelAsset(json, name)?.sha256)

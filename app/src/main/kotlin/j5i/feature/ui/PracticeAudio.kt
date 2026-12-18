@@ -110,10 +110,15 @@ internal fun MainActivity.showSeparationSheet(sourceItem: MusicItem? = null) {
                 OfflineSeparation.restoreResult(existing)
                 return@let
             }
-            val kinds = listOf(OfflineSeparation.MODEL_QUALITY, OfflineSeparation.MODEL_FAST)
+            val kinds = OfflineSeparation.MODEL_KINDS
             val labels = kinds.map { kind ->
                 val name = OfflineSeparation.model(this, kind)?.name ?: t("practice.no_model")
-                "${t(if (kind == OfflineSeparation.MODEL_QUALITY) "practice.model.quality" else "practice.model.speed")} · $name"
+                val label = t(when (kind) {
+                    OfflineSeparation.MODEL_QUALITY -> "practice.model.quality"
+                    OfflineSeparation.MODEL_HQ5 -> "practice.model.hq5"
+                    else -> "practice.model.speed"
+                })
+                "$label · $name"
             }
             pickOption(t("practice.model.choice"), labels, -1) { index ->
                 if (index !in kinds.indices) return@pickOption
@@ -341,6 +346,7 @@ private fun MainActivity.showSeparationSongPicker() {
 internal fun MainActivity.showSeparationModelSheet() {
     val status = ThemeUi.text(this, "", 13f, palette, role = ThemeUi.ROLE_SUB)
     val qualityStatus = ThemeUi.text(this, "", 12f, palette, role = ThemeUi.ROLE_SUB)
+    val hq5Status = ThemeUi.text(this, "", 12f, palette, role = ThemeUi.ROLE_SUB)
     val speedStatus = ThemeUi.text(this, "", 12f, palette, role = ThemeUi.ROLE_SUB)
     val runtimeStatus = ThemeUi.text(this, "", 12f, palette, role = ThemeUi.ROLE_SUB)
     val progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
@@ -365,6 +371,9 @@ internal fun MainActivity.showSeparationModelSheet() {
     val qualityImport = ThemeUi.button(this, palette, t("practice.model.import_quality")) {
         import(OfflineSeparation.MODEL_QUALITY)
     }
+    val hq5Import = ThemeUi.button(this, palette, t("practice.model.import_hq5")) {
+        import(OfflineSeparation.MODEL_HQ5)
+    }
     val speedImport = ThemeUi.button(this, palette, t("practice.model.import_speed")) {
         import(OfflineSeparation.MODEL_FAST)
     }
@@ -381,6 +390,9 @@ internal fun MainActivity.showSeparationModelSheet() {
         addView(ThemeUi.text(this@showSeparationModelSheet, t("practice.model.quality"), 13f, palette, bold = true))
         addView(qualityStatus)
         addView(qualityImport, LinearLayout.LayoutParams(-1, -2))
+        addView(ThemeUi.text(this@showSeparationModelSheet, t("practice.model.hq5"), 13f, palette, bold = true))
+        addView(hq5Status)
+        addView(hq5Import, LinearLayout.LayoutParams(-1, -2))
         addView(ThemeUi.text(this@showSeparationModelSheet, t("practice.model.speed"), 13f, palette, bold = true))
         addView(speedStatus)
         addView(speedImport, LinearLayout.LayoutParams(-1, -2))
@@ -395,6 +407,7 @@ internal fun MainActivity.showSeparationModelSheet() {
             if (isFinishing || isDestroyed || !dialog.isShowing) return
             val busy = OfflineSeparation.busy
             val qualityModel = OfflineSeparation.model(this@showSeparationModelSheet, OfflineSeparation.MODEL_QUALITY)
+            val hq5Model = OfflineSeparation.model(this@showSeparationModelSheet, OfflineSeparation.MODEL_HQ5)
             val speedModel = OfflineSeparation.model(this@showSeparationModelSheet, OfflineSeparation.MODEL_FAST)
             val enabled = OfflineSeparation.enabled(this@showSeparationModelSheet)
             val runtimeInstalled = InferenceRuntime.installed(this@showSeparationModelSheet)
@@ -403,6 +416,7 @@ internal fun MainActivity.showSeparationModelSheet() {
                 return installedModel?.name ?: t("practice.no_model")
             }
             qualityStatus.text = kindStatus(OfflineSeparation.MODEL_QUALITY)
+            hq5Status.text = kindStatus(OfflineSeparation.MODEL_HQ5)
             speedStatus.text = kindStatus(OfflineSeparation.MODEL_FAST)
             runtimeStatus.text = buildString {
                 append(t(if (runtimeInstalled) "runtime.installed" else "runtime.not_installed"))
@@ -410,19 +424,22 @@ internal fun MainActivity.showSeparationModelSheet() {
                 if (InferenceRuntime.message.isNotBlank()) append("\n").append(InferenceRuntime.message)
             }
             status.text = buildString {
-                if (qualityModel == null && speedModel == null) append(t("practice.no_model"))
-                else append(listOfNotNull(qualityModel?.name, speedModel?.name).joinToString(" · "))
-                if (qualityModel != null || speedModel != null) append(" · ").append(t(if (enabled) "model.enabled" else "model.disabled"))
+                val installedModels = listOfNotNull(qualityModel, hq5Model, speedModel)
+                if (installedModels.isEmpty()) append(t("practice.no_model"))
+                else append(installedModels.joinToString(" · ") { it.name })
+                if (installedModels.isNotEmpty()) append(" · ").append(t(if (enabled) "model.enabled" else "model.disabled"))
                 if (!runtimeInstalled) append(" · ").append(t("runtime.not_installed"))
                 if (busy) append("\n").append(t("practice.stage_model")).append(" · ")
                     .append(OfflineSeparation.progress).append("%")
                 if (OfflineSeparation.message.isNotBlank()) append("\n").append(OfflineSeparation.message)
             }
-            progress.progress = if (busy) OfflineSeparation.progress else if (qualityModel != null || speedModel != null) 100 else 0
+            val hasModel = qualityModel != null || hq5Model != null || speedModel != null
+            progress.progress = if (busy) OfflineSeparation.progress else if (hasModel) 100 else 0
             downloadAll.isEnabled = !busy
             qualityImport.isEnabled = !busy
+            hq5Import.isEnabled = !busy
             speedImport.isEnabled = !busy
-            toggle.isEnabled = !busy && (qualityModel != null || speedModel != null) && runtimeInstalled
+            toggle.isEnabled = !busy && hasModel && runtimeInstalled
             toggle.text = t(if (enabled) "model.disable" else "model.enable")
             cancel.isEnabled = busy
             main.postDelayed(this, 300)

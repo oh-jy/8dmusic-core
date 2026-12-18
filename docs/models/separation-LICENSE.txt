@@ -11,6 +11,11 @@ Speed-priority weights: UVR-MDX-NET-Inst_Main.onnx
 Unmodified weights from:
 https://github.com/TRvlvr/model_repo/releases/download/all_public_uvr_models/UVR-MDX-NET-Inst_Main.onnx
 Same UVR MIT credit and license terms apply.
+
+HQ5 weights: UVR-MDX-NET-Inst_HQ_5.onnx
+Unmodified weights from:
+https://github.com/TRvlvr/model_repo/releases/download/all_public_uvr_models/UVR-MDX-NET-Inst_HQ_5.onnx
+Same UVR MIT credit and license terms apply.
 Verified 2026-12-11, README blob SHA 93746d4b4f06f301257c1ee5045e914fee23c974.
 
 The MIT text below is retained from the upstream historical LICENSE:

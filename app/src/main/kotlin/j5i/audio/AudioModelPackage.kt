@@ -7,6 +7,7 @@ import java.util.zip.ZipInputStream
 
 internal object AudioModelPackage {
     const val SEPARATION_ASSET = "separation-model.zip"
+    const val SEPARATION_HQ5_ASSET = "separation-model-hq5.zip"
     const val SEPARATION_FAST_ASSET = "separation-model-fast.zip"
     const val ASR_ASSET = "asr-model.zip"
     const val RUNTIME_ASSET = "inference-runtime.zip"
