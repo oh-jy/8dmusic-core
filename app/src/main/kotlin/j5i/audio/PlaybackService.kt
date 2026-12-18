@@ -39,6 +39,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import j5i.spatial8d.ui.AppLanguage
+import j5i.spatial8d.audio.timbre.TimbreController
+import j5i.spatial8d.core.PcmBuffer
+import j5i.spatial8d.core.timbre.InstrumentCatalog
 
 /** 音频链路的唯一持有者，同时把真实播放状态同步给锁屏与通知栏。 */
 class PlaybackService : Service() {
@@ -105,6 +108,142 @@ class PlaybackService : Service() {
     private val binder = Binder()
     private val store by lazy { MusicStore(this) }
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    private var timbreController: TimbreController? = null
+    private var timbreActive = false
+    private var timbreSeek: Double? = null
+    private var timbreDuration = 0.0
+    internal var timbreId = "original"
+        private set
+    internal var timbreStatus = ""
+        private set
+    internal var timbreProgress = 0
+        private set
+    internal val timbreCacheInUse get() = timbreId != "original" && currentItem != null
+
+    internal fun selectTimbre(id: String) {
+        if (id == timbreId) return
+        if (InstrumentCatalog.find(id) == null) {
+            restoreOriginal()
+            return
+        }
+        val item = currentItem
+        if (item != null && !supportsTimbre(item) || currentItem == null && radio.isPlaying) {
+            restoreOriginal("timbre.unsupported")
+            return
+        }
+        if (controlsReverse == true || player.reverse) {
+            restoreOriginal("timbre.reverse")
+            return
+        }
+        setTimbreSelection(id)
+        timbreStatus = ""
+        if (item != null && player.isPrepared && !isLoading) startTimbre(timbreSeek ?: playbackPosition)
+    }
+
+    internal fun setReversePlayback(enabled: Boolean) {
+        controlsReverse = enabled
+        if (enabled && timbreId != "original") restoreOriginal("timbre.reverse")
+        if (!timbreActive) player.reverse = enabled
+    }
+
+    private fun supportsTimbre(item: MusicItem) = dualTracks == null && stemTracks == null && item.album != "FM 回听" &&
+        (item.uri.startsWith("file:") || item.uri.startsWith("content:"))
+
+    private fun setTimbreSelection(id: String) {
+        timbreId = id
+        getSharedPreferences("spatial8d", MODE_PRIVATE).edit().putString("timbreId", id).apply()
+    }
+
+    private fun resetTimbrePlayback() {
+        timbreController?.cancel()
+        timbreActive = false
+        timbreSeek = null
+        timbreDuration = 0.0
+        timbreStatus = ""
+        timbreProgress = 0
+    }
+
+    private fun disableTimbre(reason: String) {
+        val wasSelected = timbreId != "original"
+        resetTimbrePlayback()
+        if (!wasSelected) return
+        setTimbreSelection("original")
+        timbreStatus = reason
+        onPlaybackError?.invoke(t(reason))
+    }
+
+    private fun restoreOriginal(reason: String = "") {
+        val item = currentItem
+        val position = timbreSeek ?: playbackPosition
+        val resume = (player.isPlaying || timbreSeek != null && desiredPlaying) && !pausedByFocus
+        val reload = timbreActive && item != null
+        setTimbreSelection("original")
+        resetTimbrePlayback()
+        if (reload && item != null) load(item, queue, resume, position)
+        if (reason.isNotEmpty()) onPlaybackError?.invoke(t(reason))
+        timbreStatus = reason
+        savePlaybackSnapshot(force = true)
+    }
+
+    private fun startTimbre(position: Double) {
+        val item = currentItem ?: return
+        val preset = InstrumentCatalog.find(timbreId) ?: return
+        if (!supportsTimbre(item) || controlsReverse == true || player.reverse) {
+            restoreOriginal(if (controlsReverse == true || player.reverse) "timbre.reverse" else "timbre.unsupported")
+            return
+        }
+        val duration = timbreDuration.takeIf { it > 0.0 } ?: playbackDuration
+        val durationMs = (duration * 1000).toLong()
+        if (durationMs !in 1..48_000_000L) {
+            restoreOriginal("timbre.unsupported")
+            return
+        }
+        timbreDuration = duration
+        val uri = runCatching { store.readableUri(item) }.getOrElse { restoreOriginal("timbre.failed"); return }
+        val controller = timbreController ?: TimbreController(this, main,
+            positionMs = { (playbackPosition * 1000).toLong() },
+            install = ::installTimbre,
+            update = { status, progress -> timbreStatus = status; timbreProgress = progress },
+            fail = ::restoreOriginal).also { timbreController = it }
+        timbreStatus = "timbre.preparing"
+        timbreProgress = 0
+        controller.start(uri, "${item.uri}\n${item.size}\n${item.modifiedAt}", durationMs,
+            (position * 1000).toLong().coerceIn(0, durationMs - 1), preset)
+    }
+
+    private fun installTimbre(buffer: PcmBuffer, complete: Boolean): Boolean {
+        val item = currentItem ?: return false
+        if (timbreId == "original" || !supportsTimbre(item)) return false
+        val position = (timbreSeek ?: playbackPosition).coerceIn(0.0, buffer.estimatedDurationSec)
+        val target = (position * buffer.sampleRate).toInt()
+        if (!complete && (target < buffer.retainedStartFrame() || target > buffer.frames)) {
+            startTimbre(position)
+            return false
+        }
+        val resume = (player.isPlaying || timbreSeek != null && desiredPlaying) && !pausedByFocus
+        ++loadGeneration
+        player.prepare(buffer, buffer.estimatedDurationSec)
+        player.seekRestartSupported = true
+        player.seek(position)
+        timbreActive = true
+        timbreSeek = null
+        timeline.finish()
+        isLoading = false
+        timbreStatus = if (complete) "timbre.complete" else "timbre.partial"
+        if (resume && requestPlaybackFocus()) player.play()
+        savePlaybackSnapshot(force = true)
+        updateMedia(item.name, item.artist, player.isPlaying, playbackPosition, playbackDuration)
+        onPlaybackChanged?.invoke()
+        return true
+    }
+
+    private fun seekTimbre(position: Double) {
+        desiredPlaying = (player.isPlaying || desiredPlaying) && !pausedByFocus
+        player.pause()
+        timbreSeek = position.coerceIn(0.0, timbreDuration)
+        timeline.begin(position, timbreDuration)
+        startTimbre(position)
+    }
     private val decodeExecutor = Executors.newSingleThreadExecutor()
     private val dualDecodeExecutor = Executors.newFixedThreadPool(2)
     @Volatile var dualTracks: Pair<MusicItem, MusicItem>? = null
@@ -194,6 +333,8 @@ class PlaybackService : Service() {
     override fun onCreate() {
         j5i.spatial8d.provider.ProviderMigration.run(this)
         super.onCreate()
+        timbreId = getSharedPreferences("spatial8d", MODE_PRIVATE).getString("timbreId", null)
+            ?.takeIf { InstrumentCatalog.find(it) != null } ?: "original"
         title = t("app.name")
         // 上次进程异常退出可能留下整轨 PCM；本进程尚未创建新缓冲。
         File(cacheDir, "decoded-pcm").listFiles()?.forEach { it.delete() }
@@ -237,6 +378,10 @@ class PlaybackService : Service() {
             if (android.os.Looper.myLooper() == main.looper) timeline.begin(position, playbackDuration)
             main.post {
                 if (own != loadGeneration) return@post
+                if (timbreActive && timbreId != "original") {
+                    seekTimbre(position)
+                    return@post
+                }
                 val pair = dualTracks
                 if (pair != null) {
                     loadDual(pair.first, pair.second, position, desiredPlaying || player.isPlaying, preserveSwap = true)
@@ -263,6 +408,7 @@ class PlaybackService : Service() {
     /** 解码、队列和播放都在服务；页面销毁不影响自然续播。 */
     fun load(item: MusicItem, queue: List<MusicItem> = this.queue, autoplay: Boolean = true,
         resumePosition: Double = 0.0) {
+        resetTimbrePlayback()
         if (currentItem?.uri != item.uri) clearAbLoop()
         timeline.begin(resumePosition, if (currentItem?.uri == item.uri) playbackDuration else item.duration / 1000.0)
         isLoading = true
@@ -329,9 +475,9 @@ class PlaybackService : Service() {
             } else null
                 val decoder = AudioDecoder(this)
                 val source = if (stream != null) null else store.readableUri(item)
-                val onHead: (j5i.spatial8d.core.PcmBuffer, Long) -> Unit = { head, _ ->
+                val onHead: (PcmBuffer, Long) -> Unit = { head, durationUs ->
                     main.post {
-                        if (own != loadGeneration) return@post
+                        if (own != loadGeneration) { head.close(); return@post }
                         isLoading = false
                         player.prepare(head, item.duration / 1000.0)
                         player.preset = controlsPreset ?: player.preset
@@ -339,11 +485,15 @@ class PlaybackService : Service() {
                         controlsReverse?.let { player.reverse = it }
                         if (!radioReplay && resumePosition > 0.0) player.seek(resumePosition)
                         timeline.finish()
-                        if (autoplay && requestPlaybackFocus()) player.play()
+                        if (desiredPlaying && !pausedByFocus && requestPlaybackFocus()) player.play()
                         transitioning = false
                         savePlaybackSnapshot(force = true)
                         onTrackChanged?.invoke(item)
                         updateMedia(item.name, item.artist, player.isPlaying, playbackPosition, playbackDuration)
+                        if (own == loadGeneration) {
+                            timbreDuration = durationUs / 1_000_000.0
+                            if (timbreId != "original") startTimbre(playbackPosition)
+                        }
                     }
                 }
                 if (stream != null) decoder.decode(stream, {}, { own == loadGeneration }, onHead = onHead,
@@ -367,6 +517,7 @@ class PlaybackService : Service() {
 
     fun loadStemMix(instrumental: MusicItem, vocals: MusicItem, resumePosition: Double = 0.0,
         autoplay: Boolean = true, instrumentalGain: Float = 1f, vocalGain: Float = 0.65f) {
+        disableTimbre("timbre.unsupported")
         clearAbLoop()
         require(!instrumental.isOnlineAudio() && !vocals.isOnlineAudio())
         controlsPreset?.let { player.preset = it }
@@ -446,6 +597,7 @@ class PlaybackService : Service() {
         val stemPair = stemTracks
         val autoplay = desiredPlaying || player.isPlaying
         when {
+            timbreSeek != null -> seekTimbre(position)
             item?.album == "FM 回听" -> seekRadioReplay(position)
             isLoading && stemPair != null -> loadStemMix(stemPair.first, stemPair.second, position, autoplay,
                 stemGains.first, stemGains.second)
@@ -457,6 +609,7 @@ class PlaybackService : Service() {
 
     fun loadDual(left: MusicItem, right: MusicItem, resumePosition: Double = 0.0, autoplay: Boolean = true,
         preserveSwap: Boolean = false) {
+        disableTimbre("timbre.unsupported")
         clearAbLoop()
         require(!left.isOnlineAudio() && !right.isOnlineAudio())
         timeline.begin(resumePosition, maxOf(left.duration, right.duration) / 1000.0)
@@ -545,6 +698,7 @@ class PlaybackService : Service() {
             return true
         }
         if (!requestPlaybackFocus()) return false
+        if (timbreSeek != null) { desiredPlaying = true; return true }
         if (dualTracks != null && !player.isPrepared) { desiredPlaying = true; return true }
         val resumed = if (currentItem == null) radio.play() else player.play()
         if (currentItem != null) desiredPlaying = resumed
@@ -571,11 +725,13 @@ class PlaybackService : Service() {
 
     /** 切到电台也使尚未完成的本地解码失效，避免后台迟到回调重新起播。 */
     fun stopLocal() {
+        disableTimbre("timbre.unsupported")
         clearAbLoop()
         loadGeneration++
         isLoading = false
         timeline.finish()
         dualTracks = null
+        stemTracks = null
         transitioning = false
         player.stop()
         currentItem = null
@@ -823,13 +979,15 @@ class PlaybackService : Service() {
         getSharedPreferences("spatial8d", MODE_PRIVATE).edit()
             .putString("servicePlayback", JSONObject().apply {
                 put("uri", item.uri)
-                put("position", player.position)
-                put("playing", desiredPlaying && (player.isPlaying || transitioning))
+                put("position", playbackPosition)
+                put("playing", desiredPlaying && (player.isPlaying || transitioning || timbreSeek != null))
+                put("timbreId", timbreId)
                 put("queue", JSONArray().apply { queue.forEach { put(MusicStore.songJson(it)) } })
             }.toString()).apply()
     }
 
     override fun onDestroy() {
+        timbreController?.close()
         clearAbLoop()
         stopForeground(true)
         main.removeCallbacks(mediaTicker)

@@ -116,6 +116,25 @@ internal object JianpuPluginRunner {
 
     private data class Loaded(val instance: Any, val clazz: Class<*>)
 
+    fun eventReader(context: Context, entry: JianpuPluginStore.Entry, uri: Uri):
+        ((Long, Long, () -> Unit) -> String)? {
+        val loaded = prepare(context, entry)
+        val method = try {
+            loaded.clazz.getMethod("analyzeEvents", Context::class.java, String::class.java, String::class.java,
+                Long::class.javaPrimitiveType, Long::class.javaPrimitiveType, IntConsumer::class.java)
+        } catch (_: NoSuchMethodException) {
+            return null
+        }
+        return { start, end, checkActive ->
+            try {
+                method.invoke(loaded.instance, context.applicationContext, uri.toString(), entry.model.absolutePath,
+                    start, end, IntConsumer { checkActive() }) as String
+            } catch (error: InvocationTargetException) {
+                throw failure(error)
+            }
+        }
+    }
+
     /**
      * 预览前沿续跑：识别以 positionMs 为锚点的一段音频，沿用已确定的 bpm / 调号。
      * 旧版插件没有该入口时返回 null。

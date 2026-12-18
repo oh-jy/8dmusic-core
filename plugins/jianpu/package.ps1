@@ -59,7 +59,7 @@ $jarsigner = Join-Path $env:JAVA_HOME 'bin\jarsigner.exe'
     -sigalg SHA256withRSA -digestalg SHA-256 $unsigned spatial8d
 if ($LASTEXITCODE -ne 0) { throw "jarsigner failed: $LASTEXITCODE" }
 
-$name = 'jianpu-plugin-1.2.0.jar'
+$name = 'jianpu-plugin-1.3.0.jar'
 $target = if ($Output) { $Output } else { Join-Path $deliveries $name }
 Copy-Item -LiteralPath $unsigned -Destination $target -Force
 $hash = (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash.ToLowerInvariant()

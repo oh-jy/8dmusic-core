@@ -520,6 +520,7 @@ internal fun MainActivity.publishNowPlaying(playing: Boolean) {
 }
 
 internal fun MainActivity.refreshPlayback() {
+        refreshTimbreLabel()
         val player = service?.player
         val radio = service?.radio
         val dual = service?.dualTracks

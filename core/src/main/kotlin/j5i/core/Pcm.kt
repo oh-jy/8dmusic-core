@@ -68,20 +68,24 @@ class PcmBuffer(val sampleRate: Int, val channels: Int, val floatingPoint: Boole
     private val durationUs: Long = 0L, private val spillDirectory: File? = null,
     internal val memoryLimitBytes: Int = MEMORY_LIMIT_BYTES,
     internal val diskLimitBytes: Long = DISK_LIMIT_BYTES,
-    baseFrame: Int = 0) : Closeable {
+    baseFrame: Int = 0, private val completeFile: File? = null,
+    private val rollingMemory: Boolean = false) : Closeable {
     private val initialCapacity = if (durationUs > 0)
         ((durationUs / 1_000_000.0 * sampleRate + sampleRate / 2).toLong() * bytesPerFrame)
             .coerceAtMost(Int.MAX_VALUE.toLong()).toInt() else 0
     // 首块只预留两秒，长歌曲由后续 PCM 块按需增长，不一次性申请整轨内存。
     private var data = ByteArray(minOf(initialCapacity, sampleRate * 2 * bytesPerFrame))
     @Volatile private var disk: RandomAccessFile? = null
+    @Volatile private var diskReadLock: RandomAccessFile? = null
     private var diskFile: File? = null
     private val baseByte = baseFrame.toLong() * bytesPerFrame
+    @Volatile private var memoryBaseByte = baseByte
+    private val rollingMemoryLimit = if (rollingMemory) memoryLimitBytes * 4L else 0L
     private var diskBaseByte = baseByte
     private var diskStoredBytes = 0L
     private var consumedFrame = 0
     private var closed = false
-    val isDiskBacked get() = disk != null
+    val isDiskBacked get() = disk != null && !isCompleteFile
     @Volatile var bytes = baseByte
         private set
     val bytesPerSample get() = if (floatingPoint) 4 else 2
@@ -91,11 +95,41 @@ class PcmBuffer(val sampleRate: Int, val channels: Int, val floatingPoint: Boole
     val estimatedDurationSec get() = if (durationUs > 0) durationUs / 1_000_000.0 else durationSec
     @Volatile var decodeDone = false
 
+    init {
+        completeFile?.let { file ->
+            require(baseFrame == 0)
+            val input = RandomAccessFile(file, "r")
+            val length = input.length()
+            if (length <= 0 || length % bytesPerFrame != 0L || length / bytesPerFrame > Int.MAX_VALUE) {
+                input.close()
+                error("PCM 缓存长度非法")
+            }
+            disk = input
+            diskStoredBytes = length
+            bytes = length
+            data = ByteArray(0)
+            decodeDone = true
+        }
+    }
+
+    val isCompleteFile get() = completeFile != null
+
     @Synchronized
     fun append(source: ByteArray, size: Int = source.size): Boolean {
         check(!closed) { "PCM 缓冲已关闭" }
+        check(!isCompleteFile)
         require(size in 0..source.size) { "PCM 块大小非法" }
         if (size == 0) return true
+        if (rollingMemory && bytes - memoryBaseByte + size > rollingMemoryLimit) {
+            val target = consumedFrame.toLong() * bytesPerFrame - bytesPerFrame * sampleRate * 3L
+            val reclaim = (target - memoryBaseByte).coerceAtMost((bytes - memoryBaseByte) / 2)
+                .coerceAtLeast(0L).toInt()
+            if (reclaim == 0) return false
+            if (bytes - memoryBaseByte - reclaim + size > rollingMemoryLimit) return false
+            val remaining = (bytes - memoryBaseByte - reclaim).toInt()
+            data.copyInto(data, 0, reclaim, reclaim + remaining)
+            memoryBaseByte += reclaim
+        }
         if (disk == null && spillDirectory != null && bytes - baseByte + size > memoryLimitBytes) {
             // 长歌曲保留随机读能力，整轨 PCM 和扩容副本不再占满 Java 堆。
             val directory = spillDirectory.apply { mkdirs() }
@@ -104,6 +138,7 @@ class PcmBuffer(val sampleRate: Int, val channels: Int, val floatingPoint: Boole
             try {
                 output.write(data, 0, (bytes - baseByte).toInt())
                 disk = output
+                diskReadLock = RandomAccessFile(target, "r")
                 diskFile = target
                 diskBaseByte = baseByte
                 diskStoredBytes = bytes - baseByte
@@ -128,11 +163,10 @@ class PcmBuffer(val sampleRate: Int, val channels: Int, val floatingPoint: Boole
             return true
         }
         // 容器时长只是估算，实际输出更长时按需扩容。
-        val storedBytes = bytes - baseByte
+        val storedBytes = bytes - memoryBaseByte
         if (storedBytes + size > data.size) {
             val doubled = if (data.size > Int.MAX_VALUE / 2) Int.MAX_VALUE else data.size * 2
-            val capacity = if (spillDirectory != null && doubled > memoryLimitBytes) memoryLimitBytes
-                else maxOf((storedBytes + size).toInt(), doubled)
+            val capacity = (storedBytes + size).toInt()
             require(capacity >= storedBytes + size) { "PCM 缓冲超出 Android 数组上限" }
             data = data.copyOf(capacity)
         }
@@ -143,18 +177,19 @@ class PcmBuffer(val sampleRate: Int, val channels: Int, val floatingPoint: Boole
 
     fun sample(frameIndex: Int, channel: Int): Double {
         val offset = frameIndex.toLong() * bytesPerFrame + channel * bytesPerSample
-        val relative = offset - baseByte
-        require(relative in 0 until bytes - baseByte) { "PCM 帧尚未解码: $frameIndex" }
+        val chunk = if (isCompleteFile) requireNotNull(copyFrames(frameIndex, 1)) else data
+        val relative = if (isCompleteFile) channel.toLong() * bytesPerSample else offset - memoryBaseByte
+        require(relative in 0 until chunk.size.toLong() && offset < bytes) { "PCM 帧尚未解码: $frameIndex" }
         return if (floatingPoint) {
             val index = relative.toInt()
-            val bits = (data[index].toInt() and 255) or
-                ((data[index + 1].toInt() and 255) shl 8) or
-                ((data[index + 2].toInt() and 255) shl 16) or
-                ((data[index + 3].toInt() and 255) shl 24)
+            val bits = (chunk[index].toInt() and 255) or
+                ((chunk[index + 1].toInt() and 255) shl 8) or
+                ((chunk[index + 2].toInt() and 255) shl 16) or
+                ((chunk[index + 3].toInt() and 255) shl 24)
             Float.fromBits(bits).toDouble()
         } else {
             val index = relative.toInt()
-            (((data[index + 1].toInt() shl 8) or (data[index].toInt() and 255)).toShort()).toDouble() / 32768.0
+            (((chunk[index + 1].toInt() shl 8) or (chunk[index].toInt() and 255)).toShort()).toDouble() / 32768.0
         }
     }
 
@@ -186,7 +221,8 @@ class PcmBuffer(val sampleRate: Int, val channels: Int, val floatingPoint: Boole
         val offset = start.toLong() * bytesPerFrame
         val size = count * bytesPerFrame
         require(start >= 0 && count >= 0 && offset + size <= bytes) { "PCM 帧尚未解码: $start + $count" }
-        disk?.let {
+        val reader = diskReadLock ?: disk
+        reader?.let {
             val relative = offset - diskBaseByte
             if (relative < 0L || relative + size > diskStoredBytes) return null
             val result = ByteArray(size)
@@ -194,8 +230,8 @@ class PcmBuffer(val sampleRate: Int, val channels: Int, val floatingPoint: Boole
             it.readFully(result)
             return result
         }
-        val relative = offset - baseByte
-        if (relative < 0L || relative + size > bytes - baseByte) return null
+        val relative = offset - memoryBaseByte
+        if (relative < 0L || relative + size > bytes - memoryBaseByte) return null
         return data.copyOfRange(relative.toInt(), (relative + size).toInt())
     }
 
@@ -203,11 +239,11 @@ class PcmBuffer(val sampleRate: Int, val channels: Int, val floatingPoint: Boole
     @Synchronized
     fun retainedStartFrame(): Int =
         disk?.let { (diskBaseByte / bytesPerFrame).toInt() }
-            ?: (baseByte / bytesPerFrame).toInt()
+            ?: (memoryBaseByte / bytesPerFrame).toInt()
 
     /** 仅在 decodeDone 后用于离线导出；播放中保留同一数组供原生层读取。 */
     fun toByteArray(): ByteArray {
-        check(baseByte == 0L && disk == null) { "超长音频使用磁盘窗口，暂不支持整轨导出" }
+        check(memoryBaseByte == 0L && disk == null) { "超长音频使用磁盘窗口，暂不支持整轨导出" }
         return data
     }
 
@@ -245,6 +281,8 @@ class PcmBuffer(val sampleRate: Int, val channels: Int, val floatingPoint: Boole
         closed = true
         try { disk?.close() } catch (_: Exception) {}
         disk = null
+        try { diskReadLock?.close() } catch (_: Exception) {}
+        diskReadLock = null
         diskFile?.delete()
         diskFile = null
         data = ByteArray(0)

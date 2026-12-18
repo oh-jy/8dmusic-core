@@ -177,6 +177,7 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
     internal var parameterOpen = false
     internal var transformOpen = false
     internal lateinit var transformBody: LinearLayout
+    internal lateinit var timbreButton: android.widget.Button
     internal lateinit var favoriteButton: ImageButton
     internal lateinit var presetNote: TextView
     internal lateinit var speedSlider: SeekBar

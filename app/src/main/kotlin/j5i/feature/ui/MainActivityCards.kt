@@ -246,6 +246,9 @@ internal fun MainActivity.dirSegmented(): LinearLayout {
 internal fun MainActivity.transformCard(): LinearLayout {
         val card = card {
             transformBody = LinearLayout(this@transformCard).apply { orientation = LinearLayout.VERTICAL }
+            timbreButton = ThemeUi.button(this@transformCard, palette, t("timbre.title")) { showTimbreSheet() }
+                .apply { tag = "localOnly" }
+            transformBody.addView(timbreButton)
             val pitchRow = ThemeUi.row(this@transformCard)
             pitchRow.addView(ThemeUi.text(this@transformCard, t("pitch"), 12f, palette).apply {
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
@@ -282,7 +285,7 @@ internal fun MainActivity.transformCard(): LinearLayout {
             }
             transformBody.addView(tickRow)
             pitchTicks = pitchTickButtons
-            transformBody.addView(switchRow(t("reverse"), t("reverse.hint")) { reverse = it; service?.player?.reverse = it; service?.controlsReverse = reverse }.also {
+            transformBody.addView(switchRow(t("reverse"), t("reverse.hint")) { reverse = it; service?.setReversePlayback(it) }.also {
                 reverseSwitch = it.second
             }.first.apply { tag = "localOnly" })
             speedLabel = ThemeUi.text(this@transformCard, "1.00×", 12f, palette, role = ThemeUi.ROLE_ACCENT)

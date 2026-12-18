@@ -25,7 +25,7 @@ internal fun MainActivity.showPlaybackCacheManager() {
         addView(ThemeUi.text(this@showPlaybackCacheManager,
             t("cache.hint"),
             12f, palette, role = ThemeUi.ROLE_SUB))
-        val types = listOf("audio", "video", "lyrics", "live", "picked", "provider_plugins", "covers", "models", "other")
+        val types = listOf("audio", "video", "lyrics", "live", "picked", "provider_plugins", "covers", "models", "timbre", "other")
         val filesByType = types.associateWith { managedCacheFiles(it) }
         val total = filesByType.values.flatten().sumOf { it.length() }
         addView(ThemeUi.text(this@showPlaybackCacheManager,
@@ -103,6 +103,7 @@ private fun MainActivity.managedCacheFiles(type: String): List<File> {
         "covers" -> listOf(File(filesDir, "covers"))
         "models" -> listOf(File(filesDir, "separation"), File(filesDir, "offline-asr"),
             File(filesDir, "inference-runtime"))
+        "timbre" -> listOf(File(cacheDir, j5i.spatial8d.audio.timbre.TimbreController.CACHE_DIRECTORY))
         "other" -> otherManagedFiles()
         else -> emptyList()
     }
@@ -121,6 +122,7 @@ private fun MainActivity.managedFileProtected(type: String, file: File): Boolean
                     file.name == OfflineAsrModels.directory(this)?.name)
         }
         "other" -> !otherFileCleanable(file)
+        "timbre" -> service?.timbreCacheInUse == true
         else -> true
     }
 }
@@ -144,7 +146,8 @@ private fun MainActivity.otherManagedFiles(): List<File> {
         File(filesDir, "provider-audio"), File(filesDir, "video-cache"), File(filesDir, "lyrics"),
         File(cacheDir, "lyrics"), File(filesDir, "live-catalog"), File(filesDir, "picked"),
         File(filesDir, "online-favorites"), File(filesDir, "provider-plugins"), File(filesDir, "covers"),
-        File(filesDir, "separation"), File(filesDir, "offline-asr"), File(filesDir, "inference-runtime"))
+        File(filesDir, "separation"), File(filesDir, "offline-asr"), File(filesDir, "inference-runtime"),
+        File(cacheDir, j5i.spatial8d.audio.timbre.TimbreController.CACHE_DIRECTORY))
         .map { it.canonicalPath + File.separator }
     return (listOf(File(dataDir, "cache")) + dataDir.walkTopDown())
         .distinctBy { it.canonicalPath }

@@ -323,7 +323,7 @@ class SpatialPlayer(context: Context) {
         val rightTarget = right?.let { (seconds * it.sampleRate).toInt() }
         val outsideWindow = seekRestartSupported &&
             (targetFrame < source.retainedStartFrame() || targetFrame > source.frames && !source.decodeDone ||
-                source.isDiskBacked && targetFrame < position * sampleRate ||
+                source.isDiskBacked && !source.isCompleteFile && targetFrame < position * sampleRate ||
                 right != null && rightTarget != null && (rightTarget < right.retainedStartFrame() ||
                     rightTarget > right.frames && !right.decodeDone || right.isDiskBacked && seconds < position))
         if (outsideWindow) {

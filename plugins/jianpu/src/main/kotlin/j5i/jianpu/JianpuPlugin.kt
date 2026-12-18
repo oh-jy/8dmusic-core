@@ -7,6 +7,7 @@ import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import kotlin.math.roundToLong
 import java.util.function.Consumer
 import java.util.function.IntConsumer
 
@@ -178,6 +179,7 @@ class JianpuPlugin {
             .put("windowStartMs", window.startMs)
             .put("windowEndMs", window.startMs + durationMs)
             .put("durationMs", durationMs)
+            .put("notes", eventJson(events, window.startMs))
         progress(20)
         if (events.isEmpty()) return result
         val localBpm = bpm ?: MusicTheory.estimateTempo(events)
@@ -192,6 +194,37 @@ class JianpuPlugin {
             .put("bpm", quantized.score.bpm)
             .put("key", MusicTheory.keyName(quantized.score.keyTonic))
             .put("noteCount", quantized.score.notes.size)
+    }
+
+    @Suppress("unused")
+    fun analyzeEvents(
+        context: Context, audioUri: String, modelPath: String,
+        startMs: Long, endMs: Long, progress: IntConsumer,
+    ): String {
+        require(startMs >= 0 && endMs - startMs in 1..20_000)
+        val window = AudioDecoder.decodeWindowToMono22050(context, Uri.parse(audioUri), startMs, endMs) {
+            progress.accept(it / 5)
+        }
+        val durationMs = window.samples.size * 1000L / BasicPitch.SAMPLE_RATE
+        val events = if (window.samples.isEmpty()) emptyList() else {
+            val output = BasicPitch.run(window.samples, modelPath) { progress.accept(20 + it * 79 / 100) }
+            NoteDecoder.decode(output.note, output.onset, output.nFrames).mapNotNull { note ->
+                val start = BasicPitch.frameToTime(note.startFrame).coerceAtLeast(0.0)
+                val end = minOf(BasicPitch.frameToTime(note.endFrame), durationMs / 1000.0)
+                if (end <= start + .02) null else NoteEvent(start, end, note.midi, note.amplitude.coerceIn(0f, 1f))
+            }
+        }
+        progress.accept(100)
+        return JSONObject().put("windowStartMs", window.startMs)
+            .put("windowEndMs", window.startMs + durationMs).put("notes", eventJson(events, window.startMs)).toString()
+    }
+
+    private fun eventJson(events: List<NoteEvent>, offsetMs: Long) = JSONArray().apply {
+        events.forEach { note ->
+            put(JSONObject().put("startMs", offsetMs + (note.start * 1000).roundToLong())
+                .put("endMs", offsetMs + (note.end * 1000).roundToLong())
+                .put("midi", note.midi).put("amplitude", note.amplitude.toDouble()))
+        }
     }
 
     private fun analyzeFull(
@@ -227,10 +260,12 @@ class JianpuPlugin {
         val rawMidi = File(output, "raw.mid")
         val musicXml = File(output, "score.musicxml")
         val svg = File(output, "score.svg")
+        val rawEvents = File(output, "events.json")
         quantizedMidi.writeBytes(MidiWriter.writeQuantized(score, title))
         rawMidi.writeBytes(MidiWriter.writeRaw(events, actualBpm, title))
         musicXml.writeText(MusicXmlWriter.write(score, title, lyrics), Charsets.UTF_8)
         svg.writeText(JianpuSvg.render(score, title, lyrics), Charsets.UTF_8)
+        rawEvents.writeText(eventJson(events, 0).toString(), Charsets.UTF_8)
         val lyricChars = LyricAligner.assign(score, lyrics).values.sumOf { it.size }
         progress(100)
         return JSONObject()
@@ -246,6 +281,7 @@ class JianpuPlugin {
             .put("durationSec", duration)
             .put("midiPath", quantizedMidi.absolutePath)
             .put("rawMidiPath", rawMidi.absolutePath)
+            .put("eventsPath", rawEvents.absolutePath)
             .put("musicXmlPath", musicXml.absolutePath)
             .put("svgPath", svg.absolutePath)
             .toString()
