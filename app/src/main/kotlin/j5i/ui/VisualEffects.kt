@@ -30,8 +30,8 @@ internal const val SPECTRUM_BIN_COUNT = 256
 internal const val SPECTRUM_MIN_HZ = 20.0
 internal const val SPECTRUM_MAX_HZ = 20000.0
 internal const val SPECTROGRAM_COLUMNS = SPECTRUM_BIN_COUNT
-internal const val SPECTROGRAM_ROWS = 96
-internal const val SPECTROGRAM_INTERVAL_NS = 60_000_000L
+internal const val SPECTROGRAM_ROWS = 192
+internal const val SPECTROGRAM_INTERVAL_NS = 120_000_000L
 internal const val DELAYED_ANALYSIS_INTERVAL_NS = 33_000_000L
 internal const val SPECTROGRAM_WINDOW_FRAMES = 4096
 internal const val SPECTROGRAM_MIN_DB = -135.4634f
@@ -152,14 +152,15 @@ internal fun spectrumColumnLevel(spectrum: DoubleArray, column: Int, columns: In
  */
 internal class SpectrogramAnalyzer(
     private val columns: Int = SPECTROGRAM_COLUMNS,
-    val windowSize: Int = SPECTROGRAM_WINDOW_FRAMES
+    val windowSize: Int = SPECTROGRAM_WINDOW_FRAMES,
+    private val intervalNs: Long = SPECTROGRAM_INTERVAL_NS
 ) {
     init {
         require(columns > 0 && windowSize >= 2 && windowSize and (windowSize - 1) == 0)
     }
 
     private var rate = 44100
-    var hopFrames = hopFramesFor(rate)
+    var hopFrames = hopFramesFor(rate, intervalNs)
         private set
     private var bandRatio = bandRatioFor(rate, columns)
     private val window = FloatArray(windowSize) { index ->
@@ -193,7 +194,7 @@ internal class SpectrogramAnalyzer(
         val clamped = value.coerceIn(8000, 192000)
         if (clamped == rate) return
         rate = clamped
-        hopFrames = hopFramesFor(clamped)
+        hopFrames = hopFramesFor(clamped, intervalNs)
         bandRatio = bandRatioFor(clamped, columns)
         reset()
     }
@@ -334,8 +335,8 @@ internal class SpectrogramAnalyzer(
     }
 
     private companion object {
-        fun hopFramesFor(sampleRate: Int): Int =
-            (sampleRate.toDouble() * SPECTROGRAM_INTERVAL_NS / 1_000_000_000.0)
+        fun hopFramesFor(sampleRate: Int, intervalNs: Long = SPECTROGRAM_INTERVAL_NS): Int =
+            (sampleRate.toDouble() * intervalNs / 1_000_000_000.0)
                 .toInt().coerceAtLeast(1)
 
         fun bandRatioFor(sampleRate: Int, columns: Int): Double {

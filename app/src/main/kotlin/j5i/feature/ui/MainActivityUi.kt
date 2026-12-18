@@ -404,6 +404,7 @@ internal fun MainActivity.refreshTheme() {
         visualizerView.dark = dark
         popupVisualizer?.dark = dark
         if (isViewReady(this@refreshTheme::lyricsView)) lyricsView.dark = dark
+        drivingView?.applyTheme(dark)
         if (isViewReady(this@refreshTheme::playerBar)) {
             playerBar.background = ThemeUi.plainSurfaceDrawable(this, palette.surface, ThemeUi.CARD_RADIUS)
         }
@@ -998,6 +999,7 @@ internal fun MainActivity.chooseExport() {
 internal fun MainActivity.pickOption(title: String, names: List<String>, selected: Int, twoColumns: Boolean = false,
         headerLabel: String? = null, headerAction: (() -> Unit)? = null,
         optionPalette: (Int) -> ThemeUi.Palette? = { null },
+        optionIcons: (Int) -> Int? = { null },
         action: (Int) -> Unit) {
         lateinit var dialog: Dialog
         dialog = ThemeUi.showSheet(this, palette, title, compactPicker = true) {
@@ -1026,6 +1028,14 @@ internal fun MainActivity.pickOption(title: String, names: List<String>, selecte
                     gravity = Gravity.CENTER_VERTICAL
                     ThemeUi.hideOverflow(this)
                     setPadding(ThemeUi.dp(this@pickOption, 10f), 0, ThemeUi.dp(this@pickOption, 10f), 0)
+                    optionIcons(index)?.let { icon ->
+                        val drawable = androidx.core.content.ContextCompat.getDrawable(this@pickOption, icon)
+                        drawable?.setTint(if (preview != null) preview.accent else palette.controlText)
+                        val iconSize = ThemeUi.dp(this@pickOption, if (twoColumns) 13f else 15f)
+                        drawable?.setBounds(0, 0, iconSize, iconSize)
+                        setCompoundDrawablesRelativeWithIntrinsicBounds(drawable, null, null, null)
+                        compoundDrawablePadding = ThemeUi.dp(this@pickOption, 6f)
+                    }
                     background = ThemeUi.bgDrawable(this@pickOption, preview?.let {
                         if (index == selected) it.surfaceAlt else it.surface
                     } ?: if (index == selected) palette.surfaceAlt else palette.surface, 8f)

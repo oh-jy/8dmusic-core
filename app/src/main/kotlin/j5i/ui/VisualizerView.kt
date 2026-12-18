@@ -916,6 +916,7 @@ class VisualizerView(context: Context) : LinearLayout(context) {
         private val spectrogramPixels = IntArray(SPECTROGRAM_COLUMNS * SPECTROGRAM_ROWS)
         private var spectrogramBitmap: Bitmap? = null
         private var spectrogramDirty = true
+        private var spectrogramPhaseAtNs = 0L
         private var spectrogramBlend = false
         private var spectrogramGeneration = pcmClock.generation
         private val spectrogramAnalyzer = SpectrogramAnalyzer()
@@ -1076,6 +1077,7 @@ class VisualizerView(context: Context) : LinearLayout(context) {
                     spectrogramRows.addFirst(row)
                     while (spectrogramRows.size > SPECTROGRAM_ROWS) spectrogramRows.removeLast()
                     spectrogramDirty = true
+                    spectrogramPhaseAtNs = System.nanoTime()
                 }
             }
         }
@@ -1101,7 +1103,6 @@ class VisualizerView(context: Context) : LinearLayout(context) {
                 travelExploded.fill(false)
                 lastTravelBeat = 0L
                 lastBeatBurstMs = 0L
-                resetSpectrogram()
             }
             if (spectrogramResetPending) {
                 spectrogramResetPending = false
@@ -1119,6 +1120,7 @@ class VisualizerView(context: Context) : LinearLayout(context) {
                     spectrogramRows.addFirst(row)
                     while (spectrogramRows.size > SPECTROGRAM_ROWS) spectrogramRows.removeLast()
                     spectrogramDirty = true
+                    spectrogramPhaseAtNs = System.nanoTime()
                 }
             }
             if (consumed && (lastDelayedAnalysisNs == 0L ||
@@ -1664,21 +1666,35 @@ class VisualizerView(context: Context) : LinearLayout(context) {
             spectrogramRows.clear()
             spectrogramAnalyzer.reset()
             spectrogramGeneration = pcmClock.generation
+            spectrogramPhaseAtNs = 0L
             spectrogramDirty = true
         }
 
         private fun rebuildSpectrogramBitmap(blendBackground: Boolean) {
             val colors = spectrogramPalette
             spectrogramPixels.fill(if (blendBackground) 0 else colors[0])
-            spectrogramRows.forEachIndexed { y, row ->
-                val offset = y * SPECTROGRAM_COLUMNS
-                for (x in 0 until SPECTROGRAM_COLUMNS) {
-                    val level = (row[x].toInt() and 0xff) / 255f
-                    val color = colors[(level * 255f + 0.5f).toInt().coerceIn(0, 255)]
-                    spectrogramPixels[offset + x] = if (blendBackground) {
-                        Color.argb((level * 255f + 0.5f).toInt().coerceIn(0, 255),
-                            Color.red(color), Color.green(color), Color.blue(color))
-                    } else color
+            if (spectrogramRows.isNotEmpty()) {
+                val available = spectrogramRows.size
+                for (y in 0 until SPECTROGRAM_ROWS) {
+                    val phase = if (spectrogramPhaseAtNs == 0L) 0f else
+                    ((System.nanoTime() - spectrogramPhaseAtNs).coerceIn(0L, SPECTROGRAM_INTERVAL_NS).toFloat() /
+                            SPECTROGRAM_INTERVAL_NS)
+                    val scrolled = y + phase
+                    val sourcePosition = scrolled * (available - 1f) / SPECTROGRAM_ROWS
+                    val left = sourcePosition.toInt().coerceAtMost(available - 1)
+                    val right = min(left + 1, available - 1)
+                    val fraction = sourcePosition - left
+                    val offset = y * SPECTROGRAM_COLUMNS
+                    for (x in 0 until SPECTROGRAM_COLUMNS) {
+                        val first = spectrogramRows[left][x].toInt() and 0xff
+                        val second = spectrogramRows[right][x].toInt() and 0xff
+                        val level = (first + (second - first) * fraction) / 255f
+                        val color = colors[(level * 255f + 0.5f).toInt().coerceIn(0, 255)]
+                        spectrogramPixels[offset + x] = if (blendBackground) {
+                            Color.argb((level * 255f + 0.5f).toInt().coerceIn(0, 255),
+                                Color.red(color), Color.green(color), Color.blue(color))
+                        } else color
+                    }
                 }
             }
             val bitmap = spectrogramBitmap ?: Bitmap.createBitmap(
@@ -1691,10 +1707,10 @@ class VisualizerView(context: Context) : LinearLayout(context) {
         }
 
         private fun drawSpectrogram(c: Canvas, blendBackground: Boolean) {
-            if (spectrogramGeneration != pcmClock.generation) {
-                resetSpectrogram()
-            }
             if (spectrogramDirty || spectrogramBlend != blendBackground) {
+                rebuildSpectrogramBitmap(blendBackground)
+            } else if (spectrogramPhaseAtNs != 0L &&
+                System.nanoTime() - spectrogramPhaseAtNs < SPECTROGRAM_INTERVAL_NS) {
                 rebuildSpectrogramBitmap(blendBackground)
             }
             val bitmap = spectrogramBitmap ?: return

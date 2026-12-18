@@ -26,6 +26,7 @@ import j5i.spatial8d.feature.source.tryRadioSource
 import j5i.spatial8d.audio.Lyrics
 import j5i.spatial8d.audio.PlaybackService
 import j5i.spatial8d.data.MusicItem
+import j5i.spatial8d.R
 import j5i.spatial8d.ui.ThemeUi
 
 internal fun MainActivity.openPlayerPage(tab: Int? = null, restoreTab: Boolean = true) {
@@ -291,46 +292,28 @@ internal fun MainActivity.showLyricsSearch() {
     }
     val item = currentItem ?: run { toast(t("ui.lyrics.empty")); return }
     val title = j5i.spatial8d.audio.Lyrics.searchTitle(item.name, defaultCoverArtist(item))
-    val actions = mutableListOf<Pair<String, () -> Unit>>()
-    actions += t("lyrics") to { showLyricsActions(item, currentLyrics) }
-    if (!isLive) {
-        actions += t("cover.search") to { showCoverActions() }
-        actions += t("artist.image.title") to { showArtistImageSheet() }
-    }
-    fun online(label: String, query: String, mvOnly: Boolean = false) {
+    val actions = mutableListOf<Triple<String, Int?, () -> Unit>>()
+    actions += Triple(t("cover.search"), R.drawable.ic_search) { showCoverActions() }
+    actions += Triple(t("artist.image.title"), R.drawable.ic_search) { showArtistImageSheet() }
+    actions += Triple(t("lyrics"), R.drawable.ic_search) { showLyricsActions(item, currentLyrics) }
+    fun online(label: String, icon: Int, query: String, mvOnly: Boolean = false) {
         if (query.isBlank()) return
-        actions += t(label) to {
+        actions += Triple(t(label), icon) {
             closePlayerPage()
             openOnlineSearch(query, mvOnly)
         }
     }
-    online("playlist.search_same_online", title)
-    online("playlist.search_same_artist", artistNameForImage(item))
-    online("playlist.search_same_album", item.album.takeUnless {
+    online("playlist.search_same_online", R.drawable.ic_search, title)
+    online("playlist.search_same_artist", R.drawable.ic_search, artistNameForImage(item))
+    online("playlist.search_same_album", R.drawable.ic_search, item.album.takeUnless {
         it == "未知专辑" || it.startsWith("plugin:") || it.startsWith("provider:")
     }.orEmpty())
-    online("playlist.search_same_mv", title, true)
-    actions += t("score.title") to { showSheetMusicSearch(Lyrics.searchTitle(item.name, item.artist)) }
-    actions += t("player.search.custom") to {
-        lateinit var query: android.widget.EditText
-        lateinit var dialog: android.app.Dialog
-        dialog = ThemeUi.showSheet(this, palette, t("player.song_search")) {
-            query = ThemeUi.input(this@showLyricsSearch, palette, t("plugin.search.hint")).apply {
-                setText(title)
-            }
-            addView(query)
-            addView(ThemeUi.button(this@showLyricsSearch, palette, t("common.search")) {
-                val text = query.text.toString().trim()
-                if (text.isNotBlank()) {
-                    dialog.dismiss()
-                    closePlayerPage()
-                    openOnlineSearch(text)
-                }
-            })
-        }
-        dialog.show()
+    online("playlist.search_same_mv", R.drawable.ic_search, title, true)
+    actions += Triple(t("score.title"), R.drawable.ic_search) {
+        showSheetMusicSearch(Lyrics.searchTitle(item.name, item.artist))
     }
-    pickOption(t("player.related_search"), actions.map { it.first }, -1, twoColumns = true) { actions[it].second() }
+    pickOption(t("player.related_search"), actions.map { it.first }, -1, twoColumns = true,
+        optionIcons = { actions[it].second }) { actions[it].third() }
 }
 
 internal fun MainActivity.showEqualizerPresetPicker() {
@@ -504,14 +487,15 @@ internal fun MainActivity.showMiniPlayerMoreSheet() {
         }.getOrDefault(org.json.JSONArray())
         val isPinned = stationId.isNotBlank() &&
             (0 until storedPins.length()).any { storedPins.optString(it) == stationId }
-        val actions = listOf<Pair<String, () -> Unit>>(
-            t("source.radio.schedule") to { if (isLive) openCurrentRadioSchedule() },
-            t("source.manager") to { showProviderManager() },
-            t("live.lines") to { showRadioStreamPicker() },
-            t(if (recordingKind == "playback") "playlist.record.stop" else "ui.record.radio") to {
+        val actions = listOf<Triple<String, Int?, () -> Unit>>(
+            Triple(t("source.radio.schedule"), R.drawable.ic_list) { if (isLive) openCurrentRadioSchedule() },
+            Triple(t("source.manager"), R.drawable.ic_search) { showProviderManager() },
+            Triple(t("live.lines"), R.drawable.ic_list) { showRadioStreamPicker() },
+            Triple(t(if (recordingKind == "playback") "playlist.record.stop" else "ui.record.radio"),
+                R.drawable.ic_record) {
                 if (isLive) togglePlaybackRecording(status)
             },
-            t(if (isPinned) "source.radio.unpin" else "source.radio.pin") to {
+            Triple(t(if (isPinned) "source.radio.unpin" else "source.radio.pin"), R.drawable.ic_list) {
                 if (isLive && stationId.isNotBlank() && currentStationId == stationId) {
                     val stored = runCatching {
                         org.json.JSONArray(preferences.getString("pinnedRadioStations", "[]"))
@@ -524,37 +508,26 @@ internal fun MainActivity.showMiniPlayerMoreSheet() {
                     playerPage?.refresh()
                 }
             },
-            t("fm") to { if (isLive) openFmListPage() else showSourceSheet(false) },
-            t("player.sleep_timer") to { showSleepTimerSheet() },
-            t("settings.transfer") to { showTransferSheet() },
-            t("settings") to { showSettingsSheet() }
+            Triple(t("fm"), R.drawable.ic_list) { if (isLive) openFmListPage() else showSourceSheet(false) },
+            Triple(t("player.sleep_timer"), R.drawable.ic_timer) { showSleepTimerSheet() },
+            Triple(t("settings.transfer"), R.drawable.ic_list_music) { showTransferSheet() },
+            Triple(t("settings"), R.drawable.ic_settings) { showSettingsSheet() }
         )
-        pickOption(t("player.more"), actions.map { it.first }, -1) { actions[it].second() }
+        pickOption(t("player.more"), actions.map { it.first }, -1,
+            optionIcons = { actions[it].second }) { actions[it].third() }
         return
     }
-    val recordingLabel = t(if (!isLive && isMicRecording()) "playlist.record.stop" else "playlist.record")
-    val labels = listOf(
-        t("practice.ab"),
-        t("practice.separate"),
-        t("settings.transfer"),
-        t("player.related_search"),
-        t("metadata.edit"),
-        recordingLabel,
-        t("player.song_list"),
-        t("settings")
+    val actions = listOf<Triple<String, Int?, () -> Unit>>(
+        Triple(t("practice.ab"), R.drawable.ic_timer) { showAbLoopSheet() },
+        Triple(t("practice.separate"), R.drawable.ic_audio_lines) { showSeparationSheet() },
+        Triple(t("settings.transfer"), R.drawable.ic_list_music) { showTransferSheet() },
+        Triple(t("player.related_search"), R.drawable.ic_search) { showLyricsSearch() },
+        Triple(t("metadata.edit"), R.drawable.ic_note) { if (!isLive) showMetadataEditor() },
+        Triple(t("player.song_list"), R.drawable.ic_list_music) { showPlaylist() },
+        Triple(t("settings"), R.drawable.ic_settings) { showSettingsSheet() }
     )
-    pickOption(t("player.more"), labels, -1) { index ->
-        when (index) {
-            0 -> showAbLoopSheet()
-            1 -> showSeparationSheet()
-            2 -> showTransferSheet()
-            3 -> showLyricsSearch()
-            4 -> if (!isLive) showMetadataEditor()
-            5 -> if (!isLive) toggleMicRecording()
-            6 -> showPlaylist()
-            7 -> showSettingsSheet()
-        }
-    }
+    pickOption(t("player.more"), actions.map { it.first }, -1,
+        optionIcons = { actions[it].second }) { actions[it].third() }
 }
 
 internal fun MainActivity.toggleCurrentFavorite() {

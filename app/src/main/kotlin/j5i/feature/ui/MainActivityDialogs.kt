@@ -318,6 +318,7 @@ internal fun MainActivity.showDrivingMode(autoEntered: Boolean = false) {
         }
         drivingEnteredByCarMode = autoEntered
         val view = DrivingView(this, library).apply {
+            applyTheme(dark)
             onClose = { drivingDialog?.dismiss() }
             onPlayPause = { togglePlayback() }
             onPrevious = { previous() }

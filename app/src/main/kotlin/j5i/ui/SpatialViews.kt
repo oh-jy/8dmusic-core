@@ -115,7 +115,6 @@ class SpatialVisualization(context: Context) : AnimatedCanvasView(context) {
         set(value) {
             if (field == value) return
             if (!value && ::pcmClock.isInitialized) {
-                pcmClock.reset()
                 smoothEnergy = 0.0; energyBaseline = 0.025; energyPeak = 0.05
                 lastPcmAt = 0L; meteors.clear()
             }

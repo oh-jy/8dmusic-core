@@ -306,29 +306,32 @@ internal class PlayerPage(private val activity: MainActivity) {
     private fun shortcut(icon: Int, label: String, action: () -> Unit): LinearLayout =
         LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            background = ThemeUi.bgDrawable(activity, activity.softAccent(38), 9f)
+            gravity = Gravity.CENTER_VERTICAL
+            background = ThemeUi.bgDrawable(activity, activity.palette.control, 11f)
             isClickable = true
             isFocusable = true
             contentDescription = label
             setOnClickListener { action() }
+            setPadding(ThemeUi.dp(activity, 6f), 0, ThemeUi.dp(activity, 6f), 0)
             addView(ImageView(activity).apply {
                 setImageResource(icon)
                 imageTintList = ColorStateList.valueOf(activity.palette.accent)
                 tag = "homeAccentIcon"
                 layoutParams = LinearLayout.LayoutParams(
-                    ThemeUi.dp(activity, 13f), ThemeUi.dp(activity, 13f)
+                    ThemeUi.dp(activity, 15f), ThemeUi.dp(activity, 15f)
                 )
             })
             addView(TextView(activity).apply {
                 text = label
-                textSize = 9.5f
+                textSize = ThemeUi.TEXT_META
                 includeFontPadding = false
-                setTextColor(activity.palette.accent)
+                gravity = Gravity.CENTER
+                setTextColor(activity.palette.text)
                 maxLines = 1
                 ellipsize = android.text.TextUtils.TruncateAt.END
                 setPadding(ThemeUi.dp(activity, 5f), 0, 0, 0)
-            })
+                tag = "homeMenuLabel"
+            }, LinearLayout.LayoutParams(0, -2, 1f))
         }
 
     private fun bottomAction(icon: Int, label: String, action: () -> Unit): LinearLayout =

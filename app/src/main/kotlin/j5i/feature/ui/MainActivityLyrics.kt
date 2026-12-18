@@ -189,6 +189,58 @@ private fun MainActivity.showScoreImageFullscreen(image: ScoreImage) {
     dialog.show()
 }
 
+private fun MainActivity.showScoreImageFullscreen(images: List<ScoreImage>, startIndex: Int = 0) {
+    if (images.isEmpty()) return
+    val index = startIndex.coerceIn(images.indices)
+    val image = images[index]
+    val bitmap = runCatching { BitmapFactory.decodeByteArray(image.bytes, 0, image.bytes.size) }
+        .getOrNull() ?: run { toast(t("score.image.failed")); return }
+    lateinit var dialog: Dialog
+    dialog = Dialog(this, android.R.style.Theme_DeviceDefault_NoActionBar_Fullscreen).apply {
+        val root = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(palette.background)
+        }
+        root.addView(ImageView(context).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setImageBitmap(bitmap)
+            contentDescription = t("score.title")
+        }, LinearLayout.LayoutParams(-1, 0, 1f))
+        val controls = LinearLayout(context).apply { gravity = Gravity.CENTER }
+        if (images.size > 1) {
+            controls.addView(ThemeUi.button(context, palette, "◀", ThemeUi.ROLE_SURFACE_ALT) {
+                if (index > 0) {
+                    dialog.dismiss()
+                    showScoreImageFullscreen(images, index - 1)
+                }
+            }, LinearLayout.LayoutParams(-2, ThemeUi.dp(context, 44f)).apply {
+                rightMargin = ThemeUi.dp(context, 10f)
+            })
+            controls.addView(ThemeUi.button(context, palette, "${index + 1}/${images.size}",
+                ThemeUi.ROLE_SURFACE_ALT, minHeightDp = 44f).apply { isEnabled = false },
+                LinearLayout.LayoutParams(ThemeUi.dp(context, 72f), ThemeUi.dp(context, 44f)))
+            controls.addView(ThemeUi.button(context, palette, "▶", ThemeUi.ROLE_SURFACE_ALT) {
+                if (index < images.lastIndex) {
+                    dialog.dismiss()
+                    showScoreImageFullscreen(images, index + 1)
+                }
+            }, LinearLayout.LayoutParams(-2, ThemeUi.dp(context, 44f)).apply {
+                leftMargin = ThemeUi.dp(context, 10f)
+            })
+        }
+        root.addView(controls, LinearLayout.LayoutParams(-1, -2))
+        root.addView(ThemeUi.button(context, palette, t("close"), ThemeUi.ROLE_ACCENT_FILL) {
+            dialog.dismiss()
+        }, LinearLayout.LayoutParams(-1, -2).apply {
+            topMargin = ThemeUi.dp(context, 8f)
+            bottomMargin = ThemeUi.dp(context, 8f)
+        })
+        setContentView(root)
+        setOnDismissListener { bitmap.recycle() }
+    }
+    dialog.show()
+}
+
 private fun MainActivity.saveScoreImage(image: ScoreImage) {
     val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date())
     val name = "score-$stamp.${image.extension}"

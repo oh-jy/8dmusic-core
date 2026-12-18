@@ -39,7 +39,7 @@ class DrivingView(context: Context, private var library: DrivingLibrary) : Frame
     var onSongSelected: ((MusicItem, List<MusicItem>) -> Unit)? = null
     var onStationSelected: ((RadioStation) -> Unit)? = null
 
-    private val palette = ThemeUi.palette(true)
+    private var palette = ThemeUi.palette(dark = false)
     private val currentTime = ThemeUi.text(context, "0:00", 11f, palette, role = ThemeUi.ROLE_SUB)
     private val durationTime = ThemeUi.text(context, "0:00", 11f, palette, role = ThemeUi.ROLE_SUB)
     private val seek = SeekBar(context).apply {
@@ -72,6 +72,25 @@ class DrivingView(context: Context, private var library: DrivingLibrary) : Frame
     private var currentRow: View? = null
     private var durationSeconds = 0.0
     private var draggingSeek = false
+    private val previousButton = iconButton(R.drawable.ic_prev, AppLanguage.text(context, "previous"), 72, 20) {
+        onPrevious?.invoke()
+    }
+    private val nextButton = iconButton(R.drawable.ic_next, AppLanguage.text(context, "next"), 72, 20) {
+        onNext?.invoke()
+    }
+    private val listButton = iconButton(R.drawable.ic_list, AppLanguage.text(context, "player.song_list"),
+        44, 10, ThemeUi.bgDrawable(context, palette.surfaceAlt, 14f)) {
+        onShowList?.invoke()
+    }
+    private val moreButton = iconButton(R.drawable.ic_mini_more, AppLanguage.text(context, "player.more"),
+        44, 10, ThemeUi.bgDrawable(context, palette.surfaceAlt, 14f)) {
+        onShowMore?.invoke()
+    }
+    private val closeButton = ThemeUi.button(context, palette, AppLanguage.text(context, "driving.close"),
+        ThemeUi.ROLE_SURFACE_ALT, minHeightDp = 44f).apply {
+        textSize = 15f
+        setOnClickListener { onClose?.invoke() }
+    }
 
     init {
         setBackgroundColor(palette.background)
@@ -118,9 +137,7 @@ class DrivingView(context: Context, private var library: DrivingLibrary) : Frame
             setPadding(dp(12), dp(10), dp(12), dp(10))
             addView(ThemeUi.row(context).apply {
                 gravity = Gravity.CENTER
-                addView(iconButton(R.drawable.ic_prev, AppLanguage.text(context, "previous"), 72, 20) {
-                    onPrevious?.invoke()
-                }, LinearLayout.LayoutParams(dp(72), dp(72)))
+                addView(previousButton, LinearLayout.LayoutParams(dp(72), dp(72)))
                 addView(play.apply {
                     contentDescription = AppLanguage.text(context, "play")
                     setOnClickListener { onPlayPause?.invoke() }
@@ -128,9 +145,7 @@ class DrivingView(context: Context, private var library: DrivingLibrary) : Frame
                     leftMargin = dp(24)
                     rightMargin = dp(24)
                 })
-                addView(iconButton(R.drawable.ic_next, AppLanguage.text(context, "next"), 72, 20) {
-                    onNext?.invoke()
-                }, LinearLayout.LayoutParams(dp(72), dp(72)))
+                addView(nextButton, LinearLayout.LayoutParams(dp(72), dp(72)))
             }, LinearLayout.LayoutParams(-1, -2))
             addView(progressHost, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
             addView(ThemeUi.row(context).apply {
@@ -138,23 +153,13 @@ class DrivingView(context: Context, private var library: DrivingLibrary) : Frame
                 loopButton.background = ThemeUi.bgDrawable(context, palette.surfaceAlt, 14f)
                 loopButton.setOnClickListener { onCycleMode?.invoke() }
                 addView(loopButton, LinearLayout.LayoutParams(0, dp(44), 1f).apply { rightMargin = dp(6) })
-                addView(iconButton(R.drawable.ic_list, AppLanguage.text(context, "player.song_list"),
-                    44, 10, ThemeUi.bgDrawable(context, palette.surfaceAlt, 14f)) {
-                    onShowList?.invoke()
-                }, LinearLayout.LayoutParams(0, dp(44), 1f).apply {
+                addView(listButton, LinearLayout.LayoutParams(0, dp(44), 1f).apply {
                     leftMargin = dp(6)
                     rightMargin = dp(6)
                 })
-                addView(iconButton(R.drawable.ic_mini_more, AppLanguage.text(context, "player.more"),
-                    44, 10, ThemeUi.bgDrawable(context, palette.surfaceAlt, 14f)) {
-                    onShowMore?.invoke()
-                }, LinearLayout.LayoutParams(0, dp(44), 1f).apply { leftMargin = dp(6) })
+                addView(moreButton, LinearLayout.LayoutParams(0, dp(44), 1f).apply { leftMargin = dp(6) })
             }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
-            addView(ThemeUi.button(context, palette, AppLanguage.text(context, "driving.close"),
-                ThemeUi.ROLE_SURFACE_ALT, minHeightDp = 44f).apply {
-                textSize = 15f
-                setOnClickListener { onClose?.invoke() }
-            }, LinearLayout.LayoutParams(-1, dp(44)).apply { topMargin = dp(6) })
+            addView(closeButton, LinearLayout.LayoutParams(-1, dp(44)).apply { topMargin = dp(6) })
         }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
 
         seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -185,6 +190,26 @@ class DrivingView(context: Context, private var library: DrivingLibrary) : Frame
             gravity = Gravity.CENTER_VERTICAL
         })
 
+        renderTabs()
+        renderList()
+    }
+
+    fun applyTheme(dark: Boolean) {
+        palette = ThemeUi.palette(dark)
+        setBackgroundColor(palette.background)
+        currentTime.setTextColor(palette.sub)
+        durationTime.setTextColor(palette.sub)
+        ThemeUi.configurePlaybackSeekBar(seek, palette)
+        listButton.background = ThemeUi.bgDrawable(context, palette.surfaceAlt, 14f)
+        moreButton.background = ThemeUi.bgDrawable(context, palette.surfaceAlt, 14f)
+        previousButton.imageTintList = ColorStateList.valueOf(palette.controlText)
+        nextButton.imageTintList = ColorStateList.valueOf(palette.controlText)
+        listButton.imageTintList = ColorStateList.valueOf(palette.controlText)
+        moreButton.imageTintList = ColorStateList.valueOf(palette.controlText)
+        ThemeUi.applyTheme(closeButton, palette)
+        play.backgroundTintList = ColorStateList.valueOf(palette.accent)
+        play.imageTintList = ColorStateList.valueOf(palette.darkInk)
+        loopButton.background = ThemeUi.bgDrawable(context, palette.surfaceAlt, 14f)
         renderTabs()
         renderList()
     }

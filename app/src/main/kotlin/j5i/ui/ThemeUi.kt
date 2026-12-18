@@ -382,6 +382,10 @@ object ThemeUi {
     fun button(context: Context, p: Palette, label: String, role: String, onClick: (View) -> Unit): Button =
         button(context, p, label, role).apply { setOnClickListener(onClick) }
 
+    fun button(context: Context, p: Palette, label: String, role: String, minHeightDp: Float,
+               onClick: (View) -> Unit): Button =
+        button(context, p, label, role, minHeightDp).apply { setOnClickListener(onClick) }
+
     fun input(context: Context, p: Palette, hintText: String): EditText =
         EditText(context).apply {
             hint = hintText
