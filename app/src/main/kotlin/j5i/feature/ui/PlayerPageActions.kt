@@ -304,7 +304,7 @@ internal fun MainActivity.showLyricsSearch() {
         }
     }
     online("playlist.search_same_online", R.drawable.ic_search, title)
-    online("playlist.search_same_artist", R.drawable.ic_search, artistNameForImage(item))
+    online("playlist.search_same_artist", R.drawable.ic_search, item.artist.trim())
     online("playlist.search_same_album", R.drawable.ic_search, item.album.takeUnless {
         it == "未知专辑" || it.startsWith("plugin:") || it.startsWith("provider:")
     }.orEmpty())

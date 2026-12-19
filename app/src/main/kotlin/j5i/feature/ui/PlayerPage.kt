@@ -772,12 +772,11 @@ internal class PlayerPage(private val activity: MainActivity) {
 
     private fun updateTabVisibility() {
         val live = activity.isLive
-        tabHost.visibility = View.VISIBLE
-        val showCaption = captionAvailable()
+        tabHost.visibility = if (live && !captionAvailable()) View.GONE else View.VISIBLE
         albumTab.visibility = View.VISIBLE
         visualTab.visibility = if (live) View.GONE else View.VISIBLE
         lyricsTab.visibility = if (live) View.GONE else View.VISIBLE
-        captionTab.visibility = if (showCaption) View.VISIBLE else View.GONE
+        captionTab.visibility = if (captionAvailable()) View.VISIBLE else View.GONE
     }
 
     internal fun updateLiveCaption(text: String) {
@@ -921,14 +920,17 @@ internal class PlayerPage(private val activity: MainActivity) {
     private fun showArtworkItem() {
         val path = artworkQueue.getOrNull(artworkIndex).orEmpty()
         showArtist = path.isNotEmpty()
-        ++artistLoadGeneration
         if (showArtist) {
-            artistIndex = artistPaths.indexOf(path)
+            val selected = artistIndex.takeIf { artistPaths.getOrNull(it) == path }
+                ?: artistPaths.indexOf(path)
+            if (selected >= 0) artistIndex = selected
             loadArtistBitmap(path) { bitmap ->
                 setArtistBitmap(bitmap)
                 if (!refreshedLyricsArtwork) activity.lyricsView.setArtwork(bitmap)
                 refreshImageMotion()
             }
+        } else {
+            ++artistLoadGeneration
         }
         val showArtistOnTab = mediaTab == 0 && showArtist && !activity.isLive
         albumFrame.visibility = if (mediaTab == 0 && !showArtistOnTab) View.VISIBLE else View.GONE
@@ -994,8 +996,7 @@ internal class PlayerPage(private val activity: MainActivity) {
         if (live) {
             detachLyrics()
             activity.detachVisualizer()
-            liveCaption.text = activity.asrTranscript.takeIf { it.isNotBlank() }
-                ?: activity.t("ui.radio.processing")
+            liveCaption.text = activity.t("ui.radio.processing")
         }
         if (!live && root.visibility == View.VISIBLE && mediaTab == 1) {
             activity.attachVisualizerView(visualHost)
@@ -1245,6 +1246,10 @@ internal class PlayerPage(private val activity: MainActivity) {
     internal fun stopArtistCarousel() {
         artistCarouselScheduled = false
         activity.main.removeCallbacks(artistCarouselTick)
+    }
+
+    internal fun restartArtistCarouselIfNeeded() {
+        if (canRunMediaCarousel()) scheduleArtistCarousel()
     }
 
     internal fun stopImageMotion() {

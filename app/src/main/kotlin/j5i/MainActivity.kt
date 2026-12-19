@@ -938,6 +938,7 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
         }
         tint(root, palette.text)
         refreshPlayback()
+        playerPage?.restartArtistCarouselIfNeeded()
         showHomeVisualControls(2600L)
         // onPause 已取消 ticker；每次回到前台都必须重新建立唯一刷新循环。
         main.removeCallbacks(ticker)
