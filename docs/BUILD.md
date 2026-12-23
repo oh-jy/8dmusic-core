@@ -31,7 +31,7 @@
 
 ## GitHub Release
 
-每次发布完整功能版都必须上传以下八个附件，FM、Provider、运行时与模型未变更时复用已验证的版本。
+每次发布完整功能版都必须上传以下九个附件，FM、Provider、运行时与模型未变更时复用已验证的版本。
 
 - `app-release-no-asr.apk`：本次签名 Release APK，来自 `build/outputs/apk/release/app-release.apk`。
 - `all-fm-base64.txt`：全量 FM 导入配置。
@@ -41,8 +41,9 @@
 - `separation-model-fast.zip`，速度优先伴奏分离模型与许可。
 - `asr-model.zip`，中文流式 ASR 模型、词表、分词器与许可。
 - `inference-runtime.zip`，ASR 与伴奏分离共用的外置原生推理运行时与许可。
+- `jianpu-plugin-1.3.0.jar`：签名的独立简谱插件，可从应用内最新 Release 下载。
 
-八个附件统一整理到 `build/deliveries/`。先提交并推送源码，完整功能版沿用 `mainv2-v<versionName>` 标签，Release 标签必须指向本次提交。发布后执行下列校验，核对八个附件的名称、大小和 GitHub SHA-256。
+九个附件统一整理到 `build/deliveries/`。先提交并推送源码，完整功能版沿用 `mainv2-v<versionName>-<versionCode>` 标签，Release 标签必须指向本次提交。发布后执行下列校验，核对九个附件的名称、大小和 GitHub SHA-256。
 
 ```powershell
 ./tools/verify-release.ps1 -Tag mainv2-v3.8.1 -Directory build/deliveries
