@@ -226,6 +226,7 @@ class DrivingView(context: Context, private var library: DrivingLibrary) : Frame
         this.durationSeconds = durationSeconds.coerceAtLeast(0.0)
         progressHost.visibility = if (isLive) View.GONE else View.VISIBLE
         seek.isEnabled = !isLive && this.durationSeconds > 0.0
+        ThemeUi.setPlaybackSeekBarPlaying(seek, playing && !isLive)
         if (!draggingSeek) {
             seek.progress = if (this.durationSeconds > 0.0)
                 (positionSeconds / this.durationSeconds * 1000.0).toInt().coerceIn(0, 1000) else 0

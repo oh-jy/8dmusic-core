@@ -241,7 +241,7 @@ internal class PlayerPage(private val activity: MainActivity) {
         exportLabel = exportButton.getChildAt(1) as TextView
         footer = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            background = ThemeUi.plainSurfaceDrawable(activity, activity.palette.surface, 0f)
+            background = ThemeUi.surfaceDrawable(activity, activity.palette, 0f)
         }
         build()
     }
@@ -253,7 +253,7 @@ internal class PlayerPage(private val activity: MainActivity) {
             ThemeUi.dp(activity, 12f), ThemeUi.dp(activity, 4f),
             ThemeUi.dp(activity, 12f), ThemeUi.dp(activity, 2f)
         )
-        background = ThemeUi.plainSurfaceDrawable(activity, activity.palette.surface, 0f)
+        background = ThemeUi.surfaceDrawable(activity, activity.palette, 0f)
         layoutParams = LinearLayout.LayoutParams(-1, ThemeUi.dp(activity, 46f))
     }
 
@@ -1051,6 +1051,7 @@ internal class PlayerPage(private val activity: MainActivity) {
         durationTime.text = if (live) activity.t("status.playing").takeIf { playing } ?: activity.playbackStatus
             else activity.time(activity.service?.playbackDuration ?: 0.0)
         seek.isEnabled = !live
+        ThemeUi.setPlaybackSeekBarPlaying(seek, playing && !live && activity.pageActive)
         seek.visibility = if (live) View.GONE else View.VISIBLE
         if (live || !activity.seeking) {
             val position = activity.service?.playbackPosition ?: 0.0
@@ -1210,9 +1211,10 @@ internal class PlayerPage(private val activity: MainActivity) {
     }
 
     fun refreshTheme() {
+        ThemeUi.configurePlaybackSeekBar(seek, activity.palette)
         ThemeUi.applyBackground(root, activity.palette)
-        topBar.background = ThemeUi.plainSurfaceDrawable(activity, activity.palette.surface, 0f)
-        footer.background = ThemeUi.plainSurfaceDrawable(activity, activity.palette.surface, 0f)
+        topBar.background = ThemeUi.surfaceDrawable(activity, activity.palette, 0f)
+        footer.background = ThemeUi.surfaceDrawable(activity, activity.palette, 0f)
         artworkControls.background = ThemeUi.bgDrawable(activity, overlayPillColor(), 18f)
         ThemeUi.applyTheme(root, activity.palette)
         artworkStyleButton.background = ThemeUi.bgDrawable(activity, overlayPillColor(), 18f)

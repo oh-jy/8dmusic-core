@@ -30,7 +30,7 @@ import j5i.spatial8d.ui.ThemeUi
 internal class HomeQueuePanel(private val activity: MainActivity) {
     internal val root: LinearLayout = LinearLayout(activity).apply {
         orientation = LinearLayout.VERTICAL
-        background = ThemeUi.plainSurfaceDrawable(activity, activity.palette.surface, ThemeUi.CARD_RADIUS)
+        background = ThemeUi.surfaceDrawable(activity, activity.palette, ThemeUi.CARD_RADIUS, homeModule = true)
         layoutParams = LinearLayout.LayoutParams(-1, 0, 1f).apply {
             setMargins(
                 ThemeUi.space(activity, 10f), ThemeUi.space(activity, 8f),

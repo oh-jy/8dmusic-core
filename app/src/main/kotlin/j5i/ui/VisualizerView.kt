@@ -204,6 +204,7 @@ class VisualizerView(context: Context) : LinearLayout(context) {
     }
     private val stage = object : FrameLayout(context) {
     }
+    private var stageBackgroundPalette: ThemeUi.Palette? = null
     val spatialAvatar = SpatialVisualization(context).apply { drawStarfield = true }
     /** 首页合并卡片只保留动效画布，隐藏图例、说明和悬浮按钮。 */
     var compact = false
@@ -813,6 +814,13 @@ class VisualizerView(context: Context) : LinearLayout(context) {
         canvas.visibility = if (graphView.visibility == View.VISIBLE ||
             spatialCurve.visibility == View.VISIBLE || staffView.visibility == View.VISIBLE ||
             avatarOnly) View.GONE else View.VISIBLE
+        val stagePalette = if (!canvas.exporting && canvas.visibility == View.GONE && staffView.visibility != View.VISIBLE) {
+            spatialPalette ?: ThemeUi.palette(dark)
+        } else null
+        if (stageBackgroundPalette != stagePalette) {
+            stageBackgroundPalette = stagePalette
+            stage.background = stagePalette?.let { ThemeUi.backgroundDrawable(context, it) }
+        }
         lyricOverlay.dark = dark
         lyricOverlay.visibility = if (showsLyrics && !drivingLyrics) View.VISIBLE else View.GONE
         val sand = exclusive && visualMode == 39
@@ -924,6 +932,7 @@ class VisualizerView(context: Context) : LinearLayout(context) {
         var exporting = false
         private val creativePaint = Paint(Paint.ANTI_ALIAS_FLAG)
         private val surfacePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val themeArtwork = ThemeArtwork()
         private var surfaceShader: Shader? = null
         private var surfaceShaderPalette: ThemeUi.Palette? = null
         private var surfaceShaderEmbedded = false
@@ -983,6 +992,7 @@ class VisualizerView(context: Context) : LinearLayout(context) {
             surfacePaint.alpha = 255
             c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), surfacePaint)
         }
+
         private val dreamAngle = FloatArray(1200) { dreamRandom.nextFloat() * 2f * PI.toFloat() }
         private val dreamDepth = FloatArray(1200) { dreamRandom.nextFloat() }
         private val dreamOffset = FloatArray(1200) { dreamRandom.nextFloat() * 2f - 1f }
@@ -1287,6 +1297,7 @@ class VisualizerView(context: Context) : LinearLayout(context) {
                 val blendBackground = embedded && creativeBackground == null
                 val surface = if (embedded) palette.background else palette.surface
                 drawThemedSurface(c, palette, embedded)
+                if (!exporting && creativeBackground == null) themeArtwork.draw(c, width, height, palette)
                 if (mode == 39) {
                     if (!sandLive) sandFrame?.let { sand ->
                         if (!embedded) c.drawColor(sand.background)

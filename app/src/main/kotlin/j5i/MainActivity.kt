@@ -64,6 +64,7 @@ import j5i.spatial8d.ui.SpatialVisualization
 import j5i.spatial8d.ui.PlaylistDialog
 import j5i.spatial8d.ui.PlaylistHost
 import j5i.spatial8d.ui.ThemeUi
+import j5i.spatial8d.ui.PlaybackProgressStyle
 import j5i.spatial8d.ui.UiMetrics
 import j5i.spatial8d.ui.AppLanguage
 import j5i.spatial8d.ui.DrivingView
@@ -605,6 +606,10 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
         ThemeUi.colorTheme = ThemeUi.colorTheme.coerceIn(0, ThemeUi.themeCount() - 1)
         if (!preferences.contains("colorThemeV2"))
             preferences.edit().putInt("colorThemeV2", ThemeUi.colorTheme).apply()
+        ThemeUi.themeElementsEnabled = preferences.getBoolean(ThemeUi.PREF_THEME_ELEMENTS_ENABLED, true)
+        ThemeUi.homeModuleBordersEnabled = preferences.getBoolean(ThemeUi.PREF_HOME_MODULE_BORDERS_ENABLED, true)
+        ThemeUi.playbackProgressStyle = PlaybackProgressStyle.fromKey(
+            preferences.getString(ThemeUi.PREF_PLAYBACK_PROGRESS_STYLE, null))
         playbackStatus = t("ready")
         restorePlaybackState()
         transform = transform.copy(clarity = preferences.getInt("soundClarity", 50).coerceIn(0, 100))
@@ -640,12 +645,16 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
             window.setDecorFitsSystemWindows(false)
             root.setOnApplyWindowInsetsListener { view, insets ->
                 val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars())
+                val playerLayout = playerBar.layoutParams as FrameLayout.LayoutParams
+                val bottomMargin = bars.bottom + ThemeUi.dp(this, 8f)
+                if (playerLayout.bottomMargin != bottomMargin) {
+                    playerLayout.bottomMargin = bottomMargin
+                    playerBar.layoutParams = playerLayout
+                }
                 val barHeight = playerBar.height.takeIf { it > 0 }
                     ?: playerBarHeight.takeIf { it > 0 }
                     ?: ThemeUi.dp(this, 176f)
-                view.setPadding(0, bars.top, 0, barHeight + ThemeUi.dp(this, 6f))
-                playerBar.setPadding(ThemeUi.space(this, ThemeUi.PAGE_INSET), ThemeUi.space(this, 6f),
-                    ThemeUi.space(this, ThemeUi.PAGE_INSET), ThemeUi.space(this, 6f) + bars.bottom)
+                view.setPadding(0, bars.top, 0, barHeight + bottomMargin + ThemeUi.dp(this, 6f))
                 insets
             }
         }

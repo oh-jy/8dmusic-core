@@ -2,7 +2,9 @@ package j5i.spatial8d.ui
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertContentEquals
 import kotlin.test.assertNotEquals
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlin.math.pow
 
@@ -76,6 +78,72 @@ class ThemePaletteTest {
             }
         } finally {
             ThemeUi.colorTheme = previous
+        }
+    }
+
+    @Test fun themeFillsKeepTheirPaletteAndTextContrast() {
+        val previous = ThemeUi.colorTheme
+        try {
+            val palettes = (0 until ThemeUi.themeCount()).flatMap { theme ->
+                ThemeUi.colorTheme = theme
+                listOf(true, false).map { dark -> ThemeUi.palette(dark).also { assertEquals(theme, it.themeIndex) } }
+            }
+            ThemeUi.colorTheme = 0
+            palettes.forEach { palette ->
+                val surfaces = ThemeUi.fillColors(palette, palette.surface)
+                assertTrue(surfaces.distinct().size > 1, "Theme ${palette.themeIndex} card gradient")
+                val roles = listOf(
+                    surfaces to listOf(palette.text, palette.sub, palette.faint),
+                    ThemeUi.fillColors(palette, palette.surfaceAlt) to listOf(palette.text, palette.controlText),
+                    ThemeUi.fillColors(palette, palette.control) to listOf(palette.controlText),
+                    ThemeUi.fillColors(palette, palette.accent) to listOf(palette.darkInk)
+                )
+                roles.forEach { (colors, foregrounds) ->
+                    colors.forEach { background ->
+                        foregrounds.forEach { text ->
+                            assertTrue(contrast(text, background) >= 4.5,
+                                "Theme ${palette.themeIndex}: ${text.toUInt().toString(16)} on ${background.toUInt().toString(16)}")
+                        }
+                    }
+                }
+            }
+        } finally {
+            ThemeUi.colorTheme = previous
+        }
+    }
+
+    @Test fun decorationOptionsAreIndependentAndPreserveThemeColors() {
+        val previousElements = ThemeUi.themeElementsEnabled
+        val previousBorders = ThemeUi.homeModuleBordersEnabled
+        try {
+            for (theme in 0 until ThemeUi.themeCount()) {
+                for (dark in listOf(true, false)) {
+                    ThemeUi.themeElementsEnabled = true
+                    ThemeUi.homeModuleBordersEnabled = true
+                    val original = ThemeUi.palette(dark, theme)
+                    for (elements in listOf(true, false)) {
+                        for (borders in listOf(true, false)) {
+                            ThemeUi.themeElementsEnabled = elements
+                            ThemeUi.homeModuleBordersEnabled = borders
+                            val palette = ThemeUi.palette(dark, theme)
+                            assertEquals(elements, palette.themeElementsEnabled)
+                            assertEquals(borders, palette.homeModuleBordersEnabled)
+                            assertEquals(original.copy(themeElementsEnabled = elements,
+                                homeModuleBordersEnabled = borders), palette)
+                            assertContentEquals(ThemeUi.backgroundColors(original), ThemeUi.backgroundColors(palette))
+                            assertContentEquals(ThemeUi.fillColors(original, original.surface),
+                                ThemeUi.fillColors(palette, palette.surface))
+                            assertSame(palette, ThemeUi.palette(dark, theme))
+                        }
+                    }
+                    ThemeUi.themeElementsEnabled = true
+                    ThemeUi.homeModuleBordersEnabled = true
+                    assertSame(original, ThemeUi.palette(dark, theme))
+                }
+            }
+        } finally {
+            ThemeUi.themeElementsEnabled = previousElements
+            ThemeUi.homeModuleBordersEnabled = previousBorders
         }
     }
 

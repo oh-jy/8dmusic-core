@@ -32,7 +32,8 @@ internal fun MainActivity.buildMiniPlayerBar(): LinearLayout {
     val metaGap = ThemeUi.space(this, 8f)
     val bar = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        background = ThemeUi.plainSurfaceDrawable(this@buildMiniPlayerBar, palette.surface, ThemeUi.CARD_RADIUS)
+        background = ThemeUi.surfaceDrawable(this@buildMiniPlayerBar, palette, ThemeUi.CARD_RADIUS,
+            borderAlpha = ThemeUi.MINI_PLAYER_BORDER_ALPHA, homeModule = true)
         setPadding(
             ThemeUi.dp(this@buildMiniPlayerBar, 8f), ThemeUi.dp(this@buildMiniPlayerBar, 5f),
             ThemeUi.dp(this@buildMiniPlayerBar, 8f), ThemeUi.dp(this@buildMiniPlayerBar, 4f)
@@ -336,8 +337,7 @@ internal fun MainActivity.buildMiniPlayerBar(): LinearLayout {
         scaleType = ImageView.ScaleType.CENTER_INSIDE
         imageTintList = ColorStateList.valueOf(palette.darkInk)
         tag = "miniPlayButton"
-        setBackgroundResource(R.drawable.mini_player_play_background)
-        backgroundTintList = ColorStateList.valueOf(palette.accent)
+        background = ThemeUi.bgDrawable(this@buildMiniPlayerBar, palette.accent, 26f, palette)
         setPadding(ThemeUi.dp(this@buildMiniPlayerBar, 9f), ThemeUi.dp(this@buildMiniPlayerBar, 9f),
             ThemeUi.dp(this@buildMiniPlayerBar, 9f), ThemeUi.dp(this@buildMiniPlayerBar, 9f))
         setOnClickListener { togglePlayback() }

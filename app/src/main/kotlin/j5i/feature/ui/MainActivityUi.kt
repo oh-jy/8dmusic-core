@@ -192,16 +192,15 @@ internal fun MainActivity.buildUi() {
         frame.addView(player.root, FrameLayout.LayoutParams(-1, -1))
         rememberFullscreenHost(visualizerView, visualStage)
         rememberFullscreenHost(lyricsView, hiddenLyricsHost)
-        playerBar.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+        playerBar.addOnLayoutChangeListener { _, _, top, _, bottom, _, _, _, _ ->
             val barHeight = bottom - top
-            if (barHeight > 0 && barHeight != oldBottom - oldTop) {
+            if (barHeight > 0) {
                 playerBarHeight = barHeight
-                root.setPadding(
-                    root.paddingLeft,
-                    root.paddingTop,
-                    root.paddingRight,
-                    barHeight + ThemeUi.dp(this@buildUi, 6f)
-                )
+                val bottomMargin = (playerBar.layoutParams as FrameLayout.LayoutParams).bottomMargin
+                val reservedHeight = barHeight + bottomMargin + ThemeUi.dp(this@buildUi, 6f)
+                if (root.paddingBottom != reservedHeight) {
+                    root.setPadding(root.paddingLeft, root.paddingTop, root.paddingRight, reservedHeight)
+                }
             }
         }
         setContentView(frame)
@@ -405,21 +404,14 @@ internal fun MainActivity.refreshTheme() {
         popupVisualizer?.dark = dark
         if (isViewReady(this@refreshTheme::lyricsView)) lyricsView.dark = dark
         drivingView?.applyTheme(dark)
-        if (isViewReady(this@refreshTheme::playerBar)) {
-            playerBar.background = ThemeUi.plainSurfaceDrawable(this, palette.surface, ThemeUi.CARD_RADIUS)
-        }
         // 透明圆形应用图标自带颜色，深浅模式下都不叠 tint。
         if (isViewReady(this@refreshTheme::disc)) disc.imageTintList = null
         tint(root, palette.text)
-        if (isViewReady(this@refreshTheme::playerBar)) ThemeUi.applyTheme(playerBar, palette)
         if (isViewReady(this@refreshTheme::favoriteButton)) favoriteButton.tag = null
         fun tintIcons(view: View) {
             if (view is ImageButton && !(isViewReady(this@refreshTheme::favoriteButton) && view === favoriteButton)) {
-                if (view.tag == "miniPlayButton") {
-                    view.backgroundTintList = ColorStateList.valueOf(palette.accent)
-                    view.imageTintList = ColorStateList.valueOf(palette.darkInk)
-                } else if (view.tag == ThemeUi.ROLE_ACCENT_FILL) {
-                    ThemeUi.bg(view, palette.accent, 26f)
+                if (view.tag == "miniPlayButton" || view.tag == ThemeUi.ROLE_ACCENT_FILL) {
+                    view.background = ThemeUi.bgDrawable(this, palette.accent, 26f, palette)
                     view.imageTintList = ColorStateList.valueOf(palette.darkInk)
                 } else view.imageTintList = ColorStateList.valueOf(palette.controlText)
             }
@@ -431,15 +423,9 @@ internal fun MainActivity.refreshTheme() {
         playerPage?.root?.let { ThemeUi.applyBackground(it, palette) }
         playerPage?.refreshTheme()
         tint(root, palette.text)
-        for (i in 0 until root.childCount) {
-            val child = root.getChildAt(i)
-            if (child is LinearLayout && child.tag == "card") {
-                child.background = ThemeUi.plainSurfaceDrawable(this, palette.surface, ThemeUi.CARD_RADIUS)
-            }
-        }
         refreshControls()
         refreshAll()
-        listOf(fmDialog, onlineDialog, infoDialog, exportDialog, visualizerDialog).forEach { dialog ->
+        listOf(settingsDialog, fmDialog, onlineDialog, infoDialog, exportDialog, visualizerDialog).forEach { dialog ->
             if (dialog?.isShowing == true) {
                 val content = dialog.findViewById<ViewGroup>(android.R.id.content)
                 if (content != null) ThemeUi.applyTheme(content, palette)
@@ -534,6 +520,7 @@ internal fun MainActivity.refreshPlayback() {
             if (!isLive && currentUri != active.uri) adoptServiceTrack(active)
         }
         val playing = if (isLive) radio?.isPlaying == true else player?.isPlaying == true
+        ThemeUi.setPlaybackSeekBarPlaying(seek, playing && !isLive && pageActive)
         val playbackLoading = isPlaybackLoading
         if (playButton is ImageButton) {
             (playButton as ImageButton).updatePlaybackIcon(playbackLoading, playButtonLoading, playing)
@@ -1023,10 +1010,7 @@ internal fun MainActivity.pickOption(title: String, names: List<String>, selecte
                 if (twoColumns) 11f else 13f, palette,
                     bold = index == selected, role = if (index == selected) ThemeUi.ROLE_ACCENT else ThemeUi.ROLE_TEXT).apply {
                     val preview = optionPalette(index)
-                    if (preview != null) {
-                        ThemeUi.applyTheme(this, preview)
-                        setTextColor(preview.accent)
-                    }
+                    if (preview != null) setTextColor(if (index == selected) preview.accent else preview.text)
                     gravity = Gravity.CENTER_VERTICAL
                     ThemeUi.hideOverflow(this)
                     setPadding(ThemeUi.dp(this@pickOption, 10f), 0, ThemeUi.dp(this@pickOption, 10f), 0)
@@ -1038,9 +1022,11 @@ internal fun MainActivity.pickOption(title: String, names: List<String>, selecte
                         setCompoundDrawablesRelative(drawable, null, null, null)
                         compoundDrawablePadding = ThemeUi.dp(this@pickOption, 6f)
                     }
-                    background = ThemeUi.bgDrawable(this@pickOption, preview?.let {
-                        if (index == selected) it.surfaceAlt else it.surface
-                    } ?: if (index == selected) palette.surfaceAlt else palette.surface, 8f)
+                    val optionColors = preview ?: palette
+                    val optionSurface = if (index == selected) optionColors.surfaceAlt else optionColors.surface
+                    background = if (preview != null) {
+                        ThemeUi.surfaceDrawable(this@pickOption, preview, 8f, color = optionSurface)
+                    } else ThemeUi.bgDrawable(this@pickOption, optionSurface, 8f, optionColors)
                     setOnClickListener { dialog.dismiss(); action(index) }
                 }
             if (twoColumns) {

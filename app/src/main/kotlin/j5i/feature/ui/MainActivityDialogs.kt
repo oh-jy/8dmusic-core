@@ -10,10 +10,13 @@ import j5i.spatial8d.BuildConfig
 import j5i.spatial8d.data.MusicItem
 import androidx.core.content.pm.PackageInfoCompat
 import android.app.Dialog
+import android.animation.ValueAnimator
 import android.os.SystemClock
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.animation.AccelerateDecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -27,6 +30,7 @@ import android.content.res.ColorStateList
 import j5i.spatial8d.core.PARAM_INFO
 import j5i.spatial8d.data.isOnlineAudio
 import j5i.spatial8d.ui.ThemeUi
+import j5i.spatial8d.ui.PlaybackProgressStyle
 import j5i.spatial8d.ui.AppLanguage
 import j5i.spatial8d.ui.DrivingView
 import j5i.spatial8d.ui.DrivingLibrary
@@ -84,6 +88,24 @@ internal fun MainActivity.showSettingsSheet() {
         }
     }
 
+    fun toggle(label: String, preference: String, checked: Boolean, update: (Boolean) -> Unit): SwitchCompat =
+        SwitchCompat(context).apply {
+            text = t(label)
+            tag = "settingsToggle.$label"
+            textSize = ThemeUi.TEXT_BODY
+            maxLines = 2
+            switchPadding = ThemeUi.space(context, 4f)
+            setPadding(ThemeUi.space(context, 8f), ThemeUi.space(context, 3f),
+                ThemeUi.space(context, 8f), ThemeUi.space(context, 3f))
+            minimumHeight = ThemeUi.controlHeight(context, 48f)
+            ThemeUi.applySwitch(this, palette)
+            isChecked = checked
+            setOnCheckedChangeListener { _, enabled ->
+                preferences.edit().putBoolean(preference, enabled).apply()
+                update(enabled)
+            }
+        }
+
     dialog = ThemeUi.showSheet(this, palette, t("settings"), cancelLabel = t("close"),
         fullHeight = true, compactPicker = true) {
         tag = "settingsPage"
@@ -109,22 +131,10 @@ internal fun MainActivity.showSettingsSheet() {
             }
             updateLayoutButtons()
             buttons(*layoutButtons.toTypedArray())
+        }
+        category("settings.appearance") {
             val edgeControls = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
             val edgeEnabled = preferences.getBoolean(EDGE_LIGHT_ENABLED, false)
-            addView(SwitchCompat(context).apply {
-                text = t("settings.edge_light")
-                setTextColor(palette.text)
-                minimumHeight = ThemeUi.controlHeight(context, 48f)
-                isChecked = edgeEnabled
-                val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
-                thumbTintList = ColorStateList(states, intArrayOf(palette.accent, palette.sub))
-                trackTintList = ColorStateList(states, intArrayOf(softAccent(96), palette.control))
-                setOnCheckedChangeListener { _, checked ->
-                    preferences.edit().putBoolean(EDGE_LIGHT_ENABLED, checked).apply()
-                    edgeControls.visibility = if (checked) View.VISIBLE else View.GONE
-                    playerPage?.refreshEdgeLightSettings()
-                }
-            })
             edgeControls.apply {
                 visibility = if (edgeEnabled) View.VISIBLE else View.GONE
                 val width = preferences.getInt(EDGE_LIGHT_WIDTH, EDGE_LIGHT_DEFAULT_WIDTH).coerceIn(1, EDGE_LIGHT_MAX_WIDTH)
@@ -167,32 +177,42 @@ internal fun MainActivity.showSettingsSheet() {
                 }
                 addView(speedButton, LinearLayout.LayoutParams(-1, ThemeUi.controlHeight(context, 48f)))
             }
-            addView(edgeControls)
-        }
-        category("settings.appearance") {
             val colors = listOf("theme.blue", "theme.orange", "theme.neutral", "theme.rose", "theme.violet",
-                "theme.vibrant", "theme.glass", "theme.frosted", "theme.aurora").map { t(it) }
+                "theme.vibrant", "theme.glass", "theme.frosted", "theme.aurora", "theme.christmas",
+                "theme.new_year", "theme.festival").map { t(it) }
             val selectedColor = ThemeUi.colorTheme.coerceIn(colors.indices)
-            val previewPalettes = colors.indices.map { index ->
-                val original = ThemeUi.colorTheme
-                ThemeUi.colorTheme = index
-                val preview = ThemeUi.palette(dark)
-                ThemeUi.colorTheme = original
-                preview
-            }
             buttons(entry("theme", iconRes = R.drawable.ic_settings) { showThemePicker() },
                 entry("theme.color", colors[selectedColor], iconRes = R.drawable.ic_orbit) {
-                    pickOption(t("theme.color"), colors, selectedColor, optionPalette = { previewPalettes.getOrNull(it) }) { index ->
+                    val active = ThemeUi.colorTheme.coerceIn(colors.indices)
+                    pickOption(t("theme.color"), colors, active, optionPalette = { ThemeUi.palette(dark, it) }) { index ->
                         preferences.edit().putInt("colorThemeV2", index).apply()
                         ThemeUi.colorTheme = index
                         refreshTheme()
                         settingsDialog?.takeIf { it.isShowing }?.let { current ->
-                            current.findViewById<ViewGroup>(android.R.id.content)?.let { ThemeUi.applyTheme(it, palette) }
+                            current.findViewById<ViewGroup>(android.R.id.content)?.let { content ->
+                                ThemeUi.applyTheme(content, palette)
+                                content.findViewWithTag<TextView>("settingsEntry.theme.color")?.text =
+                                    listOf(t("theme.color"), colors[index]).joinToString(" · ")
+                            }
                         }
                     }
                 })
             buttons(entry("language", languageLabel(), iconRes = R.drawable.ic_note) { showLanguagePicker() },
                 entry("settings.display", iconRes = R.drawable.ic_fullscreen) { showDisplaySettings() })
+            buttons(entry("settings.progress_style", t(ThemeUi.playbackProgressStyle.titleKey),
+                iconRes = R.drawable.ic_orbit) { showPlaybackProgressStylePicker() },
+                toggle("settings.edge_light", EDGE_LIGHT_ENABLED, edgeEnabled) { enabled ->
+                    edgeControls.visibility = if (enabled) View.VISIBLE else View.GONE
+                    playerPage?.refreshEdgeLightSettings()
+                })
+            buttons(toggle("settings.theme.elements", ThemeUi.PREF_THEME_ELEMENTS_ENABLED, ThemeUi.themeElementsEnabled) {
+                ThemeUi.themeElementsEnabled = it
+                refreshTheme()
+            }, toggle("settings.theme.home_borders", ThemeUi.PREF_HOME_MODULE_BORDERS_ENABLED, ThemeUi.homeModuleBordersEnabled) {
+                ThemeUi.homeModuleBordersEnabled = it
+                refreshTheme()
+            })
+            addView(edgeControls)
         }
         category("settings.content") {
             buttons(entry("source.manager", iconRes = R.drawable.ic_more_vertical) {
@@ -227,6 +247,75 @@ internal fun MainActivity.showSettingsSheet() {
     settingsDialog = dialog
     dialog.setOnDismissListener { if (settingsDialog === dialog) settingsDialog = null }
     dialog.show()
+}
+
+internal fun MainActivity.showPlaybackProgressStylePicker() {
+    val context = this
+    val previews = mutableListOf<SeekBar>()
+    lateinit var dialog: Dialog
+    dialog = ThemeUi.showSheet(this, palette, t("settings.progress_style"), cancelLabel = t("close"),
+        fullHeight = true, compactPicker = true) {
+        PlaybackProgressStyle.entries.forEach { style ->
+            val selected = ThemeUi.playbackProgressStyle == style
+            val row = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                isSelected = selected
+                contentDescription = t(style.titleKey)
+                setPadding(ThemeUi.space(context, 12f), ThemeUi.space(context, 8f),
+                    ThemeUi.space(context, 12f), ThemeUi.space(context, 6f))
+                background = ThemeUi.surfaceDrawable(context, palette, 12f,
+                    if (selected) palette.control else palette.surfaceAlt)
+                setOnClickListener {
+                    preferences.edit().putString(ThemeUi.PREF_PLAYBACK_PROGRESS_STYLE, style.key).apply()
+                    ThemeUi.playbackProgressStyle = style
+                    refreshTheme()
+                    settingsDialog?.findViewById<ViewGroup>(android.R.id.content)
+                        ?.findViewWithTag<TextView>("settingsEntry.settings.progress_style")?.text =
+                        listOf(t("settings.progress_style"), t(style.titleKey)).joinToString(" · ")
+                    dialog.dismiss()
+                }
+            }
+            row.addView(ThemeUi.text(context, t(style.titleKey), ThemeUi.TEXT_BODY, palette,
+                bold = selected, role = if (selected) ThemeUi.ROLE_ACCENT else ThemeUi.ROLE_TEXT).apply {
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            })
+            val preview = SeekBar(context).apply {
+                max = 1000
+                progress = 550
+                isFocusable = false
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                ThemeUi.configurePlaybackSeekBar(this, palette, style)
+                ThemeUi.setPlaybackSeekBarPlaying(this, true)
+                setOnTouchListener { _, event ->
+                    if (event.actionMasked == MotionEvent.ACTION_UP) row.performClick()
+                    true
+                }
+            }
+            previews.add(preview)
+            row.addView(preview, LinearLayout.LayoutParams(-1, ThemeUi.dp(context, 28f)))
+            addView(row, LinearLayout.LayoutParams(-1, -2).apply {
+                bottomMargin = ThemeUi.space(context, 6f)
+            })
+        }
+    }
+    val animate = ValueAnimator.ofInt(0, 1000).apply {
+        duration = 12000L
+        repeatCount = ValueAnimator.INFINITE
+        repeatMode = ValueAnimator.REVERSE
+        interpolator = AccelerateDecelerateInterpolator()
+        addUpdateListener { animation ->
+            previews.forEach { preview ->
+                ThemeUi.setPlaybackSeekBarPlaying(preview, pageActive)
+                if (pageActive) preview.progress = animation.animatedValue as Int
+            }
+        }
+    }
+    dialog.setOnDismissListener {
+        animate.cancel()
+        previews.forEach { ThemeUi.setPlaybackSeekBarPlaying(it, false) }
+    }
+    dialog.show()
+    animate.start()
 }
 
 internal fun MainActivity.showModuleManager(onBack: (() -> Unit)? = null) {

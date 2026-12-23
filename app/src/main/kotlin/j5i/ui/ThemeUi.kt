@@ -4,14 +4,17 @@ import android.app.Activity
 import android.content.Context
 import android.app.Dialog
 import android.graphics.Typeface
-import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.ClipDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
 import android.graphics.Canvas
 import android.graphics.Paint
-import android.graphics.RadialGradient
+import android.graphics.DashPathEffect
+import android.graphics.LinearGradient
+import android.graphics.Path
+import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.Shader
 import android.text.TextUtils
 import android.view.Gravity
@@ -46,6 +49,10 @@ object ThemeUi {
     const val SECTION_GAP = 12f
     const val ITEM_GAP = 6f
     const val CARD_RADIUS = 14f
+    const val MINI_PLAYER_BORDER_ALPHA = 160
+    const val PREF_THEME_ELEMENTS_ENABLED = "themeElementsEnabled"
+    const val PREF_HOME_MODULE_BORDERS_ENABLED = "homeModuleBordersEnabled"
+    const val PREF_PLAYBACK_PROGRESS_STYLE = "playbackProgressStyle"
     const val SHEET_RADIUS = 18f
     var metrics = UiMetrics()
     const val ROLE_TEXT = "role_text"
@@ -74,15 +81,21 @@ object ThemeUi {
         val accent: Int,
         val darkInk: Int,
         val accentAlt: Int = accent,
-        val finish: Finish = Finish.FLAT
+        val finish: Finish = Finish.FLAT,
+        val themeIndex: Int = 0,
+        val themeElementsEnabled: Boolean = true,
+        val homeModuleBordersEnabled: Boolean = true
     )
 
     var colorTheme: Int = 0
+    var themeElementsEnabled: Boolean = true
+    var homeModuleBordersEnabled: Boolean = true
+    var playbackProgressStyle: PlaybackProgressStyle = PlaybackProgressStyle.COMET
 
     var playbackAccent: Int = 0xff5b8def.toInt()
 
     /** 内置配色数量；设置页与新主题接入都以此为准。 */
-    fun themeCount(): Int = 9
+    fun themeCount(): Int = 12
 
     /**
      * 旧版本配色索引迁移到当前列表。
@@ -104,15 +117,20 @@ object ThemeUi {
         else -> 0
     }
 
-    fun palette(dark: Boolean): Palette {
-        val key = (colorTheme shl 1) or (if (dark) 1 else 0)
+    fun palette(dark: Boolean): Palette = palette(dark, colorTheme)
+
+    fun palette(dark: Boolean, themeIndex: Int): Palette {
+        val key = (themeIndex shl 3) or (if (dark) 1 else 0) or
+            (if (themeElementsEnabled) 2 else 0) or (if (homeModuleBordersEnabled) 4 else 0)
         paletteCache[key]?.let { return it }
-        return buildPalette(dark).also { paletteCache[key] = it }
+        return buildPalette(dark, themeIndex).copy(themeIndex = themeIndex,
+            themeElementsEnabled = themeElementsEnabled,
+            homeModuleBordersEnabled = homeModuleBordersEnabled).also { paletteCache[key] = it }
     }
 
     private val paletteCache = HashMap<Int, Palette>()
 
-    private fun buildPalette(dark: Boolean): Palette {
+    private fun buildPalette(dark: Boolean, themeIndex: Int): Palette {
         val base = if (dark) Palette(
         background = 0xff101319.toInt(),
         surface = 0xff171b23.toInt(),
@@ -142,7 +160,7 @@ object ThemeUi {
         darkInk = 0xffffffff.toInt(),
         finish = Finish.SOFT
         )
-        return when (colorTheme) {
+        return when (themeIndex) {
             1 -> base.copy(background = if (dark) 0xff221812.toInt() else 0xfffdf3e9.toInt(),
                 surface = if (dark) 0xff2c2018.toInt() else 0xfffffbf6.toInt(),
                 surfaceAlt = if (dark) 0xff382a20.toInt() else 0xfff8ebda.toInt(),
@@ -217,7 +235,7 @@ object ThemeUi {
                 accentAlt = if (dark) 0xffa78bfa.toInt() else 0xff6d5ce0.toInt(),
                 text = if (dark) 0xffeaf4ff.toInt() else 0xff102b3a.toInt(),
                 sub = if (dark) 0xffa9c1d8.toInt() else 0xff4a6a80.toInt(),
-                faint = if (dark) 0xff93aec7.toInt() else 0xff587589.toInt(),
+                faint = if (dark) 0xff93aec7.toInt() else 0xff49667a.toInt(),
                 controlText = if (dark) 0xffe3f1fb.toInt() else 0xff213c4d.toInt(),
                 darkInk = if (dark) 0xff04283a.toInt() else Color.WHITE,
                 finish = Finish.GLASS)
@@ -243,10 +261,49 @@ object ThemeUi {
                 accentAlt = if (dark) 0xff7aa2ff.toInt() else 0xff2c5dc4.toInt(),
                 text = if (dark) 0xffe8fbf6.toInt() else 0xff0c2924.toInt(),
                 sub = if (dark) 0xffa3c9c2.toInt() else 0xff426b62.toInt(),
-                faint = if (dark) 0xff8db6af.toInt() else 0xff54786f.toInt(),
+                faint = if (dark) 0xff8db6af.toInt() else 0xff46685f.toInt(),
                 controlText = if (dark) 0xffe2f7f2.toInt() else 0xff173f36.toInt(),
                 darkInk = if (dark) 0xff03241b.toInt() else Color.WHITE,
                 finish = Finish.AURORA)
+            9 -> base.copy(background = if (dark) 0xff101d1a.toInt() else 0xfff1faf4.toInt(),
+                surface = if (dark) 0xff152720.toInt() else 0xffffffff.toInt(),
+                surfaceAlt = if (dark) 0xff1d352b.toInt() else 0xffe4f3e8.toInt(),
+                control = if (dark) 0xff294338.toInt() else 0xffd2eadb.toInt(),
+                divider = if (dark) 0xff365646.toInt() else 0xffc1dfcd.toInt(),
+                accent = if (dark) 0xffff5961.toInt() else 0xffbc142d.toInt(),
+                accentAlt = if (dark) 0xff28d683.toInt() else 0xff087947.toInt(),
+                text = if (dark) 0xfff2faf5.toInt() else 0xff15251d.toInt(),
+                sub = if (dark) 0xffb6d2c0.toInt() else 0xff486454.toInt(),
+                faint = if (dark) 0xff9dbba8.toInt() else 0xff4f6b59.toInt(),
+                controlText = if (dark) 0xffe7f5ec.toInt() else 0xff234433.toInt(),
+                darkInk = if (dark) 0xff360b13.toInt() else Color.WHITE,
+                finish = Finish.FROSTED)
+            10 -> base.copy(background = if (dark) 0xff0d1424.toInt() else 0xfffff9e8.toInt(),
+                surface = if (dark) 0xff151e33.toInt() else 0xfffffdf6.toInt(),
+                surfaceAlt = if (dark) 0xff202d4a.toInt() else 0xfff8edc9.toInt(),
+                control = if (dark) 0xff2b3a5c.toInt() else 0xfff0dfab.toInt(),
+                divider = if (dark) 0xff3c4e75.toInt() else 0xffe2cc8f.toInt(),
+                accent = if (dark) 0xffffd166.toInt() else 0xffa36a00.toInt(),
+                accentAlt = if (dark) 0xff8ec5ff.toInt() else 0xff2357a5.toInt(),
+                text = if (dark) 0xfff2f5ff.toInt() else 0xff1b2438.toInt(),
+                sub = if (dark) 0xffb7c4df.toInt() else 0xff59647a.toInt(),
+                faint = if (dark) 0xff9daecc.toInt() else 0xff515d74.toInt(),
+                controlText = if (dark) 0xffe8edfc.toInt() else 0xff39445b.toInt(),
+                darkInk = if (dark) 0xff291b00.toInt() else Color.WHITE,
+                finish = Finish.VIBRANT)
+            11 -> base.copy(background = if (dark) 0xff24101d.toInt() else 0xfffff3f0.toInt(),
+                surface = if (dark) 0xff321725.toInt() else 0xfffffbf8.toInt(),
+                surfaceAlt = if (dark) 0xff432033.toInt() else 0xffffe5df.toInt(),
+                control = if (dark) 0xff5a2c40.toInt() else 0xfff5d0c8.toInt(),
+                divider = if (dark) 0xff704052.toInt() else 0xffe8bdb5.toInt(),
+                accent = if (dark) 0xffff7a8a.toInt() else 0xffb31f4a.toInt(),
+                accentAlt = if (dark) 0xffffd166.toInt() else 0xff945400.toInt(),
+                text = if (dark) 0xfffff1f4.toInt() else 0xff32131e.toInt(),
+                sub = if (dark) 0xffd9b8c1.toInt() else 0xff6d4652.toInt(),
+                faint = if (dark) 0xffc39da8.toInt() else 0xff734b59.toInt(),
+                controlText = if (dark) 0xffffe9ed.toInt() else 0xff552735.toInt(),
+                darkInk = if (dark) 0xff3a0b18.toInt() else Color.WHITE,
+                finish = Finish.VIBRANT)
             else -> base
         }
     }
@@ -267,17 +324,22 @@ object ThemeUi {
         view.background = backgroundDrawable(view.context, p)
     }
 
-    fun backgroundDrawable(context: Context, p: Palette): Drawable {
-        if (p.finish == Finish.FLAT) return ColorDrawable(p.background)
-        return StyleDrawable(0f).apply {
-            tagColor = p.background
+    fun backgroundDrawable(context: Context, p: Palette): Drawable =
+        StyleDrawable(0f, p.background, p, context.resources.displayMetrics.density,
+            artwork = if (p.themeElementsEnabled) ThemeArtwork() else null).apply {
             orientation = GradientDrawable.Orientation.TL_BR
             colors = backgroundColors(p)
         }
-    }
 
     /** 页面与可视化画布共用的主题渐变，保证全屏动效不再固定为纯黑或纯白。 */
-    fun backgroundColors(p: Palette): IntArray = when (p.finish) {
+    fun backgroundColors(p: Palette): IntArray = when (p.themeIndex) {
+        9 -> intArrayOf(mix(p.background, p.accent, .24f), p.background, mix(p.background, p.accentAlt, .28f))
+        10 -> intArrayOf(mix(p.background, p.accentAlt, .23f), p.background, mix(p.background, p.accent, .25f))
+        11 -> intArrayOf(mix(p.background, p.accent, .25f), p.background, mix(p.background, p.accentAlt, .24f))
+        else -> finishBackgroundColors(p)
+    }
+
+    private fun finishBackgroundColors(p: Palette): IntArray = when (p.finish) {
         Finish.SOFT -> intArrayOf(
             mix(p.background, p.accent, 0.08f),
             p.background)
@@ -305,16 +367,76 @@ object ThemeUi {
      * 中间只做轻微主题着色，避免渐变在卡片四边形成可见边界。
      */
     fun embeddedVisualColors(p: Palette): IntArray {
-        val tint = if (p.finish == Finish.FLAT) 0f else 0.06f
-        return intArrayOf(p.surface, mix(p.surface, p.accent, tint), p.surface)
+        return if (p.themeIndex in 9..11) {
+            intArrayOf(p.surface, mix(p.surface, p.accentAlt, .13f), mix(p.surface, p.accent, .12f), p.surface)
+        } else {
+            val tint = if (p.finish == Finish.FLAT) 0f else 0.06f
+            intArrayOf(p.surface, mix(p.surface, p.accent, tint), p.surface)
+        }
     }
 
     /**
      * 带有角色信息的圆角背景。主题切换时按旧调色板角色重新上色，
      * 避免渐变背景因为读不到纯色而失去主题联动。
      */
-    private class StyleDrawable(val radiusDp: Float) : GradientDrawable() {
-        var tagColor: Int = 0
+    private class StyleDrawable(
+        val radiusDp: Float,
+        val tagColor: Int,
+        val palette: Palette,
+        private val density: Float,
+        private val artwork: ThemeArtwork? = null,
+        framed: Boolean = false,
+        private val borderAlpha: Int = 255,
+        val homeModule: Boolean = false
+    ) : GradientDrawable() {
+        private val artworkClip = artwork?.let { Path() }
+        private val outline = if (framed) RectF() else null
+        private val border = if (framed) Paint(Paint.ANTI_ALIAS_FLAG) else null
+        private var dash: DashPathEffect? = null
+
+        override fun onBoundsChange(bounds: Rect) {
+            super.onBoundsChange(bounds)
+            artworkClip?.apply {
+                rewind()
+                addRoundRect(bounds.left.toFloat(), bounds.top.toFloat(), bounds.right.toFloat(),
+                    bounds.bottom.toFloat(), cornerRadius, cornerRadius, Path.Direction.CW)
+            }
+            if (outline == null || border == null || bounds.isEmpty) return
+            val width = density * 1.25f
+            outline.set(bounds)
+            outline.inset(width / 2f, width / 2f)
+            border.style = Paint.Style.STROKE
+            border.strokeWidth = width
+            if (palette.themeIndex == 9) {
+                dash = DashPathEffect(floatArrayOf(7f * density, 7f * density), 0f)
+            } else {
+                border.shader = LinearGradient(outline.left, outline.top, outline.right, outline.bottom,
+                    intArrayOf(palette.accent, palette.accentAlt, palette.accent), null, Shader.TileMode.CLAMP)
+            }
+        }
+
+        override fun draw(canvas: Canvas) {
+            super.draw(canvas)
+            if (artwork != null && artworkClip != null && !bounds.isEmpty) {
+                val save = canvas.save()
+                canvas.clipPath(artworkClip)
+                canvas.translate(bounds.left.toFloat(), bounds.top.toFloat())
+                artwork.draw(canvas, bounds.width(), bounds.height(), palette, muted = tagColor != palette.background)
+                canvas.restoreToCount(save)
+            }
+            if (outline == null || border == null || outline.isEmpty) return
+            val radius = (cornerRadius - border.strokeWidth / 2f).coerceAtLeast(0f)
+            if (palette.themeIndex == 9) border.color = palette.accentAlt
+            border.alpha = borderAlpha
+            canvas.drawRoundRect(outline, radius, radius, border)
+            if (palette.themeIndex == 9) {
+                border.color = palette.accent
+                border.alpha = borderAlpha
+                border.pathEffect = dash
+                canvas.drawRoundRect(outline, radius, radius, border)
+                border.pathEffect = null
+            }
+        }
     }
 
     fun alternatingRowBackground(view: View, palette: Palette, index: Int, active: Boolean) =
@@ -407,6 +529,7 @@ object ThemeUi {
                 view.setHintTextColor(p.faint)
                 view.background = bgDrawable(view.context, p.control, 8f)
             }
+            is SwitchCompat -> applySwitch(view, p)
             is Button -> applyButton(view, p)
             is TextView -> {
                 val role = view.tag as? String ?: ROLE_TEXT
@@ -419,13 +542,16 @@ object ThemeUi {
                     else -> p.text
                 })
             }
-            is SwitchCompat -> view.setTextColor(p.text)
         }
-        if (view.tag == "card") {
-            bg(view, p.surface, 14f)
-        } else if (view !is Button) {
-            val olds = listOfNotNull(previous) + listOf(palette(true), palette(false))
-            val themed = view.background as? StyleDrawable
+        val themed = view.background as? StyleDrawable
+        if (view.tag == "card" || view.tag == "miniPlayer") {
+            if (themed?.palette != p) {
+                view.background = surfaceDrawable(view.context, p, CARD_RADIUS,
+                    borderAlpha = if (view.tag == "miniPlayer") MINI_PLAYER_BORDER_ALPHA else 255,
+                    homeModule = themed?.homeModule == true)
+            }
+        } else if (view !is Button && themed?.palette != p) {
+            val olds = listOfNotNull(themed?.palette, previous) + listOf(palette(true), palette(false))
             if (themed != null) {
                 // 主题切换时角色色仍指向旧调色板，按角色映射到新配色。
                 val color = themed.tagColor
@@ -434,13 +560,14 @@ object ThemeUi {
                         old.surface -> p.surface
                         old.surfaceAlt -> p.surfaceAlt
                         old.control -> p.control
+                        old.accent -> p.accent
                         else -> null
                     }
                 }
                 val isBackground = olds.any { color == it.background }
                 when {
                     isBackground -> view.background = backgroundDrawable(view.context, p)
-                    role != null -> view.background = bgDrawable(view.context, role, themed.radiusDp)
+                    role != null -> view.background = bgDrawable(view.context, role, themed.radiusDp, p)
                 }
             } else {
                 // 兼容直接创建的纯色背景；未识别的语义色保持原样。
@@ -475,11 +602,19 @@ object ThemeUi {
             ROLE_ACCENT_FILL -> p.accent
             ROLE_SURFACE_ALT -> p.surfaceAlt
             ROLE_SURFACE -> p.surface
-            ROLE_HOME_CONTROL -> if (colorTheme == 0) p.surface else p.control
+            ROLE_HOME_CONTROL -> if (p.themeIndex == 0) p.surface else p.control
             ROLE_TEXT -> null
             else -> p.control
         }
-        if (bg == null) v.background = null else bg(v, bg, 8f)
+        v.background = bg?.let { bgDrawable(v.context, it, 8f, p) }
+    }
+
+    fun applySwitch(view: SwitchCompat, p: Palette) {
+        view.setTextColor(p.text)
+        val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
+        view.thumbTintList = ColorStateList(states, intArrayOf(p.accent, p.sub))
+        view.trackTintList = ColorStateList(states,
+            intArrayOf(ColorUtils.setAlphaComponent(p.accent, 96), p.control))
     }
 
     fun picker(view: TextView, p: Palette) {
@@ -699,82 +834,22 @@ object ThemeUi {
         bar.setPadding(horizontalInset, bar.paddingTop, horizontalInset, bar.paddingBottom)
     }
 
-    fun configurePlaybackSeekBar(bar: SeekBar, p: Palette) {
-        val progress = playbackAccent
-        val background = ColorUtils.setAlphaComponent(progress, 62)
-        val density = bar.context.resources.displayMetrics.density
-        val trackHeight = 2f * density
-        val tailWidth = 39f * density
-        val tailHalfMax = 6.5f * density
-        val headHalf = 1.6f * density
-        val bow = 4.5f * density
-        val headLen = 12f * density
-        val headHeight = 3.2f * density
-        val progressDrawable = object : android.graphics.drawable.Drawable() {
-            private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-            private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-            private var fraction = 0f
-            override fun draw(canvas: Canvas) {
-                val bounds = this.bounds
-                if (bounds.isEmpty) return
-                val centerY = bounds.exactCenterY()
-                paint.color = background
-                canvas.drawRoundRect(bounds.left.toFloat(), centerY - trackHeight / 2f,
-                    bounds.right.toFloat(), centerY + trackHeight / 2f, trackHeight / 2f, trackHeight / 2f, paint)
-                val end = bounds.left + (bounds.width() * fraction)
-                if (end > bounds.left) {
-                    paint.color = progress
-                    canvas.drawRoundRect(bounds.left.toFloat(), centerY - trackHeight / 2f,
-                        end, centerY + trackHeight / 2f, trackHeight / 2f, trackHeight / 2f, paint)
-                }
-                val tailStart = (end - tailWidth).coerceAtLeast(bounds.left.toFloat())
-                val span = end - tailStart
-                val comet = android.graphics.Path().apply {
-                    moveTo(end, centerY - headHalf)
-                    cubicTo(end - span * .33f, centerY - headHalf - bow,
-                        tailStart + span * .25f, centerY - tailHalfMax - bow * .4f,
-                        tailStart, centerY - tailHalfMax)
-                    lineTo(tailStart, centerY + tailHalfMax)
-                    cubicTo(tailStart + span * .25f, centerY + tailHalfMax + bow * .4f,
-                        end - span * .33f, centerY + headHalf + bow,
-                        end, centerY + headHalf)
-                    close()
-                }
-                fillPaint.shader = android.graphics.LinearGradient(end, centerY, tailStart, centerY,
-                    intArrayOf(Color.argb(220, 255, 255, 255),
-                        ColorUtils.setAlphaComponent(progress, 110), Color.TRANSPARENT),
-                    floatArrayOf(0f, .32f, 1f), Shader.TileMode.CLAMP)
-                val saveCount = canvas.save()
-                canvas.clipPath(comet)
-                canvas.drawRect(tailStart, centerY - tailHalfMax - bow,
-                    end + 2f * density, centerY + tailHalfMax + bow, fillPaint)
-                canvas.restoreToCount(saveCount)
-                fillPaint.shader = null
-                paint.color = Color.argb(235, 255, 255, 255)
-                canvas.drawRoundRect(end - headLen, centerY - headHeight / 2f,
-                    end + 1.5f * density, centerY + headHeight / 2f,
-                    headHeight / 2f, headHeight / 2f, paint)
-            }
-            override fun setAlpha(alpha: Int) { paint.alpha = alpha; fillPaint.alpha = alpha }
-            override fun setColorFilter(filter: android.graphics.ColorFilter?) {
-                paint.colorFilter = filter; fillPaint.colorFilter = filter
-            }
-            @Deprecated("Deprecated in Java")
-            override fun getOpacity(): Int = android.graphics.PixelFormat.TRANSLUCENT
-            override fun getIntrinsicHeight(): Int = ((tailHalfMax + bow) * 2f).toInt()
-            override fun getIntrinsicWidth(): Int = -1
-            override fun onBoundsChange(bounds: android.graphics.Rect) {
-                fraction = if (fraction > 0f) fraction else 0f
-            }
-            override fun onLevelChange(level: Int): Boolean {
-                fraction = (level.coerceIn(0, 10000) / 10000f)
-                invalidateSelf()
-                return true
-            }
-        }
-        bar.progressDrawable = progressDrawable
+    fun configurePlaybackSeekBar(bar: SeekBar, p: Palette, style: PlaybackProgressStyle = playbackProgressStyle) {
+        val previous = bar.progressDrawable as? PlaybackProgressDrawable
+        if (previous?.palette == p && previous.progressColor == playbackAccent && previous.style == style) return
+        val playing = previous?.playing == true
+        previous?.updatePlaying(false)
+        bar.progressDrawable = PlaybackProgressDrawable(p, playbackAccent, style,
+            bar.context.resources.displayMetrics.density).apply { updatePlaying(playing) }
+        val minimum = if (android.os.Build.VERSION.SDK_INT >= 26) bar.min else 0
+        val range = bar.max.toLong() - minimum
+        bar.progressDrawable.level = if (range > 0L) ((bar.progress.toLong() - minimum) * 10000L / range).toInt() else 0
         bar.thumb = null
         bar.setPadding(0, bar.paddingTop, 0, bar.paddingBottom)
+    }
+
+    fun setPlaybackSeekBarPlaying(bar: SeekBar, playing: Boolean) {
+        (bar.progressDrawable as? PlaybackProgressDrawable)?.updatePlaying(playing)
     }
 
     fun configureSpinner(spinner: Spinner, p: Palette) {
@@ -783,104 +858,95 @@ object ThemeUi {
         spinner.adapter?.let { if (it !is StyledAdapter) spinner.adapter = StyledAdapter(spinner.context, it, p) }
     }
 
-    fun bgDrawable(context: Context, color: Int, radiusDp: Float): GradientDrawable {
-        val drawable = StyleDrawable(radiusDp)
-        drawable.tagColor = color
-        drawable.cornerRadius = dp(context, radiusDp).toFloat()
-        styleFill(drawable, context, color)
-        return drawable
+    fun bgDrawable(context: Context, color: Int, radiusDp: Float, palette: Palette = paletteForColor(color)): GradientDrawable =
+        styledSurface(context, color, radiusDp, palette)
+
+    fun surfaceDrawable(context: Context, p: Palette, radiusDp: Float, color: Int = p.surface,
+                        borderAlpha: Int = 255, homeModule: Boolean = false): GradientDrawable =
+        styledSurface(context, color, radiusDp, p, decorated = radiusDp > 0f,
+            borderAlpha = borderAlpha, homeModule = homeModule)
+
+    private fun styledSurface(context: Context, color: Int, radiusDp: Float, p: Palette,
+                              decorated: Boolean = false, borderAlpha: Int = 255,
+                              homeModule: Boolean = false): GradientDrawable {
+        val role = finishRole(p, color)
+        val density = context.resources.displayMetrics.density
+        val strokeAlpha = if (homeModule && !p.homeModuleBordersEnabled) 0 else borderAlpha.coerceIn(0, 255)
+        val framed = strokeAlpha > 0 && p.themeIndex in 9..11 && radiusDp > 0f && role != FinishRole.PLAIN
+        return StyleDrawable(radiusDp, color, p, density,
+            if (decorated && p.themeElementsEnabled) ThemeArtwork() else null, framed, strokeAlpha, homeModule).apply {
+            val radius = when {
+                radiusDp < 4f || radiusDp >= 24f || role == FinishRole.PLAIN -> radiusDp
+                p.themeIndex == 9 -> radiusDp + 3f
+                p.themeIndex == 10 -> (radiusDp - 4f).coerceAtLeast(4f)
+                p.themeIndex == 11 -> radiusDp + 6f
+                p.finish == Finish.GLASS -> radiusDp + 3f
+                p.finish == Finish.FROSTED -> (radiusDp - 2f).coerceAtLeast(4f)
+                else -> radiusDp
+            }
+            cornerRadius = radius * density
+            val fill = fillColors(p, color)
+            if (fill.size == 1) setColor(color) else {
+                orientation = if (p.themeIndex in 9..11 || p.finish == Finish.GLASS || p.finish == Finish.AURORA ||
+                    p.finish == Finish.VIBRANT) GradientDrawable.Orientation.TL_BR else GradientDrawable.Orientation.TOP_BOTTOM
+                colors = fill
+            }
+            if (strokeAlpha > 0 && !framed && radiusDp > 0f && role != FinishRole.PLAIN && p.finish != Finish.FLAT) {
+                val tint = when (p.finish) {
+                    Finish.GLASS, Finish.AURORA, Finish.VIBRANT -> p.accentAlt
+                    else -> p.accent
+                }
+                val strokeColor = mix(p.divider, tint, if (decorated) .32f else .20f)
+                setStroke(dp(context, 1f).coerceAtLeast(1), ColorUtils.setAlphaComponent(strokeColor, strokeAlpha))
+            }
+        }
     }
 
-    fun plainSurfaceDrawable(context: Context, color: Int, radiusDp: Float): GradientDrawable =
-        GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = dp(context, radiusDp).toFloat()
-            setColor(color)
+    internal fun fillColors(p: Palette, color: Int): IntArray {
+        val role = finishRole(p, color)
+        if (p.finish == Finish.FLAT || role == FinishRole.PLAIN) return intArrayOf(color)
+        if (role == FinishRole.ACCENT) return intArrayOf(color, p.accentAlt)
+        if (p.themeIndex in 9..11) {
+            val strength = if (role == FinishRole.CONTROL) .17f else .10f
+            return intArrayOf(mix(color, p.accentAlt, strength), color, mix(color, p.accent, strength))
         }
-
-    private fun styleFill(drawable: StyleDrawable, context: Context, color: Int) {
-        val dark = color in darkRoleColors()
-        val p = palette(dark)
-        val role = when (color) {
-            p.surface -> FinishRole.SURFACE
-            p.surfaceAlt -> FinishRole.SURFACE_ALT
-            p.control -> FinishRole.CONTROL
-            p.accent -> FinishRole.ACCENT
-            else -> FinishRole.PLAIN
-        }
-        if (p.finish == Finish.FLAT || role == FinishRole.PLAIN) {
-            drawable.setColor(color)
-            return
-        }
-        val stroke = dp(context, 1f).coerceAtLeast(1)
-        val highlight = if (dark) 0x33ffffff else 0x1a000000
-        when (p.finish) {
-            Finish.SOFT -> {
-                drawable.setStroke(stroke, p.divider)
-                drawable.colors = when (role) {
-                    FinishRole.ACCENT -> intArrayOf(color, p.accentAlt)
-                    FinishRole.SURFACE -> intArrayOf(lighten(color, 0.025f), color)
-                    FinishRole.SURFACE_ALT -> intArrayOf(color, mix(color, p.accent, 0.05f))
-                    FinishRole.CONTROL -> intArrayOf(lighten(color, 0.02f), color)
-                    FinishRole.PLAIN -> intArrayOf(color, color)
-                }
+        return when (p.finish) {
+            Finish.SOFT -> when (role) {
+                FinishRole.SURFACE -> intArrayOf(color, mix(color, p.accent, .035f))
+                FinishRole.SURFACE_ALT -> intArrayOf(color, mix(color, p.accent, .05f))
+                else -> intArrayOf(lighten(color, .025f), color)
             }
-            Finish.VIBRANT -> when (role) {
-                FinishRole.ACCENT -> drawable.colors = intArrayOf(color, p.accentAlt)
-                FinishRole.SURFACE -> drawable.colors = intArrayOf(
-                    color, mix(color, p.accentAlt, 0.10f))
-                FinishRole.SURFACE_ALT -> drawable.colors = intArrayOf(
-                    color, mix(color, p.accent, 0.10f))
-                FinishRole.CONTROL -> drawable.colors = intArrayOf(
-                    color, mix(color, p.accentAlt, 0.08f))
-                FinishRole.PLAIN -> Unit
-            }
-            Finish.GLASS -> {
-                drawable.setStroke(stroke, highlight)
-                drawable.colors = when (role) {
-                    FinishRole.ACCENT -> intArrayOf(color, p.accentAlt)
-                    FinishRole.SURFACE_ALT -> intArrayOf(color, mix(color, p.accent, 0.10f))
-                    FinishRole.CONTROL -> intArrayOf(color, mix(color, p.accent, 0.14f))
-                    else -> intArrayOf(mix(color, 0xffffffff.toInt(), if (dark) 0.08f else 0.30f), color)
-                }
-            }
-            Finish.FROSTED -> {
-                drawable.setStroke(stroke, p.divider)
-                drawable.colors = when (role) {
-                    FinishRole.SURFACE -> intArrayOf(lighten(color, 0.025f), darken(color, 0.02f))
-                    FinishRole.SURFACE_ALT -> intArrayOf(color, darken(color, 0.025f))
-                    FinishRole.CONTROL -> intArrayOf(lighten(color, 0.02f), color)
-                    else -> intArrayOf(color, darken(color, 0.03f))
-                }
-            }
-            Finish.AURORA -> when (role) {
-                FinishRole.ACCENT -> drawable.colors = intArrayOf(color, p.accentAlt)
-                FinishRole.SURFACE -> drawable.colors = intArrayOf(
-                    mix(color, p.accentAlt, 0.08f), color, mix(color, p.accent, 0.10f))
-                FinishRole.SURFACE_ALT -> drawable.colors = intArrayOf(
-                    mix(color, p.accent, 0.10f), color)
-                FinishRole.CONTROL -> drawable.colors = intArrayOf(
-                    mix(color, p.accentAlt, 0.10f), color)
-                FinishRole.PLAIN -> Unit
-            }
-            Finish.FLAT -> drawable.setColor(color)
+            Finish.VIBRANT -> intArrayOf(color, mix(color, p.accentAlt, .08f))
+            Finish.GLASS -> intArrayOf(lighten(color, .08f), mix(color, p.accent, .10f))
+            Finish.FROSTED -> intArrayOf(lighten(color, .025f), darken(color, .02f))
+            Finish.AURORA -> intArrayOf(mix(color, p.accentAlt, .08f), color, mix(color, p.accent, .08f))
+            Finish.FLAT -> intArrayOf(color)
         }
     }
 
     private enum class FinishRole { SURFACE, SURFACE_ALT, CONTROL, ACCENT, PLAIN }
 
-    private fun darkRoleColors(): Set<Int> {
-        val p = palette(true)
-        return setOf(p.surface, p.surfaceAlt, p.control, p.accent, p.background)
+    private fun finishRole(p: Palette, color: Int): FinishRole = when (color) {
+        p.surface -> FinishRole.SURFACE
+        p.surfaceAlt -> FinishRole.SURFACE_ALT
+        p.control -> FinishRole.CONTROL
+        p.accent -> FinishRole.ACCENT
+        else -> FinishRole.PLAIN
     }
 
-    private fun mix(a: Int, b: Int, ratio: Float): Int {
-        val r = ratio.coerceIn(0f, 1f)
-        return Color.argb(
-            Color.alpha(a),
-            (Color.red(a) * (1f - r) + Color.red(b) * r).toInt().coerceIn(0, 255),
-            (Color.green(a) * (1f - r) + Color.green(b) * r).toInt().coerceIn(0, 255),
-            (Color.blue(a) * (1f - r) + Color.blue(b) * r).toInt().coerceIn(0, 255))
+    private fun paletteForColor(color: Int): Palette {
+        val dark = palette(true)
+        return if (finishRole(dark, color) != FinishRole.PLAIN || color == dark.background) dark else palette(false)
+    }
+
+    private fun mix(first: Int, second: Int, ratio: Float): Int {
+        val weight = ratio.coerceIn(0f, 1f)
+        fun channel(shift: Int): Int {
+            val start = first ushr shift and 255
+            val end = second ushr shift and 255
+            return (start + (end - start) * weight).toInt() shl shift
+        }
+        return (first and 0xff000000.toInt()) or channel(16) or channel(8) or channel(0)
     }
 
     private fun lighten(color: Int, ratio: Float): Int = mix(color, Color.WHITE, ratio)

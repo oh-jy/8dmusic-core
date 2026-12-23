@@ -151,6 +151,59 @@ internal fun downloadReleaseModel(context: Context, assetName: String, active: (
     } finally { staged.delete() }
 }
 
+internal fun downloadReleaseAsset(context: Context, assetName: String, maxBytes: Long,
+    active: () -> Boolean, progress: (Int) -> Unit): File {
+    val client = updateClient.newBuilder().followSslRedirects(false).build()
+    val asset = client.newCall(Request.Builder().url(UPDATE_URL).build()).execute().use { response ->
+        require(response.isSuccessful) { "GitHub Release HTTP ${response.code}" }
+        val release = JSONObject(requireNotNull(response.body).string())
+        require(!release.optBoolean("prerelease") && !release.optBoolean("draft")) { "update.error.release_type" }
+        parseReleaseAssets(release.toString()).singleOrNull { it.name == assetName }
+            ?: error("update.error.asset_missing")
+    }
+    require(java.net.URI(asset.url).path.substringAfterLast('/') == assetName) { "update.error.url" }
+    val staged = File.createTempFile("release-asset-", ".${assetName.substringAfterLast('.') }", context.cacheDir)
+    try {
+        var failure: Exception? = null
+        for (source in updateDownloadSources(asset.url)) {
+            check(active()) { "Cancelled" }
+            try {
+                client.newCall(Request.Builder().url(source).build()).execute().use { response ->
+                    require(response.isSuccessful) { "Release asset HTTP ${response.code}" }
+                    val body = requireNotNull(response.body)
+                    val size = body.contentLength()
+                    require(size in 1..maxBytes) { "Release asset is too large" }
+                    body.byteStream().use { input -> staged.outputStream().buffered().use { output ->
+                        val buffer = ByteArray(65536)
+                        var total = 0L
+                        while (true) {
+                            check(active()) { "Cancelled" }
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            total += count
+                            require(total <= maxBytes) { "Release asset is too large" }
+                            output.write(buffer, 0, count)
+                            if (size > 0) progress((total * 90 / size).toInt().coerceAtMost(90))
+                        }
+                    } }
+                }
+                val actual = MessageDigest.getInstance("SHA-256").digest(staged.readBytes())
+                    .joinToString("") { "%02x".format(it) }
+                require(actual == asset.sha256) { "SHA-256 mismatch; expected ${asset.sha256}, actual $actual" }
+                progress(100)
+                failure = null
+                break
+            } catch (error: Exception) { failure = error }
+        }
+        failure?.let { throw it }
+        check(active()) { "Cancelled" }
+        return staged
+    } catch (error: Exception) {
+        staged.delete()
+        throw error
+    }
+}
+
 internal fun parseAppRelease(json: String, withAsr: Boolean): AppRelease {
     val release = JSONObject(json)
     val versionPattern = Regex("(?:^|[^0-9])(\\d+\\.\\d+\\.\\d+)(?:[-+](\\d+))?$")

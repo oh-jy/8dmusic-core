@@ -27,6 +27,7 @@ import j5i.spatial8d.data.MusicStore
 import j5i.spatial8d.ui.StaffAutoRecognizer
 import j5i.spatial8d.ui.StaffScoreStore
 import j5i.spatial8d.ui.ThemeUi
+import j5i.spatial8d.feature.update.downloadReleaseAsset
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -76,6 +77,9 @@ internal class JianpuPanel(private val activity: MainActivity) {
     private val importButton = ThemeUi.button(activity, palette, activity.t("jianpu.import")) {
         activity.openJianpuPlugin.launch(arrayOf("*/*"))
     }
+    private val downloadButton = ThemeUi.button(activity, palette, activity.t("jianpu.download")) {
+        onReleaseDownload()
+    }
     private val removeButton = ThemeUi.button(activity, palette, activity.t("jianpu.remove")) { confirmRemove() }
     private val generateButton = ThemeUi.button(activity, palette, activity.t("jianpu.pick"), ThemeUi.ROLE_ACCENT_FILL) {
         onGenerate()
@@ -122,6 +126,7 @@ internal class JianpuPanel(private val activity: MainActivity) {
         container.addView(pluginStatus)
         container.addView(ThemeUi.row(activity).apply {
             addView(importButton, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = ThemeUi.dp(activity, 6f) })
+            addView(downloadButton, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = ThemeUi.dp(activity, 6f) })
             addView(removeButton, LinearLayout.LayoutParams(0, -2, 1f))
         })
         container.addView(hint)
@@ -164,6 +169,7 @@ internal class JianpuPanel(private val activity: MainActivity) {
     private fun showInstalled(installed: Boolean) {
         hasPlugin = installed
         removeButton.visibility = if (installed) View.VISIBLE else View.GONE
+        downloadButton.visibility = View.VISIBLE
         importButton.visibility = View.VISIBLE
         hint.visibility = if (installed) View.VISIBLE else View.GONE
         sourceStatus.visibility = if (installed) View.VISIBLE else View.GONE
@@ -237,6 +243,8 @@ internal class JianpuPanel(private val activity: MainActivity) {
                 result.onFailure {
                     status.text = "${activity.t("jianpu.import_failed")}: ${activity.errorDetail(it)}"
                 }.onSuccess { (temporary, descriptor) ->
+                    offerPlugin(temporary, descriptor)
+                    return@onSuccess
                     status.text = ""
                     val message = activity.t("jianpu.import.message").format(
                         descriptor.name, descriptor.versionName, descriptor.entryClass,
@@ -265,6 +273,64 @@ internal class JianpuPanel(private val activity: MainActivity) {
                 }
             }
         }.start()
+    }
+
+    private fun onReleaseDownload() {
+        if (closed || busy) return
+        busy = true
+        status.text = activity.t("jianpu.downloading")
+        Thread {
+            val result = runCatching {
+                val temporary = downloadReleaseAsset(activity, "jianpu-plugin-1.3.0.jar",
+                    JianpuPluginJar.MAX_BYTES.toLong(), { !closed }, { value ->
+                        activity.main.post { if (!closed) status.text = activity.t("jianpu.downloading") + " " + value + "%" }
+                    })
+                try {
+                    temporary to JianpuPluginJar.inspect(temporary)
+                } catch (error: Exception) {
+                    temporary.delete()
+                    throw error
+                }
+            }
+            activity.main.post {
+                busy = false
+                if (closed) {
+                    result.getOrNull()?.first?.delete()
+                    return@post
+                }
+                result.onFailure { status.text = activity.t("jianpu.import_failed") + ": " + activity.errorDetail(it) }
+                    .onSuccess { (temporary, descriptor) -> offerPlugin(temporary, descriptor) }
+            }
+        }.start()
+    }
+
+    private fun offerPlugin(temporary: File, descriptor: JianpuPluginJar.Descriptor) {
+        if (closed) { temporary.delete(); return }
+        status.text = ""
+        val message = activity.t("jianpu.import.message").format(
+            descriptor.name, descriptor.versionName, descriptor.entryClass,
+            descriptor.modelSha256, descriptor.signerSha256, descriptor.fileSha256,
+        )
+        AlertDialog.Builder(activity)
+            .setTitle(activity.t("jianpu.import.confirm"))
+            .setMessage(message)
+            .setNegativeButton(activity.t("cancel")) { _, _ -> temporary.delete() }
+            .setOnCancelListener { temporary.delete() }
+            .setPositiveButton(activity.t("jianpu.import.confirm")) { _, _ ->
+                Thread {
+                    val installed = runCatching { store.install(temporary, descriptor) }
+                    temporary.delete()
+                    activity.main.post {
+                        if (closed) return@post
+                        installed.onSuccess {
+                            activity.toast(activity.t("jianpu.imported"))
+                            refresh()
+                        }.onFailure {
+                            status.text = activity.t("jianpu.import_failed") + ": " + activity.errorDetail(it)
+                        }
+                    }
+                }.start()
+            }.show()
     }
 
     private fun onGenerate() {
