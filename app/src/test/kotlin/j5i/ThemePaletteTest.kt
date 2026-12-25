@@ -9,6 +9,35 @@ import kotlin.test.assertTrue
 import kotlin.math.pow
 
 class ThemePaletteTest {
+    @Test fun themePickerKeepsBalancedColumnsAndExistingPreferenceIndexes() {
+        assertEquals(18, ThemeUi.themeCount())
+        assertEquals((0..8).toList(), ThemeUi.solidThemeIndices)
+        assertEquals((9..17).toList(), ThemeUi.mixedThemeIndices)
+        assertEquals(ThemeUi.solidThemeIndices.size, ThemeUi.mixedThemeIndices.size)
+        assertEquals(listOf("theme.blue", "theme.orange", "theme.neutral", "theme.rose", "theme.violet",
+            "theme.vibrant", "theme.glass", "theme.frosted", "theme.aurora",
+            "theme.christmas", "theme.new_year", "theme.festival"), ThemeUi.themeTitleKeys.take(12))
+        assertEquals("theme.gourd", ThemeUi.themeTitleKeys[12])
+        assertEquals(ThemeUi.themeCount(), ThemeUi.themeTitleKeys.distinct().size)
+        for (language in listOf(AppLanguage.SIMPLIFIED, AppLanguage.TRADITIONAL, AppLanguage.ENGLISH)) {
+            for (key in ThemeUi.themeTitleKeys + listOf("theme.solid", "theme.mixed")) {
+                assertNotEquals(key, AppLanguage.textForLanguage(language, key))
+            }
+        }
+        val rows = ThemeUi.themePickerOrder().chunked(2)
+        assertEquals(ThemeUi.solidThemeIndices, rows.map { it[0] })
+        assertEquals(ThemeUi.mixedThemeIndices, rows.map { it[1] })
+        assertEquals((0 until ThemeUi.themeCount()).toList(), ThemeUi.themePickerOrder().sorted())
+        for (dark in listOf(true, false)) {
+            val accents = ThemeUi.mixedThemeIndices.map { index ->
+                val palette = ThemeUi.palette(dark, index)
+                assertNotEquals(palette.accent, palette.accentAlt)
+                palette.accent to palette.accentAlt
+            }
+            assertEquals(ThemeUi.mixedThemeIndices.size, accents.distinct().size)
+        }
+    }
+
     @Test fun colorThemesHaveDistinctDarkAndLightSurfaces() {
         val previous = ThemeUi.colorTheme
         try {

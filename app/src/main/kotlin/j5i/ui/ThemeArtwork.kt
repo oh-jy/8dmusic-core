@@ -52,6 +52,7 @@ internal class ThemeArtwork {
         canvas.scale(motifSize / 56f, motifSize / 56f)
         drawMotif(canvas, palette)
         canvas.restore()
+        if (muted && palette.themeIndex in 9..17) return
         when (palette.themeIndex) {
             0 -> {
                 color(palette.accentAlt, stroke = 1.5f)
@@ -84,31 +85,24 @@ internal class ThemeArtwork {
                 star(canvas, 34f, bottom - 29f, 5f, palette.accentAlt)
                 star(canvas, 64f, bottom - 17f, 3f, palette.accent)
             }
-            5, 8, 11 -> ribbon(canvas, width, bottom - 26f, palette)
+            5, 8 -> ribbon(canvas, width, bottom - 26f, palette)
             6 -> {
                 color(palette.accentAlt, stroke = 1.6f)
                 canvas.drawCircle(26f, bottom - 12f, 24f, paint)
                 canvas.drawCircle(66f, bottom - 35f, 10f, paint)
             }
             9 -> {
-                canvas.save()
-                canvas.translate(12f, if (muted) bottom - 52f else top + 17f)
-                canvas.scale(.85f, .85f)
-                bell(canvas, palette)
-                canvas.restore()
-                for (index in 0..5) {
-                    val snowX = if (index % 2 == 0) 14f + index * 3f else width - 14f - index * 3f
-                    snowflake(canvas, snowX, 64f + index * (height - 82f) / 7f, 5f + index % 3, palette.text)
+                // 圣诞场景分出远景雪花、中景树和前景角色，避免四个图标平铺。
+                for (index in 0..4) {
+                    val snowX = 28f + index * (width - 56f) / 4f
+                    snowflake(canvas, snowX, top + 18f + (index % 2) * 12f, 4f + index % 2, palette.text)
                 }
-                if (!muted) {
-                    snowflake(canvas, width - 83f, top + 17f, 9f, palette.text)
-                    color(palette.accentAlt, stroke = 2.5f)
-                    canvas.drawArc(12f, -12f, width - 12f, 22f, 0f, 180f, false, paint)
-                    for (index in 0..7) {
-                        color(if (index % 2 == 0) palette.accent else palette.accentAlt)
-                        canvas.drawCircle(22f + (width - 44f) * index / 7f, 12f + (index % 2) * 6f, 3.5f, paint)
-                    }
-                }
+                stamp(canvas, width * .5f - 28f, top + 20f, 1.05f) { christmasTree(it, palette) }
+                stamp(canvas, 10f, bottom - 40f, .7f) { snowman(it, palette) }
+                stamp(canvas, width - 54f, bottom - 36f, .62f) { santa(it, palette) }
+                star(canvas, width * .5f, top + 18f, 4f, 0xffffcf62.toInt())
+                color(palette.accentAlt, alpha = 100, stroke = 1f)
+                canvas.drawArc(75f, -12f, width - 78f, 18f, 0f, 180f, false, paint)
             }
             10 -> {
                 canvas.save()
@@ -116,6 +110,60 @@ internal class ThemeArtwork {
                 fireworks(canvas, palette)
                 canvas.restore()
                 star(canvas, width * .55f, top + 12f, 3f, palette.accent)
+            }
+            11 -> {
+                // 节庆场景以中央灯笼为中景，礼盒压在底部，星点留白穿插。
+                stamp(canvas, width * .5f - 30f, top + 8f, 1.05f) { lantern(it, palette) }
+                stamp(canvas, 22f, bottom - 39f, .72f) { gift(it, palette) }
+                stamp(canvas, width - 58f, bottom - 32f, .58f) { gift(it, palette) }
+                for (index in 0..4) {
+                    val x = 26f + index * (width - 52f) / 4f
+                    val y = top + 34f + (index % 2) * 18f
+                    star(canvas, x, y, 2.5f + index % 2, if (index % 2 == 0) palette.accent else palette.accentAlt)
+                }
+                color(palette.accentAlt, alpha = 90, stroke = 1f)
+                canvas.drawArc(75f, -18f, width - 78f, 30f, 0f, 180f, false, paint)
+            }
+            12 -> {
+                ribbon(canvas, width, bottom - 22f, palette)
+                stamp(canvas, width * .58f, bottom - 50f, .58f) { gourd(it, palette) }
+            }
+            13 -> {
+                color(palette.accentAlt, alpha = 150, stroke = 2f)
+                canvas.drawArc(-28f, bottom - 62f, width * .7f, bottom + 20f, 205f, 145f, false, paint)
+                canvas.drawArc(width * .25f, bottom - 42f, width + 28f, bottom + 26f, 195f, 150f, false, paint)
+                star(canvas, width * .72f, top + 28f, 5f, palette.accent)
+            }
+            14 -> {
+                color(palette.accentAlt, alpha = 170, stroke = 2.2f)
+                canvas.drawArc(8f, bottom - 58f, 100f, bottom + 16f, 200f, 160f, false, paint)
+                canvas.drawArc(36f, bottom - 45f, 128f, bottom + 20f, 205f, 140f, false, paint)
+                star(canvas, width * .6f, top + 30f, 4f, palette.accent)
+            }
+            15 -> {
+                color(palette.accentAlt, alpha = 150, stroke = 1.4f)
+                for (index in 0..2) {
+                    val x = width * (.26f + index * .24f)
+                    canvas.drawCircle(x, top + 28f + index * 14f, 2.5f, paint)
+                    canvas.drawLine(x, top + 28f + index * 14f, x + 28f, bottom - 24f, paint)
+                }
+                star(canvas, width * .78f, top + 22f, 5f, palette.accent)
+            }
+            16 -> {
+                color(palette.accentAlt, alpha = 150, stroke = 2f)
+                canvas.drawArc(8f, bottom - 68f, 84f, bottom + 10f, 195f, 150f, false, paint)
+                canvas.drawArc(width - 92f, bottom - 60f, width - 10f, bottom + 12f, 195f, 150f, false, paint)
+                color(palette.accent, alpha = 180, stroke = 1.2f)
+                canvas.drawLine(32f, bottom - 24f, 48f, bottom - 58f, paint)
+                canvas.drawLine(48f, bottom - 58f, 64f, bottom - 28f, paint)
+            }
+            17 -> {
+                color(palette.accentAlt, alpha = 150, stroke = 2f)
+                canvas.drawCircle(width * .3f, bottom - 28f, 24f, paint)
+                canvas.drawCircle(width * .3f, bottom - 28f, 13f, paint)
+                color(palette.accent, alpha = 170, stroke = 1.5f)
+                canvas.drawArc(width * .54f, bottom - 50f, width * .9f, bottom + 12f, 205f, 145f, false, paint)
+                star(canvas, width * .76f, top + 26f, 4f, palette.accentAlt)
             }
         }
     }
@@ -203,17 +251,168 @@ internal class ThemeArtwork {
             8 -> ribbon(canvas, 64f, 21f, palette)
             9 -> christmasTree(canvas, palette)
             10 -> fireworks(canvas, palette)
-            11 -> {
-                ribbon(canvas, 70f, 20f, palette)
-                for (index in 0..5) {
-                    canvas.save()
-                    canvas.rotate(index * 23f, 8f + index * 9f, 37f)
-                    color(if (index % 2 == 0) palette.accent else palette.accentAlt)
-                    canvas.drawRect(8f + index * 9f, 33f, 11f + index * 9f, 41f, paint)
-                    canvas.restore()
-                }
+            11 -> lantern(canvas, palette)
+            12 -> gourd(canvas, palette)
+            13 -> {
+                color(palette.accent, stroke = 2f)
+                canvas.drawArc(4f, 14f, 52f, 52f, 200f, 140f, false, paint)
+                color(palette.accentAlt)
+                canvas.drawCircle(44f, 16f, 5f, paint)
+            }
+            14 -> {
+                color(palette.accentAlt, stroke = 2f)
+                canvas.drawOval(10f, 8f, 43f, 50f, paint)
+                canvas.drawLine(28f, 9f, 28f, 50f, paint)
+                color(palette.accent)
+                canvas.drawCircle(42f, 16f, 4f, paint)
+            }
+            15 -> {
+                color(palette.accentAlt, stroke = 1.5f)
+                canvas.drawLine(7f, 42f, 28f, 16f, paint)
+                canvas.drawLine(28f, 16f, 50f, 34f, paint)
+                star(canvas, 7f, 42f, 4f, palette.accent)
+                star(canvas, 28f, 16f, 5f, palette.accentAlt)
+                star(canvas, 50f, 34f, 4f, palette.accent)
+            }
+            16 -> {
+                color(palette.accent, stroke = 2f)
+                path.reset()
+                path.moveTo(28f, 51f)
+                path.cubicTo(9f, 37f, 12f, 10f, 28f, 6f)
+                path.cubicTo(44f, 10f, 47f, 37f, 28f, 51f)
+                canvas.drawPath(path, paint)
+                color(palette.accentAlt, stroke = 1.5f)
+                canvas.drawLine(28f, 8f, 28f, 49f, paint)
+            }
+            17 -> {
+                color(palette.accentAlt, stroke = 2f)
+                canvas.drawCircle(28f, 28f, 20f, paint)
+                canvas.drawCircle(28f, 28f, 9f, paint)
+                color(palette.accent)
+                canvas.drawCircle(28f, 28f, 3f, paint)
             }
         }
+    }
+
+    private fun stamp(canvas: Canvas, left: Float, top: Float, scale: Float, motif: (Canvas) -> Unit) {
+        val save = canvas.save()
+        canvas.translate(left, top)
+        canvas.scale(scale, scale)
+        motif(canvas)
+        canvas.restoreToCount(save)
+    }
+
+    private fun snowman(canvas: Canvas, palette: ThemeUi.Palette) {
+        color(0xfff2f6ed.toInt())
+        canvas.drawCircle(28f, 39f, 15f, paint)
+        canvas.drawCircle(28f, 20f, 11f, paint)
+        color(palette.accentAlt)
+        canvas.drawRoundRect(18f, 3f, 38f, 13f, 2f, 2f, paint)
+        canvas.drawRoundRect(14f, 11f, 42f, 15f, 2f, 2f, paint)
+        color(palette.accent)
+        canvas.drawRoundRect(16f, 27f, 40f, 32f, 2f, 2f, paint)
+        canvas.drawRoundRect(33f, 30f, 39f, 41f, 2f, 2f, paint)
+        color(0xff273c32.toInt())
+        canvas.drawCircle(24f, 19f, 1.4f, paint)
+        canvas.drawCircle(32f, 19f, 1.4f, paint)
+        canvas.drawCircle(27f, 37f, 1.5f, paint)
+        canvas.drawCircle(27f, 45f, 1.5f, paint)
+        color(0xffd77828.toInt(), stroke = 2.5f)
+        canvas.drawLine(28f, 23f, 35f, 24f, paint)
+        color(0xffa47850.toInt(), stroke = 2f)
+        canvas.drawLine(14f, 36f, 6f, 29f, paint)
+        canvas.drawLine(42f, 36f, 50f, 29f, paint)
+    }
+
+    private fun santa(canvas: Canvas, palette: ThemeUi.Palette) {
+        color(0xfff6ead6.toInt())
+        canvas.drawOval(10f, 16f, 46f, 54f, paint)
+        color(0xffe8b996.toInt())
+        canvas.drawOval(16f, 19f, 40f, 39f, paint)
+        color(palette.accent)
+        path.reset()
+        path.moveTo(12f, 21f)
+        path.cubicTo(15f, -2f, 42f, -2f, 48f, 12f)
+        path.lineTo(34f, 10f)
+        path.lineTo(43f, 23f)
+        path.close()
+        canvas.drawPath(path, paint)
+        color(0xfff6ead6.toInt())
+        canvas.drawRoundRect(10f, 18f, 45f, 25f, 3f, 3f, paint)
+        canvas.drawCircle(47f, 12f, 5f, paint)
+        canvas.drawOval(15f, 33f, 29f, 41f, paint)
+        canvas.drawOval(27f, 33f, 41f, 41f, paint)
+        color(0xff3b3029.toInt())
+        canvas.drawCircle(22f, 29f, 1.4f, paint)
+        canvas.drawCircle(34f, 29f, 1.4f, paint)
+        color(0xffc67760.toInt())
+        canvas.drawCircle(28f, 34f, 3f, paint)
+    }
+
+    private fun reindeer(canvas: Canvas, palette: ThemeUi.Palette) {
+        color(0xffb88a58.toInt(), stroke = 2.8f)
+        canvas.drawLine(19f, 24f, 12f, 7f, paint)
+        canvas.drawLine(12f, 7f, 13f, 1f, paint)
+        canvas.drawLine(14f, 12f, 6f, 8f, paint)
+        canvas.drawLine(37f, 24f, 44f, 7f, paint)
+        canvas.drawLine(44f, 7f, 43f, 1f, paint)
+        canvas.drawLine(42f, 12f, 50f, 8f, paint)
+        color(0xffb88a58.toInt())
+        canvas.drawOval(6f, 20f, 24f, 30f, paint)
+        canvas.drawOval(32f, 20f, 50f, 30f, paint)
+        canvas.drawOval(15f, 19f, 41f, 52f, paint)
+        color(0xffe9c99b.toInt())
+        canvas.drawOval(19f, 35f, 37f, 49f, paint)
+        color(0xff342920.toInt())
+        canvas.drawCircle(22f, 32f, 1.6f, paint)
+        canvas.drawCircle(34f, 32f, 1.6f, paint)
+        color(palette.accent)
+        canvas.drawCircle(28f, 39f, 4.2f, paint)
+        color(palette.accentAlt, stroke = 3f)
+        canvas.drawLine(21f, 52f, 35f, 52f, paint)
+    }
+
+    private fun lantern(canvas: Canvas, palette: ThemeUi.Palette) {
+        color(palette.accentAlt, stroke = 1.6f)
+        canvas.drawLine(28f, 0f, 28f, 8f, paint)
+        color(palette.accent)
+        canvas.drawOval(9f, 10f, 47f, 44f, paint)
+        color(palette.accentAlt, stroke = 1.4f)
+        canvas.drawOval(18f, 10f, 38f, 44f, paint)
+        canvas.drawLine(28f, 11f, 28f, 43f, paint)
+        color(palette.accentAlt)
+        canvas.drawRoundRect(18f, 7f, 38f, 12f, 2f, 2f, paint)
+        canvas.drawRoundRect(18f, 42f, 38f, 46f, 2f, 2f, paint)
+        color(palette.accentAlt, stroke = 2f)
+        canvas.drawLine(24f, 47f, 23f, 54f, paint)
+        canvas.drawLine(28f, 47f, 28f, 56f, paint)
+        canvas.drawLine(32f, 47f, 33f, 54f, paint)
+    }
+
+    private fun gift(canvas: Canvas, palette: ThemeUi.Palette) {
+        color(palette.accent)
+        canvas.drawRoundRect(9f, 25f, 47f, 53f, 3f, 3f, paint)
+        canvas.drawRoundRect(6f, 19f, 50f, 28f, 2f, 2f, paint)
+        color(palette.accentAlt)
+        canvas.drawRect(25f, 20f, 31f, 53f, paint)
+        color(palette.accentAlt, stroke = 3f)
+        path.reset()
+        path.moveTo(28f, 20f)
+        path.cubicTo(5f, 19f, 13f, -3f, 28f, 20f)
+        path.cubicTo(43f, -3f, 51f, 19f, 28f, 20f)
+        canvas.drawPath(path, paint)
+    }
+
+    private fun gourd(canvas: Canvas, palette: ThemeUi.Palette) {
+        color(palette.accent)
+        canvas.drawCircle(28f, 20f, 11f, paint)
+        canvas.drawOval(12f, 27f, 44f, 55f, paint)
+        color(palette.accentAlt, stroke = 3f)
+        canvas.drawLine(28f, 9f, 31f, 2f, paint)
+        canvas.drawArc(29f, 0f, 48f, 13f, 0f, 180f, false, paint)
+        canvas.drawLine(20f, 29f, 37f, 29f, paint)
+        color(palette.accentAlt)
+        canvas.drawOval(11f, 2f, 28f, 9f, paint)
     }
 
     private fun star(canvas: Canvas, centerX: Float, centerY: Float, radius: Float, tint: Int) {

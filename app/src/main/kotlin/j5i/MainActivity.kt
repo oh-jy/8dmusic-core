@@ -934,6 +934,7 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
     override fun onResume() {
         super.onResume()
         pageActive = true
+        restoreHomeVisualizer()
         if (isViewReady(this@MainActivity::visualizerView) && visualizerView.creative.rhythmFlash) {
             setRhythmFlashEnabled(true)
         }

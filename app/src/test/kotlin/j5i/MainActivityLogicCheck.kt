@@ -47,6 +47,24 @@ class MainActivityLogicCheck {
         check(AppPageHost.nextIndex(0, 1, 1) == 0)
     }
 
+    @Test fun homeVisualizerRestoresItsHostAndRebindsPcmAfterResume() {
+        val activity = File("src/main/kotlin/j5i/MainActivity.kt").readText()
+        val actions = File("src/main/kotlin/j5i/feature/ui/PlayerPageActions.kt").readText()
+        val resume = activity.substringAfter("override fun onResume()")
+            .substringBefore("override fun onStart()")
+        check("restoreHomeVisualizer()" in resume)
+        val restore = actions.substringAfter("internal fun MainActivity.restoreHomeVisualizer()")
+            .substringBefore("internal fun MainActivity.visualizerInPlayer()")
+        val attach = actions.substringAfter("internal fun MainActivity.attachVisualizerView")
+            .substringBefore("internal fun MainActivity.detachVisualizer()")
+        val detach = actions.substringAfter("internal fun MainActivity.detachVisualizer()")
+            .substringBefore("internal fun MainActivity.restoreHomeVisualizer()")
+        check("visualizerView.parent !== homeVisualHost" in restore)
+        check("installPcmRenderer()" in restore)
+        check("installPcmRenderer()" in attach)
+        check("installPcmRenderer()" in detach)
+    }
+
     @Test fun aacConfigPreservesLcAndSbrFromAdts() {
         val lc = byteArrayOf(0xff.toByte(), 0xf1.toByte(), 0x4c, 0x80.toByte(), 0, 0x1f, 0xfc.toByte())
         val he = byteArrayOf(0xff.toByte(), 0xf1.toByte(), 0x50, 0x80.toByte(), 0, 0x1f, 0xfc.toByte())

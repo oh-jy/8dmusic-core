@@ -49,7 +49,7 @@ internal data class ImportPreviewCard(val name: String, val summary: String, val
 internal enum class OnlineResourceFilter { ALL, NON_V, MV }
 
 internal fun onlinePluginIsPlayable(id: String, capabilities: Collection<String>): Boolean = when (id) {
-    "platform.bilibili", "platform.netease", "platform.qq", "platform.kugou", "platform.fivesing" -> true
+    "platform.bilibili", "platform.netease", "platform.qq", "platform.kugou", "platform.fivesing", "platform.qingmusic" -> true
     "platform.kuwo" -> "resolve" in capabilities
     else -> false
 }

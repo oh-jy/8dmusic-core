@@ -230,6 +230,7 @@ internal fun MainActivity.attachVisualizerView(container: ViewGroup) {
     visualizerView.compact = false
     visualizerView.visibility = android.view.View.VISIBLE
     container.addView(visualizerView, android.widget.FrameLayout.LayoutParams(-1, -1))
+    installPcmRenderer()
 }
 
 internal fun MainActivity.detachVisualizer() {
@@ -241,6 +242,14 @@ internal fun MainActivity.detachVisualizer() {
     visualizerView.compact = true
     visualizerView.visibility = android.view.View.VISIBLE
     homeVisualHost.addView(visualizerView, android.widget.FrameLayout.LayoutParams(-1, -1))
+    installPcmRenderer()
+}
+
+internal fun MainActivity.restoreHomeVisualizer() {
+    if (!isViewReady(this::visualizerView) || !isViewReady(this::homeVisualHost)) return
+    if (isPlayerPageVisible() || visualizerInPlayer()) return
+    if (visualizerView.parent !== homeVisualHost) detachVisualizer()
+    if (visualizerView.parent === homeVisualHost) installPcmRenderer()
 }
 
 internal fun MainActivity.visualizerInPlayer(): Boolean =

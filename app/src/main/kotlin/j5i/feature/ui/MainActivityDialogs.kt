@@ -177,14 +177,16 @@ internal fun MainActivity.showSettingsSheet() {
                 }
                 addView(speedButton, LinearLayout.LayoutParams(-1, ThemeUi.controlHeight(context, 48f)))
             }
-            val colors = listOf("theme.blue", "theme.orange", "theme.neutral", "theme.rose", "theme.violet",
-                "theme.vibrant", "theme.glass", "theme.frosted", "theme.aurora", "theme.christmas",
-                "theme.new_year", "theme.festival").map { t(it) }
+            val colors = ThemeUi.themeTitleKeys.map { t(it) }
             val selectedColor = ThemeUi.colorTheme.coerceIn(colors.indices)
             buttons(entry("theme", iconRes = R.drawable.ic_settings) { showThemePicker() },
                 entry("theme.color", colors[selectedColor], iconRes = R.drawable.ic_orbit) {
                     val active = ThemeUi.colorTheme.coerceIn(colors.indices)
-                    pickOption(t("theme.color"), colors, active, optionPalette = { ThemeUi.palette(dark, it) }) { index ->
+                    val order = ThemeUi.themePickerOrder()
+                    pickOption(t("theme.color"), order.map { colors[it] }, order.indexOf(active), twoColumns = true,
+                        columnLabels = listOf(t("theme.solid"), t("theme.mixed")),
+                        optionPalette = { ThemeUi.palette(dark, order[it]) }) { position ->
+                        val index = order[position]
                         preferences.edit().putInt("colorThemeV2", index).apply()
                         ThemeUi.colorTheme = index
                         refreshTheme()

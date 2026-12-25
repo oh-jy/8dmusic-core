@@ -989,6 +989,7 @@ internal fun MainActivity.pickOption(title: String, names: List<String>, selecte
         headerLabel: String? = null, headerAction: (() -> Unit)? = null,
         optionPalette: (Int) -> ThemeUi.Palette? = { null },
         optionIcons: (Int) -> Int? = { null },
+        columnLabels: List<String> = emptyList(),
         action: (Int) -> Unit) {
         lateinit var dialog: Dialog
         dialog = ThemeUi.showSheet(this, palette, title, compactPicker = true) {
@@ -1006,6 +1007,16 @@ internal fun MainActivity.pickOption(title: String, names: List<String>, selecte
                     bottomMargin = ThemeUi.dp(this@pickOption, 6f)
                 })
             }
+            if (twoColumns && columnLabels.isNotEmpty()) {
+                addView(ThemeUi.row(this@pickOption).apply {
+                    columnLabels.forEach { label ->
+                        addView(ThemeUi.text(this@pickOption, label, ThemeUi.TEXT_SECTION, palette,
+                            bold = true, role = ThemeUi.ROLE_SUB).apply {
+                            setPadding(ThemeUi.dp(context, 10f), ThemeUi.dp(context, 4f), 0, ThemeUi.dp(context, 4f))
+                        }, LinearLayout.LayoutParams(0, -2, 1f))
+                    }
+                })
+            }
             fun option(index: Int) = ThemeUi.text(this@pickOption, names[index],
                 if (twoColumns) 11f else 13f, palette,
                     bold = index == selected, role = if (index == selected) ThemeUi.ROLE_ACCENT else ThemeUi.ROLE_TEXT).apply {
@@ -1013,6 +1024,11 @@ internal fun MainActivity.pickOption(title: String, names: List<String>, selecte
                     if (preview != null) setTextColor(if (index == selected) preview.accent else preview.text)
                     gravity = Gravity.CENTER_VERTICAL
                     ThemeUi.hideOverflow(this)
+                    if (columnLabels.isNotEmpty()) {
+                        maxLines = 1
+                        ellipsize = android.text.TextUtils.TruncateAt.END
+                    }
+                    isSelected = index == selected
                     setPadding(ThemeUi.dp(this@pickOption, 10f), 0, ThemeUi.dp(this@pickOption, 10f), 0)
                     optionIcons(index)?.let { icon ->
                         val drawable = androidx.core.content.ContextCompat.getDrawable(this@pickOption, icon)
@@ -1025,7 +1041,8 @@ internal fun MainActivity.pickOption(title: String, names: List<String>, selecte
                     val optionColors = preview ?: palette
                     val optionSurface = if (index == selected) optionColors.surfaceAlt else optionColors.surface
                     background = if (preview != null) {
-                        ThemeUi.surfaceDrawable(this@pickOption, preview, 8f, color = optionSurface)
+                        ThemeUi.surfaceDrawable(this@pickOption, preview, 8f, color = optionSurface,
+                            selected = index == selected)
                     } else ThemeUi.bgDrawable(this@pickOption, optionSurface, 8f, optionColors)
                     setOnClickListener { dialog.dismiss(); action(index) }
                 }
@@ -1034,9 +1051,9 @@ internal fun MainActivity.pickOption(title: String, names: List<String>, selecte
                     addView(ThemeUi.row(this@pickOption).apply {
                         rowIndices.forEach { index ->
                             addView(option(index), LinearLayout.LayoutParams(0,
-                                ThemeUi.dp(this@pickOption, 38f), 1f).apply {
+                                ThemeUi.controlHeight(this@pickOption, if (columnLabels.isEmpty()) 38f else 36f), 1f).apply {
                                 if (index % 2 == 0) rightMargin = ThemeUi.dp(this@pickOption, 4f)
-                                bottomMargin = ThemeUi.dp(this@pickOption, 4f)
+                                bottomMargin = ThemeUi.dp(this@pickOption, if (columnLabels.isEmpty()) 4f else 2f)
                             })
                         }
                         // 奇数个选项时保留右侧空白，不让最后一项拉伸成整行。
