@@ -21,20 +21,34 @@ import java.util.concurrent.atomic.AtomicReference
 
 internal fun exportDualLocal(context: Context, tracks: Pair<MusicItem, MusicItem>, stream: OutputStream,
     mp3: Boolean, mp3Path: String?, swappedAt: (Double) -> Boolean,
-    mp3Metadata: ((String) -> Unit)? = null, onProgress: (Int) -> Unit, onDone: (Boolean, String) -> Unit) {
+    mp3Metadata: ((String) -> Unit)? = null, onProgress: (Int) -> Unit, onDone: (Boolean, String) -> Unit,
+    traceId: String = java.util.UUID.randomUUID().toString().take(8)) {
     val main = Handler(Looper.getMainLooper())
     Thread {
+        val taskStarted = android.os.SystemClock.elapsedRealtime()
         val active = AtomicBoolean(true)
         val sources = arrayOf(AtomicReference<PcmBuffer>(), AtomicReference<PcmBuffer>())
         val failure = AtomicReference<Throwable>()
         val store = MusicStore(context)
         val workers = listOf(tracks.first, tracks.second).mapIndexed { index, item ->
             Thread {
+                val side = if (index == 0) "left" else "right"
+                val decodeStarted = android.os.SystemClock.elapsedRealtime()
                 try {
-                    AudioDecoder(context).decode(store.readableUri(item), {}, { active.get() },
+                    android.util.Log.i("8DExport", "task=$traceId event=dual.decode.start side=$side")
+                    var nextProgressLog = 10
+                    AudioDecoder(context).decode(store.readableUri(item), { percent ->
+                        if (percent >= nextProgressLog) {
+                            android.util.Log.i("8DExport", "task=$traceId event=dual.decode.progress side=$side percent=$percent elapsedMs=${android.os.SystemClock.elapsedRealtime() - decodeStarted}")
+                            nextProgressLog = (percent / 10 + 1) * 10
+                        }
+                    }, { active.get() },
                         onHead = { source, _ -> sources[index].set(source) })
                     if (sources[index].get() == null) error("音频内容为空: ${item.name}")
+                    val source = sources[index].get()!!
+                    android.util.Log.i("8DExport", "task=$traceId event=dual.decode.done side=$side elapsedMs=${android.os.SystemClock.elapsedRealtime() - decodeStarted} frames=${source.frames} sampleRate=${source.sampleRate}")
                 } catch (exception: Exception) {
+                    android.util.Log.e("8DExport", "task=$traceId event=dual.decode.failed side=$side error=${exception.javaClass.simpleName}", exception)
                     if (active.get()) failure.compareAndSet(null, exception)
                 }
             }.apply { start() }
@@ -47,6 +61,7 @@ internal fun exportDualLocal(context: Context, tracks: Pair<MusicItem, MusicItem
             }
             val left = sources[0].get()!!
             val right = sources[1].get()!!
+            android.util.Log.i("8DExport", "task=$traceId event=dual.mix.start leftReadyFrames=${left.frames} rightReadyFrames=${right.frames}")
             val rate = left.sampleRate
             val swapFader = DualSwapFader(rate, fadeMillis = 40)
             val dualBalancer = DualVolumeBalancer(rate)
@@ -87,14 +102,19 @@ internal fun exportDualLocal(context: Context, tracks: Pair<MusicItem, MusicItem
             }
             if (mp3) {
                 val target = mp3Path ?: error("MP3 输出路径不可用")
+                val encodeStarted = android.os.SystemClock.elapsedRealtime()
+                android.util.Log.i("8DExport", "task=$traceId event=dual.mp3.start")
                 Mp3Export.nativeEncode(wav.absolutePath, target)
+                android.util.Log.i("8DExport", "task=$traceId event=dual.mp3.done elapsedMs=${android.os.SystemClock.elapsedRealtime() - encodeStarted} bytes=${File(target).length()}")
                 check(File(target).length() > 1024L) { "MP3 编码失败" }
                 mp3Metadata?.invoke(target)
                 File(target).inputStream().use { input -> stream.use { input.copyTo(it) } }
             } else wav.inputStream().use { input -> stream.use { input.copyTo(it) } }
+            android.util.Log.i("8DExport", "task=$traceId event=dual.complete totalMs=${android.os.SystemClock.elapsedRealtime() - taskStarted} frames=$frame format=${if (mp3) "mp3" else "wav"}")
             main.post { onDone(true, "导出完成") }
         } catch (exception: Throwable) {
             runCatching { stream.close() }
+            android.util.Log.e("8DExport", "task=$traceId event=dual.failed totalMs=${android.os.SystemClock.elapsedRealtime() - taskStarted} error=${exception.javaClass.simpleName}", exception)
             main.post { onDone(false, "导出失败: ${exception.message}") }
         } finally {
             active.set(false)

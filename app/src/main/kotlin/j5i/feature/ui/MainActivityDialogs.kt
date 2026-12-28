@@ -927,10 +927,10 @@ internal fun MainActivity.showExportSheet() {
                 exportDialog?.dismiss()
                 val name = currentItem?.name?.substringBeforeLast('.') ?: "8d_export"
                 when (format) {
-                    2 -> { exportVideoLandscape = landscape; exportVideoResolution = resolution; exportVideoStart = selectedClip.first; exportVideoDuration = selectedClip.second; saveMp4.launch("$name-8D.mp4") }
-                    3 -> { exportVideoLandscape = landscape; exportVideoResolution = resolution; exportVideoStart = selectedClip.first; exportVideoDuration = selectedClip.second; exportVideoSmoothGifLoop = smoothGifLoop.isChecked; saveGif.launch("$name-8D.gif") }
-                    1 -> saveMp3.launch("$name-8D.mp3")
-                    else -> saveWav.launch("$name-8D.wav")
+                    2 -> { exportVideoLandscape = landscape; exportVideoResolution = resolution; exportVideoStart = selectedClip.first; exportVideoDuration = selectedClip.second; saveMp4.launch("$name.mp4") }
+                    3 -> { exportVideoLandscape = landscape; exportVideoResolution = resolution; exportVideoStart = selectedClip.first; exportVideoDuration = selectedClip.second; exportVideoSmoothGifLoop = smoothGifLoop.isChecked; saveGif.launch("$name.gif") }
+                    1 -> saveMp3.launch("$name.mp3")
+                    else -> saveWav.launch("$name.wav")
                 }
             })
         }

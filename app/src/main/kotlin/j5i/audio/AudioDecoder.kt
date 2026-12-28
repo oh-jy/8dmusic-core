@@ -27,14 +27,16 @@ class AudioDecoder(private val context: Context) {
      */
     fun decode(uri: Uri, onProgress: (Int) -> Unit, isActive: () -> Boolean = { true },
         onHead: (PcmBuffer, Long) -> Unit = { _, _ -> },
-        onFormat: (PcmBuffer) -> Unit = {}, startPositionSec: Double = 0.0): PcmBuffer = decode(
+        onFormat: (PcmBuffer) -> Unit = {}, startPositionSec: Double = 0.0,
+        maxPcmBytes: Long = DEFAULT_MAX_PCM_BYTES): PcmBuffer = decode(
         { extractor -> extractor.setDataSource(context, uri, null) }, onProgress, isActive, onHead, onFormat,
-        seekPlan = { tripleOf(startPositionSec) })
+        maxPcmBytes, seekPlan = { tripleOf(startPositionSec) })
 
     /** 直播使用滑动 HTTP 数据源；其余解码流程与本地文件完全一致。 */
     fun decode(source: MediaDataSource, onProgress: (Int) -> Unit, isActive: () -> Boolean = { true },
         onHead: (PcmBuffer, Long) -> Unit = { _, _ -> },
-        onFormat: (PcmBuffer) -> Unit = {}, startPositionSec: Double = 0.0): PcmBuffer {
+        onFormat: (PcmBuffer) -> Unit = {}, startPositionSec: Double = 0.0,
+        maxPcmBytes: Long = DEFAULT_MAX_PCM_BYTES): PcmBuffer {
         return decode(
         { extractor ->
             if (source is HttpMediaDataSource || source is TsAdtsMediaDataSource || source is HlsMediaDataSource) {
@@ -45,7 +47,7 @@ class AudioDecoder(private val context: Context) {
                 }
             }
             extractor.setDataSource(source)
-        }, onProgress, isActive, onHead, onFormat,
+        }, onProgress, isActive, onHead, onFormat, maxPcmBytes,
         seekPlan = {
             if (source is TsAdtsMediaDataSource || source is HlsMediaDataSource) {
                 val offsetSec = when (source) {
@@ -67,7 +69,8 @@ class AudioDecoder(private val context: Context) {
 
     private fun decode(setSource: (MediaExtractor) -> Unit, onProgress: (Int) -> Unit,
         isActive: () -> Boolean, onHead: (PcmBuffer, Long) -> Unit,
-        onFormat: (PcmBuffer) -> Unit, seekPlan: () -> Triple<Long, Long, Long>): PcmBuffer {
+        onFormat: (PcmBuffer) -> Unit, maxPcmBytes: Long,
+        seekPlan: () -> Triple<Long, Long, Long>): PcmBuffer {
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
         var lastPercent = -1
@@ -91,7 +94,7 @@ class AudioDecoder(private val context: Context) {
             val durationUs = if (format.containsKey(MediaFormat.KEY_DURATION))
                 format.getLong(MediaFormat.KEY_DURATION) else 0L
             if (mime in setOf("audio/mpeg-L1", "audio/mpeg-L2")) {
-                return decodeMpeg(extractor, format, durationUs, startUs, ::reportProgress, isActive, onHead, onFormat)
+                return decodeMpeg(extractor, format, durationUs, startUs, ::reportProgress, isActive, onHead, onFormat, maxPcmBytes)
             }
             codec = MediaCodec.createDecoderByType(mime)
             codec.configure(format, null, null, 0)
@@ -131,7 +134,7 @@ class AudioDecoder(private val context: Context) {
                             changed.getInteger(MediaFormat.KEY_PCM_ENCODING) == 4
                         val baseFrame = (timelineOffsetUs * sampleRate / 1_000_000L).toInt()
                         output = PcmBuffer(sampleRate, channels, floating, durationUs,
-                            File(context.cacheDir, "decoded-pcm"), baseFrame = baseFrame)
+                            File(context.cacheDir, "decoded-pcm"), diskLimitBytes = maxPcmBytes, baseFrame = baseFrame)
                         onFormat(output!!)
                     }
                     else -> if (index >= 0) {
@@ -141,10 +144,9 @@ class AudioDecoder(private val context: Context) {
                             buffer.limit(info.offset + info.size)
                             // MediaCodec 的 PCM 是小端；按原字节保留 16bit/float 和声道布局。
                             buffer.order(ByteOrder.LITTLE_ENDIAN)
-                            val bytes = ByteArray(info.size)
-                            buffer.get(bytes)
+                            val pcmChunk = buffer.slice()
                             // 窗口写满时保留 codec output buffer，等播放线程释放旧 PCM 后重试同一块。
-                            while (output?.append(bytes) == false) {
+                            while (output?.append(pcmChunk) == false) {
                                 if (!isActive()) throw DecodeCancelledException()
                                 Thread.sleep(16)
                             }
@@ -179,7 +181,7 @@ class AudioDecoder(private val context: Context) {
 
     private fun decodeMpeg(extractor: MediaExtractor, format: MediaFormat, durationUs: Long, startUs: Long,
         onProgress: (Int) -> Unit, isActive: () -> Boolean, onHead: (PcmBuffer, Long) -> Unit,
-        onFormat: (PcmBuffer) -> Unit): PcmBuffer {
+        onFormat: (PcmBuffer) -> Unit, maxPcmBytes: Long): PcmBuffer {
         val sampleRate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
         val channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
         check(sampleRate > 0 && channels in 1..2) { t("decoder.unsupported") }
@@ -188,7 +190,7 @@ class AudioDecoder(private val context: Context) {
         var pcm: PcmBuffer? = null
         try {
             val output = PcmBuffer(sampleRate, channels, false, durationUs, File(context.cacheDir, "decoded-pcm"),
-                baseFrame = (startUs * sampleRate / 1_000_000L).toInt())
+                diskLimitBytes = maxPcmBytes, baseFrame = (startUs * sampleRate / 1_000_000L).toInt())
             pcm = output
             onFormat(output)
             val packet = java.nio.ByteBuffer.allocate(65_536)
@@ -223,5 +225,9 @@ class AudioDecoder(private val context: Context) {
             pcm?.close()
             throw exception
         } finally { com.j5i.spatial8d.MpegAudioDecoder.release(handle) }
+    }
+
+    companion object {
+        const val DEFAULT_MAX_PCM_BYTES = 96L * 1024 * 1024
     }
 }

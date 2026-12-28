@@ -1053,6 +1053,7 @@ internal fun MainActivity.pickOption(title: String, names: List<String>, selecte
                             addView(option(index), LinearLayout.LayoutParams(0,
                                 ThemeUi.controlHeight(this@pickOption, if (columnLabels.isEmpty()) 38f else 36f), 1f).apply {
                                 if (index % 2 == 0) rightMargin = ThemeUi.dp(this@pickOption, 4f)
+                                topMargin = ThemeUi.dp(this@pickOption, 2f)
                                 bottomMargin = ThemeUi.dp(this@pickOption, if (columnLabels.isEmpty()) 4f else 2f)
                             })
                         }

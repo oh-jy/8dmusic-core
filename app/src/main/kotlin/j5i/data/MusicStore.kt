@@ -189,41 +189,47 @@ class MusicStore(private val context: Context) {
 
     internal fun writeMp3Metadata(path: String, title: String, artist: String, album: String,
         cover: ByteArray? = null, lyrics: String = "") {
-        val file = java.io.RandomAccessFile(path, "rw")
-        file.use { output ->
-            val oldHeader = ByteArray(10)
-            output.seek(0)
-            val hasId3 = output.length() >= 10 && runCatching { output.readFully(oldHeader); oldHeader.copyOfRange(0, 3).contentEquals("ID3".toByteArray()) }.getOrDefault(false)
-            val oldSize = if (hasId3) ((oldHeader[6].toInt() and 127) shl 21) or ((oldHeader[7].toInt() and 127) shl 14) or
-                ((oldHeader[8].toInt() and 127) shl 7) or (oldHeader[9].toInt() and 127) else 0
-            val audioStart = if (hasId3) (10L + oldSize) else 0L
-            val rest = ByteArray((output.length() - audioStart).coerceAtLeast(0L).toInt())
-            output.seek(audioStart)
-            output.readFully(rest)
-            fun frame(id: String, payload: ByteArray): ByteArray {
-                val size = payload.size
-                val head = id.toByteArray(Charsets.US_ASCII) + byteArrayOf(((size shr 21) and 127).toByte(),
-                    ((size shr 14) and 127).toByte(), ((size shr 7) and 127).toByte(), (size and 127).toByte(), 0, 0)
-                return head + payload
-            }
-            fun textFrame(id: String, value: String) = frame(id, byteArrayOf(3) + value.toByteArray(Charsets.UTF_8) + byteArrayOf(0))
-            val frames = mutableListOf<ByteArray>(textFrame("TIT2", title), textFrame("TPE1", artist), textFrame("TALB", album))
-            val coverBytes = cover
-            if (coverBytes != null && coverBytes.isNotEmpty()) {
-                val mime = when {
-                    coverBytes.size >= 8 && coverBytes[0] == 0x89.toByte() && coverBytes[1] == 0x50.toByte() -> "image/png"
-                    else -> "image/jpeg"
+        val file = java.io.File(path).absoluteFile
+        val temp = java.io.File.createTempFile("mp3-tags-${file.nameWithoutExtension}-", ".tmp", file.parentFile)
+        try {
+            java.io.RandomAccessFile(file, "r").use { input ->
+                val oldHeader = ByteArray(10)
+                val hasId3 = input.length() >= 10 && runCatching { input.readFully(oldHeader); oldHeader.copyOfRange(0, 3).contentEquals("ID3".toByteArray()) }.getOrDefault(false)
+                val oldSize = if (hasId3) ((oldHeader[6].toInt() and 127) shl 21) or ((oldHeader[7].toInt() and 127) shl 14) or
+                    ((oldHeader[8].toInt() and 127) shl 7) or (oldHeader[9].toInt() and 127) else 0
+                val audioStart = if (hasId3) (10L + oldSize) else 0L
+                require(audioStart <= input.length()) { "Invalid MP3 ID3 header" }
+                fun frame(id: String, payload: ByteArray): ByteArray {
+                    val size = payload.size
+                    val head = id.toByteArray(Charsets.US_ASCII) + byteArrayOf(((size shr 21) and 127).toByte(),
+                        ((size shr 14) and 127).toByte(), ((size shr 7) and 127).toByte(), (size and 127).toByte(), 0, 0)
+                    return head + payload
                 }
-                frames += frame("APIC", byteArrayOf(3) + mime.toByteArray(Charsets.US_ASCII) + byteArrayOf(0, 3, 0) + coverBytes)
+                fun textFrame(id: String, value: String) = frame(id, byteArrayOf(3) + value.toByteArray(Charsets.UTF_8) + byteArrayOf(0))
+                val frames = mutableListOf<ByteArray>(textFrame("TIT2", title), textFrame("TPE1", artist), textFrame("TALB", album))
+                val coverBytes = cover
+                if (coverBytes != null && coverBytes.isNotEmpty()) {
+                    val mime = when {
+                        coverBytes.size >= 8 && coverBytes[0] == 0x89.toByte() && coverBytes[1] == 0x50.toByte() -> "image/png"
+                        else -> "image/jpeg"
+                    }
+                    frames += frame("APIC", byteArrayOf(3) + mime.toByteArray(Charsets.US_ASCII) + byteArrayOf(0, 3, 0) + coverBytes)
+                }
+                if (lyrics.isNotBlank()) frames += frame("USLT", byteArrayOf(3) + "eng".toByteArray(Charsets.US_ASCII) + byteArrayOf(0) + lyrics.toByteArray(Charsets.UTF_8))
+                val tag = frames.fold(ByteArray(0)) { acc, next -> acc + next }
+                temp.outputStream().buffered().use { output ->
+                    output.write("ID3".toByteArray(Charsets.US_ASCII) + byteArrayOf(4, 0, 0) + byteArrayOf(((tag.size shr 21) and 127).toByte(), ((tag.size shr 14) and 127).toByte(),
+                    ((tag.size shr 7) and 127).toByte(), (tag.size and 127).toByte()))
+                    output.write(tag)
+                    java.io.FileInputStream(file).use { source ->
+                        source.channel.position(audioStart)
+                        source.copyTo(output, 64 * 1024)
+                    }
+                }
             }
-            if (lyrics.isNotBlank()) frames += frame("USLT", byteArrayOf(3) + "eng".toByteArray(Charsets.US_ASCII) + byteArrayOf(0) + lyrics.toByteArray(Charsets.UTF_8))
-            val tag = frames.fold(ByteArray(0)) { acc, next -> acc + next }
-            output.seek(0)
-            output.write("ID3".toByteArray(Charsets.US_ASCII) + byteArrayOf(4, 0, 0) + byteArrayOf(((tag.size shr 21) and 127).toByte(), ((tag.size shr 14) and 127).toByte(),
-                ((tag.size shr 7) and 127).toByte(), (tag.size and 127).toByte()))
-            output.write(tag)
-            output.write(rest)
-            output.setLength(10L + tag.size + rest.size)
+            android.system.Os.rename(temp.absolutePath, file.absolutePath)
+        } finally {
+            temp.delete()
         }
     }
 

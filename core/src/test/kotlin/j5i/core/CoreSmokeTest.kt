@@ -64,6 +64,33 @@ class CoreSmokeTest {
     }
 
     @Test
+    fun `pcm buffer appends byte buffer chunks without changing pcm bytes`() {
+        val source = byteArrayOf(9, 8, 7, 6, 5, 4, 3, 2)
+        val input = java.nio.ByteBuffer.wrap(source).apply { position(2); limit(6) }
+        val pcm = PcmBuffer(48_000, 2, false)
+
+        assertTrue(pcm.append(input))
+
+        assertEquals(4, input.position())
+        assertContentEquals(byteArrayOf(7, 6, 5, 4), pcm.copyFrames(0, 1))
+    }
+
+    @Test
+    fun `complete disk backed pcm can be materialized for export`() {
+        val directory = java.nio.file.Files.createTempDirectory("pcm-export-").toFile()
+        val pcm = PcmBuffer(48_000, 2, false, spillDirectory = directory, memoryLimitBytes = 4, diskLimitBytes = 64)
+        val expected = ByteArray(32) { it.toByte() }
+        assertTrue(pcm.append(expected))
+        pcm.decodeDone = true
+
+        assertTrue(pcm.isDiskBacked)
+        assertContentEquals(expected, pcm.toByteArray())
+
+        pcm.close()
+        directory.delete()
+    }
+
+    @Test
     fun `seeked pcm buffer uses global frame positions`() {
         val pcm = PcmBuffer(48_000, 2, false, 60_000_000L, baseFrame = 12_000)
         val chunk = ByteArray(8000) { (it % 199).toByte() }

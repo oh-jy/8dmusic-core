@@ -101,32 +101,74 @@ private fun MainActivity.runDownload(item: MusicItem, choice: DownloadChoice, di
     onlineDownloading = true
     toast(t("download.progress"))
     Thread {
+        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+        val traceId = java.util.UUID.randomUUID().toString().take(8)
+        val taskStarted = android.os.SystemClock.elapsedRealtime()
+        var stage = "source"
+        android.util.Log.i("8DDownload", "task=$traceId event=begin kind=${if (choice.isVideo) "video" else "audio"}")
         val result = runCatching {
             val source = if (choice.isVideo && choice.option != null) {
+                stage = "mv_cache"
+                val cacheStarted = android.os.SystemClock.elapsedRealtime()
                 val media = ProviderMvCache.cache(this, item, choice.option, { true }) { _, _ -> }
-                File(requireNotNull(Uri.parse(media.uri).path))
+                File(requireNotNull(Uri.parse(media.uri).path)).also {
+                    android.util.Log.i("8DDownload", "task=$traceId event=source.cache kind=video elapsedMs=${android.os.SystemClock.elapsedRealtime() - cacheStarted} bytes=${it.length()}")
+                }
             } else {
-                val cached = ProviderAudioCache.cache(this, item, false)
-                File(requireNotNull(Uri.parse(cached.uri).path))
+                stage = "audio_cache"
+                val cacheStarted = android.os.SystemClock.elapsedRealtime()
+                val existing = ProviderAudioCache.cached(this, item)
+                val cached = existing ?: ProviderAudioCache.cache(this, item, false)
+                File(requireNotNull(Uri.parse(cached.uri).path)).also {
+                    android.util.Log.i("8DDownload", "task=$traceId event=source.cache kind=audio result=${if (existing == null) "fetched" else "hit"} elapsedMs=${android.os.SystemClock.elapsedRealtime() - cacheStarted} bytes=${it.length()}")
+                }
             }
             check(source.isFile && source.length() > 1024) { t("download.empty") }
-            val mp3 = transcodeToMp3(source)
-            publishMp3(mp3, displayName, item)
+            stage = "transcode"
+            val mp3 = transcodeToMp3(source, traceId)
+            stage = "publish"
+            publishMp3(mp3, displayName, item, traceId)
         }
         main.post {
             onlineDownloading = false
-            result.onSuccess { toast(t("download.done")) }
-                .onFailure { toast("${t("download.failed")}: ${errorDetail(it)}") }
+            val succeeded = result.isSuccess
+            val message = result.fold(onSuccess = { t("download.done") }, onFailure = { errorDetail(it) })
+            if (succeeded) android.util.Log.i("8DDownload", "task=$traceId event=complete totalMs=${android.os.SystemClock.elapsedRealtime() - taskStarted}")
+            else {
+                val failure = result.exceptionOrNull()
+                android.util.Log.e("8DDownload", "task=$traceId event=failed stage=$stage totalMs=${android.os.SystemClock.elapsedRealtime() - taskStarted} error=${failure?.javaClass?.simpleName}", failure)
+            }
+            ThemeUi.showSheet(
+                this, palette,
+                if (succeeded) t("download.done") else t("download.failed"),
+                message, cancelLabel = t("close")
+            ) {}.show()
         }
     }.start()
 }
 
 /** 任意可解码音视频 → 16bit 立体声 WAV → LAME 320kbps MP3，返回缓存目录中的临时 MP3。 */
-private fun MainActivity.transcodeToMp3(source: File): File {
-    val pcm = AudioDecoder(this).decode(Uri.fromFile(source), onProgress = { })
+private fun MainActivity.transcodeToMp3(source: File, traceId: String): File {
+    val decodeStarted = android.os.SystemClock.elapsedRealtime()
+    android.util.Log.i("8DDownload", "task=$traceId event=decode.start bytes=${source.length()}")
+    var nextProgressLog = 10
+    val pcm = try {
+        AudioDecoder(this).decode(Uri.fromFile(source), onProgress = { percent ->
+            if (percent >= nextProgressLog) {
+                android.util.Log.i("8DDownload", "task=$traceId event=decode.progress percent=$percent elapsedMs=${android.os.SystemClock.elapsedRealtime() - decodeStarted}")
+                nextProgressLog = (percent / 10 + 1) * 10
+            }
+        }, maxPcmBytes = Int.MAX_VALUE.toLong())
+    } catch (exception: Exception) {
+        android.util.Log.e("8DDownload", "task=$traceId event=decode.failed elapsedMs=${android.os.SystemClock.elapsedRealtime() - decodeStarted} error=${exception.javaClass.simpleName}", exception)
+        throw exception
+    }
+    android.util.Log.i("8DDownload", "task=$traceId event=decode.done elapsedMs=${android.os.SystemClock.elapsedRealtime() - decodeStarted} frames=${pcm.frames} sampleRate=${pcm.sampleRate} channels=${pcm.channels}")
     val wav = File.createTempFile("download-", ".wav", cacheDir)
     val mp3 = File.createTempFile("download-", ".mp3", cacheDir)
+    var transcodeStage = "wav"
     try {
+        val wavStarted = android.os.SystemClock.elapsedRealtime()
         val totalFrames = pcm.frames
         check(totalFrames > 0) { t("download.empty") }
         RandomAccessFile(wav, "rw").use { output ->
@@ -164,9 +206,17 @@ private fun MainActivity.transcodeToMp3(source: File): File {
             }
         }
         pcm.close()
+        android.util.Log.i("8DDownload", "task=$traceId event=wav.done elapsedMs=${android.os.SystemClock.elapsedRealtime() - wavStarted} bytes=${wav.length()} frames=$totalFrames")
+        val encodeStarted = android.os.SystemClock.elapsedRealtime()
+        transcodeStage = "mp3_encode"
+        android.util.Log.i("8DDownload", "task=$traceId event=mp3.start bitrate=$MP3_BITRATE")
         Mp3Export.nativeEncodeBitrate(wav.absolutePath, mp3.absolutePath, MP3_BITRATE)
         check(mp3.isFile && mp3.length() > 1024) { t("download.empty") }
+        android.util.Log.i("8DDownload", "task=$traceId event=mp3.done elapsedMs=${android.os.SystemClock.elapsedRealtime() - encodeStarted} bytes=${mp3.length()}")
         return mp3
+    } catch (exception: Exception) {
+        android.util.Log.e("8DDownload", "task=$traceId event=transcode.failed stage=$transcodeStage error=${exception.javaClass.simpleName}", exception)
+        throw exception
     } finally {
         runCatching { pcm.close() }
         wav.delete()
@@ -176,7 +226,8 @@ private fun MainActivity.transcodeToMp3(source: File): File {
 private fun toShort16(value: Float): Short =
     (value.coerceIn(-1f, 1f) * 32767f).toInt().toShort()
 
-private fun MainActivity.publishMp3(mp3: File, baseName: String, item: MusicItem) {
+private fun MainActivity.publishMp3(mp3: File, baseName: String, item: MusicItem, traceId: String) {
+    val publishStarted = android.os.SystemClock.elapsedRealtime()
     val collection = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
     val name = uniqueMp3Name(baseName)
     val values = ContentValues().apply {
@@ -190,6 +241,7 @@ private fun MainActivity.publishMp3(mp3: File, baseName: String, item: MusicItem
         requireNotNull(contentResolver.openOutputStream(uri)).use { target ->
             mp3.inputStream().use { it.copyTo(target) }
         }
+        android.util.Log.i("8DDownload", "task=$traceId event=publish.copy.done elapsedMs=${android.os.SystemClock.elapsedRealtime() - publishStarted} bytes=${mp3.length()}")
         // 下载产物写真实歌手/专辑：MP3 内嵌 ID3 供文件信息展示，MediaStore 列供系统媒体库展示。
         val path = mediaStorePath(uri)
         if (path != null) runCatching {
@@ -202,6 +254,7 @@ private fun MainActivity.publishMp3(mp3: File, baseName: String, item: MusicItem
             put(MediaStore.Audio.Media.ARTIST, AppLanguage.artist(this@publishMp3, item.artist).ifBlank { t("metadata.unknown_artist") })
             put(MediaStore.Audio.Media.ALBUM, AppLanguage.album(this@publishMp3, item.album.ifBlank { t("metadata.unknown_album") }))
         }, null, null)
+        android.util.Log.i("8DDownload", "task=$traceId event=publish.complete elapsedMs=${android.os.SystemClock.elapsedRealtime() - publishStarted}")
     } catch (error: Exception) {
         runCatching { contentResolver.delete(uri, null, null) }
         throw error

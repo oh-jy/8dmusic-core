@@ -164,15 +164,39 @@ class PcmBuffer(val sampleRate: Int, val channels: Int, val floatingPoint: Boole
         }
         // 容器时长只是估算，实际输出更长时按需扩容。
         val storedBytes = bytes - memoryBaseByte
-        if (storedBytes + size > data.size) {
-            val doubled = if (data.size > Int.MAX_VALUE / 2) Int.MAX_VALUE else data.size * 2
-            val capacity = (storedBytes + size).toInt()
-            require(capacity >= storedBytes + size) { "PCM 缓冲超出 Android 数组上限" }
-            data = data.copyOf(capacity)
-        }
+        ensureMemoryCapacity(storedBytes + size)
         source.copyInto(data, storedBytes.toInt(), 0, size)
         bytes += size
         return true
+    }
+
+    @Synchronized
+    fun append(source: ByteBuffer, size: Int = source.remaining()): Boolean {
+        check(!closed) { "PCM 缓冲已关闭" }
+        check(!isCompleteFile)
+        require(size in 0..source.remaining()) { "PCM 块大小非法" }
+        if (size == 0) return true
+        if (disk != null || rollingMemory && bytes - memoryBaseByte + size > rollingMemoryLimit ||
+            spillDirectory != null && bytes - baseByte + size > memoryLimitBytes) {
+            val copy = ByteArray(size)
+            source.duplicate().get(copy)
+            val appended = append(copy)
+            if (appended) source.position(source.position() + size)
+            return appended
+        }
+        val storedBytes = bytes - memoryBaseByte
+        ensureMemoryCapacity(storedBytes + size)
+        source.get(data, storedBytes.toInt(), size)
+        bytes += size
+        return true
+    }
+
+    private fun ensureMemoryCapacity(requiredBytes: Long) {
+        if (requiredBytes <= data.size) return
+        require(requiredBytes <= Int.MAX_VALUE) { "PCM 缓冲超出 Android 数组上限" }
+        val doubled = (data.size.toLong() * 2).coerceAtMost(Int.MAX_VALUE.toLong())
+        val capacity = maxOf(doubled, requiredBytes).toInt()
+        data = data.copyOf(capacity)
     }
 
     fun sample(frameIndex: Int, channel: Int): Double {
@@ -242,9 +266,20 @@ class PcmBuffer(val sampleRate: Int, val channels: Int, val floatingPoint: Boole
             ?: (memoryBaseByte / bytesPerFrame).toInt()
 
     /** 仅在 decodeDone 后用于离线导出；播放中保留同一数组供原生层读取。 */
+    @Synchronized
     fun toByteArray(): ByteArray {
-        check(memoryBaseByte == 0L && disk == null) { "超长音频使用磁盘窗口，暂不支持整轨导出" }
-        return data
+        check(decodeDone) { "PCM 解码尚未完成" }
+        check(memoryBaseByte == 0L && diskBaseByte == 0L) { "磁盘 PCM 窗口已回收开头，必须独立解码后导出" }
+        val length = if (disk != null) diskStoredBytes else bytes - memoryBaseByte
+        require(length <= Int.MAX_VALUE) { "PCM 超出 Android 单数组大小限制" }
+        diskReadLock?.let { reader ->
+            val result = ByteArray(length.toInt())
+            reader.seek(0)
+            reader.readFully(result)
+            return result
+        }
+        val size = length.toInt()
+        return if (data.size == size) data else data.copyOf(size)
     }
 
     @Synchronized

@@ -19,19 +19,77 @@ import java.io.File
 import java.io.OutputStream
 
 private fun MainActivity.exportCurrentAudio(stream: OutputStream, mp3: Boolean = false, mp3Path: String? = null,
-    mp3Metadata: ((String) -> Unit)? = null, onProgress: (Int) -> Unit, onDone: (Boolean, String) -> Unit) {
-    val playback = service ?: run { stream.close(); onDone(false, t("audio.export.no_audio")); return }
+    mp3Metadata: ((String) -> Unit)? = null, onProgress: (Int) -> Unit, onDone: (Boolean, String) -> Unit,
+    traceId: String = java.util.UUID.randomUUID().toString().take(8)) {
+    val sourceStarted = SystemClock.elapsedRealtime()
+    val playback = service ?: run {
+        android.util.Log.e("8DExport", "task=$traceId event=source.failed reason=no_playback")
+        stream.close(); onDone(false, t("audio.export.no_audio")); return
+    }
     val tracks = playback.dualTracks
-    if (tracks != null) exportDualLocal(applicationContext, tracks, stream, mp3, mp3Path,
-        playback.player.snapshotDualSwap(), mp3Metadata, onProgress, onDone)
-    else playback.player.export(stream, mp3 = mp3, mp3Path = mp3Path, mp3Metadata = mp3Metadata,
-        onProgress = onProgress, onDone = onDone)
+    if (tracks != null) {
+        android.util.Log.i("8DExport", "task=$traceId event=source.start kind=dual")
+        exportDualLocal(applicationContext, tracks, stream, mp3, mp3Path,
+            playback.player.snapshotDualSwap(), mp3Metadata, onProgress, onDone, traceId)
+    }
+    else {
+        val item = currentItem
+        val uri = item?.uri?.let(Uri::parse)
+        val localSource = uri?.scheme in setOf("content", "file")
+        val onlineSource = item != null && (j5i.spatial8d.provider.ProviderTrackRef.isOnline(item) ||
+            uri?.scheme in setOf("http", "https")) &&
+            !item.uri.substringBefore('?').endsWith(".m3u8", ignoreCase = true)
+        val canDecodeIndependently = (localSource || onlineSource) && !playback.player.hasCompleteExportPcm
+        if (!canDecodeIndependently || item == null) {
+            android.util.Log.i("8DExport", "task=$traceId event=source.start kind=playback_pcm " +
+                "decodeDone=${playback.player.isDecodeDone} elapsedMs=${SystemClock.elapsedRealtime() - sourceStarted}")
+            playback.player.export(stream, mp3 = mp3, mp3Path = mp3Path, mp3Metadata = mp3Metadata,
+                onProgress = onProgress, onDone = onDone, traceId = traceId)
+        } else Thread {
+            val sourceKind = if (localSource) "local" else "online"
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+            try {
+                android.util.Log.i("8DExport", "task=$traceId event=source.start kind=$sourceKind independent=true")
+                val sourceUri = if (localSource) musicStore.readableUri(item) else {
+                    val cacheStarted = SystemClock.elapsedRealtime()
+                    val existing = j5i.spatial8d.provider.ProviderAudioCache.cached(applicationContext, item)
+                    val cached = existing ?: j5i.spatial8d.provider.ProviderAudioCache.cache(applicationContext, item, false)
+                    android.util.Log.i("8DExport", "task=$traceId event=source.cache result=${if (existing == null) "fetched" else "hit"} " +
+                        "elapsedMs=${SystemClock.elapsedRealtime() - cacheStarted} bytes=${cached.size}")
+                    Uri.parse(cached.uri)
+                }
+                var nextProgressLog = 10
+                val decodeStarted = SystemClock.elapsedRealtime()
+                android.util.Log.i("8DExport", "task=$traceId event=decode.start kind=$sourceKind")
+                val source = j5i.spatial8d.audio.AudioDecoder(applicationContext).decode(sourceUri, onProgress = { percent ->
+                    if (percent >= nextProgressLog) {
+                        android.util.Log.i("8DExport", "task=$traceId event=decode.progress percent=$percent " +
+                            "elapsedMs=${SystemClock.elapsedRealtime() - decodeStarted}")
+                        nextProgressLog = (percent / 10 + 1) * 10
+                    }
+                    onProgress(percent * 40 / 100)
+                }, maxPcmBytes = Int.MAX_VALUE.toLong())
+                android.util.Log.i("8DExport", "task=$traceId event=decode.done elapsedMs=${SystemClock.elapsedRealtime() - decodeStarted} " +
+                    "frames=${source.frames} sampleRate=${source.sampleRate} channels=${source.channels}")
+                if (currentItem?.uri != item.uri) {
+                    source.close()
+                    stream.close()
+                    main.post { onDone(false, t("audio.export.changed")) }
+                } else playback.player.export(stream, mp3 = mp3, mp3Path = mp3Path, mp3Metadata = mp3Metadata,
+                    onProgress = onProgress, onDone = onDone, sourceOverride = source, traceId = traceId)
+            } catch (exception: Exception) {
+                runCatching { stream.close() }
+                android.util.Log.e("8DExport", "task=$traceId event=source.failed kind=$sourceKind " +
+                    "elapsedMs=${SystemClock.elapsedRealtime() - sourceStarted} error=${exception.javaClass.simpleName}")
+                main.post { onDone(false, "${t("export.failed")}: ${errorDetail(exception)}") }
+            }
+        }.start()
+    }
 }
 
 internal fun MainActivity.updateExportProgress(message: String) {
     playbackStatus = message
     exportProgressText?.text = message
-    refreshPlayback()
 }
 
 internal fun MainActivity.showExportProgress() {
@@ -44,9 +102,17 @@ internal fun MainActivity.showExportProgress() {
     dialog.show()
 }
 
+internal fun MainActivity.showExportResult(success: Boolean, message: String) {
+    ThemeUi.showSheet(this, palette, t(if (success) "export.complete" else "export.failed"),
+        subtitle = message, cancelLabel = t("close")) {}.show()
+}
+
 internal fun MainActivity.exportMp4(uri: Uri?, landscape: Boolean, resolution: Int, startSeconds: Double, durationSeconds: Double, gif: Boolean = false, preview: Boolean = false, smoothGifLoop: Boolean = false, previewTailSeconds: Int = 0, onComplete: () -> Unit = {}) {
     if (exporting) { showExportProgress(); return }
-    val player = service?.player ?: return
+    val player = service?.player ?: run { showExportResult(false, t("export.load_first")); return }
+    val traceId = java.util.UUID.randomUUID().toString().take(8)
+    val taskStarted = SystemClock.elapsedRealtime()
+    android.util.Log.i("8DExport", "task=$traceId event=begin format=${if (gif) "gif" else "video"}")
     val state = visualizerView.exportState().let { state ->
         val tracks = service?.dualTracks
         if (player.isDual) state.copy(dualLyrics = dualLyricsSnapshot(), dualSwap = player.snapshotDualSwap(),
@@ -72,20 +138,21 @@ internal fun MainActivity.exportMp4(uri: Uri?, landscape: Boolean, resolution: I
             main.postDelayed(this, 1000)
         }
     }
+    showExportProgress()
     displayProgress()
     main.postDelayed(heartbeat, 1000)
-    showExportProgress()
-    exportCurrentAudio(wav.outputStream(), onProgress = { value -> main.post {
+    exportCurrentAudio(wav.outputStream(), traceId = traceId, onProgress = { value -> main.post {
         if (exporting) {
-            phase = t(if (value == 10) "export.preprocess" else "export.render")
+            phase = t(if (value < 60) "export.preprocess" else "export.render")
             displayProgress()
         }
     } }, onDone = { ok, message ->
         if (!ok) {
             wav.delete(); video.delete(); if (uri != null) discardPending(uri)
             exportProgressDialog?.dismiss()
-            exporting = false; main.removeCallbacks(heartbeat); playbackStatus = message; refreshPlayback(); toast(message)
+            exporting = false; main.removeCallbacks(heartbeat); playbackStatus = message; refreshPlayback(); showExportResult(false, message)
         } else Thread {
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
             var error: String? = null
             try {
                 var previousProgress = -1
@@ -100,15 +167,19 @@ internal fun MainActivity.exportMp4(uri: Uri?, landscape: Boolean, resolution: I
                         }
                     }
                 }
-                if (gif) GifExport.render(applicationContext, wav, video, state, lyrics, landscape, startSeconds,
+                    val renderStarted = SystemClock.elapsedRealtime()
+                    android.util.Log.i("8DExport", "task=$traceId event=video_render.start format=${if (gif) "gif" else "mp4"}")
+                    if (gif) GifExport.render(applicationContext, wav, video, state, lyrics, landscape, startSeconds,
                     if (durationSeconds == 0.0) 5.0 else durationSeconds, speed, reversed, smoothGifLoop, report)
                 else VideoExport.render(applicationContext, wav, video,
                     if (preview && previewTailSeconds == 0) state.copy(creative = state.creative.copy(outroText = "")) else state,
                     lyrics, landscape, resolution, speed, reversed, startSeconds, durationSeconds, previewTailSeconds, report)
+                    android.util.Log.i("8DExport", "task=$traceId event=video_render.done elapsedMs=${SystemClock.elapsedRealtime() - renderStarted} bytes=${video.length()}")
                 if (!preview) {
                     main.post { if (exporting) { phase = t("export.saving"); displayProgress() } }
                     val stream = contentResolver.openOutputStream(uri ?: error(t("export.no_destination"))) ?: error(t("mv.export.create_failed"))
                     stream.use { output -> video.inputStream().use { it.copyTo(output) } }
+                      android.util.Log.i("8DExport", "task=$traceId event=video_save.done bytes=${video.length()}")
                 }
             } catch (exception: Exception) {
                 android.util.Log.e("8DExport", "video export failed", exception)
@@ -122,11 +193,12 @@ internal fun MainActivity.exportMp4(uri: Uri?, landscape: Boolean, resolution: I
                 } catch (exception: Exception) {
                     if (uri != null) discardPending(uri); video.delete(); playbackStatus = "${t("export.save_failed").format("MP4")}: ${errorDetail(exception)}"
                 }
-                exporting = false; main.removeCallbacks(heartbeat); exportProgressDialog?.dismiss(); refreshPlayback(); toast(playbackStatus)
+                exporting = false; main.removeCallbacks(heartbeat); exportProgressDialog?.dismiss(); refreshPlayback()
+                android.util.Log.i("8DExport", "task=$traceId event=${if (saved) "complete" else "failed"} totalMs=${SystemClock.elapsedRealtime() - taskStarted}")
                 if (saved) {
                     if (preview) showVideoPreview(video)
                     else if (uri != null) showExportedVideoActions(uri, if (gif) "image/gif" else "video/mp4")
-                }
+                } else showExportResult(false, playbackStatus)
             }
         }.start()
     })
@@ -158,21 +230,25 @@ internal fun MainActivity.showVideoPreview(file: File) {
 }
 
 internal fun MainActivity.exportPublicVideo(name: String, landscape: Boolean, resolution: Int, startSeconds: Double, durationSeconds: Double, gif: Boolean = false, smoothGifLoop: Boolean = false) {
+    if (exporting) { showExportProgress(); return }
     if (android.os.Build.VERSION.SDK_INT < 29) {
         exportVideoLandscape = landscape; exportVideoResolution = resolution
         exportVideoStart = startSeconds; exportVideoDuration = durationSeconds
         exportVideoSmoothGifLoop = smoothGifLoop
-        if (gif) saveGif.launch("$name-8D.gif") else saveMp4.launch("$name-8D.mp4")
+        if (gif) saveGif.launch("$name.gif") else saveMp4.launch("$name.mp4")
         return
     }
     val values = ContentValues().apply {
-        put(MediaStore.Video.Media.DISPLAY_NAME, "$name-8D.${if (gif) "gif" else "mp4"}")
+        put(MediaStore.Video.Media.DISPLAY_NAME, "$name.${if (gif) "gif" else "mp4"}")
         put(MediaStore.Video.Media.MIME_TYPE, if (gif) "image/gif" else "video/mp4")
         put(MediaStore.Video.Media.RELATIVE_PATH, if (gif) "Pictures/8D" else "Movies/8D")
         put(MediaStore.Video.Media.IS_PENDING, 1)
     }
     val collection = if (gif) MediaStore.Images.Media.EXTERNAL_CONTENT_URI else MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-    val uri = contentResolver.insert(collection, values) ?: return
+    val uri = contentResolver.insert(collection, values) ?: run {
+        showExportResult(false, t("mv.export.create_failed"))
+        return
+    }
         exportMp4(uri, landscape, resolution, startSeconds, durationSeconds, gif, smoothGifLoop = smoothGifLoop) {
         values.clear(); values.put(MediaStore.Video.Media.IS_PENDING, 0)
         contentResolver.update(uri, values, null, null)
@@ -199,40 +275,80 @@ internal fun MainActivity.showExportedVideoActions(uri: Uri, mime: String) {
 }
 
 internal fun MainActivity.exportWav(uri: Uri, onComplete: () -> Unit = {}) {
-        if (exporting) { toast(t("mv.export.busy")); return }
-        val player = service?.player ?: return
+        if (exporting) { showExportProgress(); return }
+        val player = service?.player ?: run { showExportResult(false, t("export.load_first")); return }
         exporting = true
+        exportStartedAt = SystemClock.elapsedRealtime()
+        var phase = t("export.format.progress").format("WAV")
+        fun displayProgress() {
+            val elapsed = (SystemClock.elapsedRealtime() - exportStartedAt) / 1000
+            updateExportProgress(t("export.elapsed").format(phase, elapsed))
+        }
+        val heartbeat = object : Runnable {
+            override fun run() {
+                if (!exporting) return
+                displayProgress()
+                main.postDelayed(this, 1000)
+            }
+        }
         val stream = contentResolver.openOutputStream(uri) ?: run {
             exporting = false
-            toast(t("mv.export.create_failed"))
+            showExportResult(false, t("mv.export.create_failed"))
             return
         }
-        playbackStatus = t("export.format.progress").format("WAV")
+        showExportProgress()
+        displayProgress()
+        main.postDelayed(heartbeat, 1000)
         var published = false
-        exportCurrentAudio(stream, mp3 = false,
-            onProgress = { percent -> main.post { playbackStatus = t("export.percent").format(percent); refreshPlayback() } },
+        val traceId = java.util.UUID.randomUUID().toString().take(8)
+        android.util.Log.i("8DExport", "task=$traceId event=begin format=wav")
+        exportCurrentAudio(stream, mp3 = false, traceId = traceId,
+            onProgress = { percent -> main.post { phase = t("export.percent").format(percent); displayProgress() } },
             onDone = { ok, message ->
-                exporting = false
-                if (ok) { onComplete(); published = true }
+                var success = ok
+                var result = message
+                if (success) try { onComplete(); published = true } catch (exception: Exception) {
+                    success = false
+                    result = "${t("export.save_failed").format("WAV")}: ${errorDetail(exception)}"
+                }
                 if (!published) discardPending(uri)
-                playbackStatus = message; refreshPlayback(); toast(message)
+                exporting = false; main.removeCallbacks(heartbeat); exportProgressDialog?.dismiss()
+                android.util.Log.i("8DExport", "task=$traceId event=${if (success) "complete" else "failed"} totalMs=${SystemClock.elapsedRealtime() - exportStartedAt}")
+                playbackStatus = result; refreshPlayback(); showExportResult(success, result)
             })
     }
 
 internal fun MainActivity.exportMp3(uri: Uri, onComplete: () -> Unit = {}) {
-        if (exporting) { toast(t("mv.export.busy")); return }
-        val player = service?.player ?: return
+        if (exporting) { showExportProgress(); return }
+        val player = service?.player ?: run { showExportResult(false, t("export.load_first")); return }
         exporting = true
+        exportStartedAt = SystemClock.elapsedRealtime()
+        var phase = t("export.format.progress").format("MP3")
+        fun displayProgress() {
+            val elapsed = (SystemClock.elapsedRealtime() - exportStartedAt) / 1000
+            updateExportProgress(t("export.elapsed").format(phase, elapsed))
+        }
+        val heartbeat = object : Runnable {
+            override fun run() {
+                if (!exporting) return
+                displayProgress()
+                main.postDelayed(this, 1000)
+            }
+        }
         val mp3 = java.io.File(cacheDir, "8d-export.mp3")
-        playbackStatus = t("export.format.progress").format("MP3")
         val stream = contentResolver.openOutputStream(uri) ?: run {
             exporting = false
-            toast(t("mv.export.create_failed"))
+            showExportResult(false, t("mv.export.create_failed"))
             return
         }
+        showExportProgress()
+        displayProgress()
+        main.postDelayed(heartbeat, 1000)
         val metadataItem = currentItem
         val metadataLyrics = currentLyrics
-        exportCurrentAudio(stream, mp3 = true, mp3Path = mp3.absolutePath, mp3Metadata = { path ->
+        val traceId = java.util.UUID.randomUUID().toString().take(8)
+        android.util.Log.i("8DExport", "task=$traceId event=begin format=mp3")
+        exportCurrentAudio(stream, mp3 = true, mp3Path = mp3.absolutePath, traceId = traceId, mp3Metadata = { path ->
             metadataItem?.let { item ->
                 val text = metadataLyrics?.let { result ->
                     if (result.lines.isNotEmpty()) result.lines.joinToString("\n") { line ->
@@ -243,18 +359,20 @@ internal fun MainActivity.exportMp3(uri: Uri, onComplete: () -> Unit = {}) {
                 musicStore.writeMp3Metadata(path, item.name, item.artist, item.album, coverBytesForExport(item), text)
             }
         },
-            onProgress = { percent -> main.post { playbackStatus = t("export.percent").format(percent); refreshPlayback() } },
+            onProgress = { percent -> main.post { phase = t("export.percent").format(percent); displayProgress() } },
             onDone = { ok, message ->
                 mp3.delete()
+                var success = ok
+                var result = message
                 if (ok) {
                     try {
-                        playbackStatus = message
                         onComplete()
                     } catch (e: Exception) {
-                        playbackStatus = "${t("export.save_failed").format("MP3")}: ${errorDetail(e)}"
+                        success = false
+                        result = "${t("export.save_failed").format("MP3")}: ${errorDetail(e)}"
                         discardPending(uri)
                     }
-                } else { playbackStatus = message; discardPending(uri) }
+                } else discardPending(uri)
                 exporting = false
                 metadataItem?.takeIf { ok && it.artist.isNotBlank() }?.let { item ->
                     runCatching {
@@ -264,21 +382,25 @@ internal fun MainActivity.exportMp3(uri: Uri, onComplete: () -> Unit = {}) {
                         }, null, null)
                     }
                 }
-                refreshPlayback()
-                toast(playbackStatus)
+                main.removeCallbacks(heartbeat); exportProgressDialog?.dismiss()
+                android.util.Log.i("8DExport", "task=$traceId event=${if (success) "complete" else "failed"} totalMs=${SystemClock.elapsedRealtime() - exportStartedAt}")
+                playbackStatus = result; refreshPlayback(); showExportResult(success, result)
             })
     }
 
 internal fun MainActivity.exportPublic(name: String, mp3: Boolean) {
         if (exporting) { toast(t("mv.export.busy")); return }
         val values = ContentValues().apply {
-            put(MediaStore.Audio.Media.DISPLAY_NAME, "$name-8D.${if (mp3) "mp3" else "wav"}")
+            put(MediaStore.Audio.Media.DISPLAY_NAME, "$name.${if (mp3) "mp3" else "wav"}")
             put(MediaStore.Audio.Media.MIME_TYPE, if (mp3) "audio/mpeg" else "audio/wav")
             put(MediaStore.Audio.Media.RELATIVE_PATH, "Music/8D")
             put(MediaStore.Audio.Media.IS_PENDING, 1)
         }
         // 应用向公共 Music/8D 写自己创建的条目，不需要全盘存储权限。
-        val uri = contentResolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values) ?: return
+        val uri = contentResolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values) ?: run {
+            showExportResult(false, t("mv.export.create_failed"))
+            return
+        }
         val done = {
             values.clear(); values.put(MediaStore.Audio.Media.IS_PENDING, 0)
             contentResolver.update(uri, values, null, null)

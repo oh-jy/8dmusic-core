@@ -217,6 +217,7 @@ class SpatialPlayer(context: Context) {
     val isPrepared get() = prepared
     val isPlaying get() = prepared && !paused
     val isDecodeDone get() = decoded?.decodeDone == true && (dualRight?.decodeDone != false) && (stemRight?.decodeDone != false)
+    val hasCompleteExportPcm get() = decoded?.let { it.decodeDone && it.retainedStartFrame() == 0 } == true
     val position: Double
         get() {
             if (!paused && trackStarted) {
@@ -857,12 +858,16 @@ class SpatialPlayer(context: Context) {
 
     fun export(stream: OutputStream, mp3: Boolean = false, wavPath: String? = null,
         mp3Path: String? = null, mp3Metadata: ((String) -> Unit)? = null,
-        onProgress: (Int) -> Unit, onDone: (Boolean, String) -> Unit) {
-        val source = decoded
-        if (source == null) { stream.close(); onDone(false, t("audio.export.no_audio")); return }
+        onProgress: (Int) -> Unit, onDone: (Boolean, String) -> Unit, sourceOverride: PcmBuffer? = null,
+        traceId: String = java.util.UUID.randomUUID().toString().take(8)) {
+        val source = sourceOverride ?: decoded
+        if (source == null) {
+            Log.e("8DExport", "task=$traceId event=source.failed reason=no_pcm")
+            stream.close(); onDone(false, t("audio.export.no_audio")); return
+        }
         val right = dualRight
-        if (right != null) {
-            exportDual(source, right, stream, mp3, mp3Path, mp3Metadata, onProgress, onDone)
+        if (right != null && sourceOverride == null) {
+            exportDual(source, right, stream, mp3, mp3Path, mp3Metadata, onProgress, onDone, traceId)
             return
         }
         // 立即回报失败并关闭 SAF 输出流，避免界面只留下一个空文档。
@@ -876,15 +881,18 @@ class SpatialPlayer(context: Context) {
         val rev = reverse
         val sr = sampleRate
         Thread {
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+            val taskStarted = SystemClock.elapsedRealtime()
+            var stage = "wait_pcm"
             var temp: File? = null
             try {
-                val decodeStarted = System.currentTimeMillis()
+                val decodeStarted = SystemClock.elapsedRealtime()
                 while (!source.decodeDone) {
-                    if (decoded !== source) {
+                    if (sourceOverride == null && decoded !== source) {
                         fail(t("audio.export.changed"))
                         return@Thread
                     }
-                    if (System.currentTimeMillis() - decodeStarted > 10 * 60_000L) {
+                    if (SystemClock.elapsedRealtime() - decodeStarted > 10 * 60_000L) {
                         fail(t("audio.export.timeout"))
                         return@Thread
                     }
@@ -895,21 +903,31 @@ class SpatialPlayer(context: Context) {
                     fail(t("audio.export.incomplete"))
                     return@Thread
                 }
-                onProgress(10)
+                Log.i("8DExport", "task=$traceId event=pcm.ready waitMs=${SystemClock.elapsedRealtime() - decodeStarted} " +
+                    "frames=${source.frames} sampleRate=${source.sampleRate} channels=${source.channels} independent=${sourceOverride != null}")
+                onProgress(45)
+                stage = "pcm_copy"
+                val copyStarted = SystemClock.elapsedRealtime()
                 var pcm = source.toByteArray()
                 var bpf = source.bytesPerFrame
                 var channels = source.channels
                 var floating = source.floatingPoint
                 var frames = source.frames
-                Log.i("8DExport", "start speed=${tr.speed} semi=${tr.semi} tape=${tr.tape} " +
+                Log.i("8DExport", "task=$traceId event=pcm.copy.done elapsedMs=${SystemClock.elapsedRealtime() - copyStarted} bytes=${pcm.size}")
+                Log.i("8DExport", "task=$traceId event=render.start speed=${tr.speed} semi=${tr.semi} tape=${tr.tape} " +
                     "sourceFrames=$frames sourceBytes=${pcm.size} bpf=$bpf channels=$channels sr=$sr")
                 if (tr.active) {
+                    stage = "audio_transform"
+                    val transformStarted = SystemClock.elapsedRealtime()
                     pcm = NativePreprocess.run(pcm, bpf, channels, floating, frames.toLong(), sr, tr.speed, tr.semi, tr.tape)
                     bpf = 4; channels = 2; floating = false; frames = pcm.size / 4
-                    Log.i("8DExport", "preprocessedFrames=$frames bytes=${pcm.size}")
+                    Log.i("8DExport", "task=$traceId event=transform.done elapsedMs=${SystemClock.elapsedRealtime() - transformStarted} frames=$frames bytes=${pcm.size}")
                 }
-                onProgress(50)
+                onProgress(65)
                 temp = File.createTempFile("8d-render-", ".wav", cacheDir)
+                stage = "spatial_render"
+                val renderStarted = SystemClock.elapsedRealtime()
+                Log.i("8DExport", "task=$traceId event=spatial.start workers=up_to_4 frames=$frames")
                 NativeSpatialExport.render(pcm, bpf, channels, floating, frames.toLong(), sr.toDouble(), rev,
                     p.raw, p.period, p.elev, p.depth, p.phase, p.direction, p.width, p.room,
                     p.rt60, p.wet, tr.denoiseLevel, tr.clarityLevel, p.trajectory, p.sourceDistance, temp.absolutePath)
@@ -917,33 +935,57 @@ class SpatialPlayer(context: Context) {
                 if (!temp.isFile || temp.length() <= 44L || temp.length() < frames * 4L + 44L) {
                     error(t("audio.export.render_incomplete"))
                 }
-                Log.i("8DExport", "renderedFrames=$frames wavBytes=${temp.length()} mp3=$mp3")
+                Log.i("8DExport", "task=$traceId event=spatial.done elapsedMs=${SystemClock.elapsedRealtime() - renderStarted} renderedFrames=$frames wavBytes=${temp.length()}")
+                onProgress(80)
                 if (mp3) {
                     val target = mp3Path ?: error(t("audio.export.mp3_path"))
+                    stage = "mp3_encode"
+                    val encodeStarted = SystemClock.elapsedRealtime()
+                    Log.i("8DExport", "task=$traceId event=mp3.start")
                     com.j5i.spatial8d.Mp3Export.nativeEncode(temp.absolutePath, target)
                     if (!File(target).isFile || File(target).length() <= 1024L) error(t("audio.export.mp3_invalid"))
+                    onProgress(90)
+                    Log.i("8DExport", "task=$traceId event=mp3.encoded elapsedMs=${SystemClock.elapsedRealtime() - encodeStarted} bytes=${File(target).length()}")
+                    stage = "metadata"
+                    val metadataStarted = SystemClock.elapsedRealtime()
                     mp3Metadata?.invoke(target)
+                    onProgress(94)
+                    Log.i("8DExport", "task=$traceId event=metadata.done elapsedMs=${SystemClock.elapsedRealtime() - metadataStarted}")
+                    stage = "save"
+                    val saveStarted = SystemClock.elapsedRealtime()
                     File(target).inputStream().use { it.copyTo(stream) }
-                } else temp.inputStream().use { it.copyTo(stream) }
+                    onProgress(98)
+                    Log.i("8DExport", "task=$traceId event=save.done elapsedMs=${SystemClock.elapsedRealtime() - saveStarted} bytes=${File(target).length()}")
+                } else {
+                    stage = "save"
+                    val saveStarted = SystemClock.elapsedRealtime()
+                    temp.inputStream().use { it.copyTo(stream) }
+                    onProgress(98)
+                    Log.i("8DExport", "task=$traceId event=save.done elapsedMs=${SystemClock.elapsedRealtime() - saveStarted} bytes=${temp.length()}")
+                }
                 stream.use { it.flush() }
+                Log.i("8DExport", "task=$traceId event=complete totalMs=${SystemClock.elapsedRealtime() - taskStarted} format=${if (mp3) "mp3" else "wav"}")
                 main.post { onDone(true, t("export.complete.format").format(if (mp3) "MP3" else "WAV")) }
             } catch (e: Exception) {
                 try { stream.close() } catch (_: Exception) {}
-                Log.e("8DExport", "export failed", e)
+                Log.e("8DExport", "task=$traceId event=failed stage=$stage totalMs=${SystemClock.elapsedRealtime() - taskStarted} error=${e.javaClass.simpleName}", e)
                 main.post { onDone(false, "${t("export.failed")}: ${e.message}") }
-            } finally { temp?.delete() }
+            } finally { temp?.delete(); sourceOverride?.close() }
         }.start()
     }
 
     private fun exportDual(left: PcmBuffer, right: PcmBuffer, stream: OutputStream, mp3: Boolean,
-        mp3Path: String?, mp3Metadata: ((String) -> Unit)?, onProgress: (Int) -> Unit, onDone: (Boolean, String) -> Unit) {
+        mp3Path: String?, mp3Metadata: ((String) -> Unit)?, onProgress: (Int) -> Unit, onDone: (Boolean, String) -> Unit,
+        traceId: String) {
         val rate = sampleRate
         val swap = snapshotDualSwap()
         val swapFader = DualSwapFader(rate, fadeMillis = 40)
         val dualBalancer = DualVolumeBalancer(rate)
         Thread {
+            val taskStarted = SystemClock.elapsedRealtime()
             var temp: File? = null
             try {
+                Log.i("8DExport", "task=$traceId event=dual.start leftFrames=${left.frames} rightFrames=${right.frames}")
                 temp = File.createTempFile("8d-dual-", ".wav", cacheDir)
                 var frame = 0
                 val started = SystemClock.elapsedRealtime()
@@ -978,16 +1020,20 @@ class SpatialPlayer(context: Context) {
                 }
                 if (mp3) {
                     val target = mp3Path ?: error(t("audio.export.mp3_path"))
+                    val encodeStarted = SystemClock.elapsedRealtime()
+                    Log.i("8DExport", "task=$traceId event=dual.mp3.start")
                     com.j5i.spatial8d.Mp3Export.nativeEncode(temp.absolutePath, target)
+                    Log.i("8DExport", "task=$traceId event=dual.mp3.done elapsedMs=${SystemClock.elapsedRealtime() - encodeStarted} bytes=${File(target).length()}")
                     check(File(target).length() > 1024) { t("audio.export.mp3_invalid") }
                     mp3Metadata?.invoke(target)
                     File(target).inputStream().use { it.copyTo(stream) }
                 } else temp.inputStream().use { it.copyTo(stream) }
                 stream.use { it.flush() }
+                Log.i("8DExport", "task=$traceId event=dual.complete totalMs=${SystemClock.elapsedRealtime() - taskStarted} format=${if (mp3) "mp3" else "wav"}")
                 main.post { onDone(true, t("export.complete.format").format(if (mp3) "MP3" else "WAV")) }
             } catch (exception: Exception) {
                 try { stream.close() } catch (_: Exception) {}
-                Log.e("8DExport", "dual export failed", exception)
+                Log.e("8DExport", "task=$traceId event=dual.failed totalMs=${SystemClock.elapsedRealtime() - taskStarted} error=${exception.javaClass.simpleName}", exception)
                 main.post { onDone(false, "${t("export.failed")}: ${exception.message}") }
             } finally { temp?.delete() }
         }.start()
