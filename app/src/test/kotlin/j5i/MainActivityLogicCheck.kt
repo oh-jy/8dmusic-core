@@ -60,7 +60,9 @@ class MainActivityLogicCheck {
         val detach = actions.substringAfter("internal fun MainActivity.detachVisualizer()")
             .substringBefore("internal fun MainActivity.restoreHomeVisualizer()")
         check("visualizerView.parent !== homeVisualHost" in restore)
+        check("if (isPlayerPageVisible()) return" in restore)
         check("installPcmRenderer()" in restore)
+        check("|| !isPlayerPageVisible()) return" in attach)
         check("installPcmRenderer()" in attach)
         check("installPcmRenderer()" in detach)
     }

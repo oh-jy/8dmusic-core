@@ -216,7 +216,7 @@ internal fun MainActivity.attachLyricsView(container: ViewGroup) {
 }
 
 internal fun MainActivity.attachVisualizerView(container: ViewGroup) {
-    if (!isViewReady(this::visualizerView)) return
+    if (!isViewReady(this::visualizerView) || !isPlayerPageVisible()) return
     if (visualizerDialog?.isShowing == true || popupVisualizer === visualizerView) {
         visualizerView.visibility = android.view.View.VISIBLE
         return
@@ -247,7 +247,7 @@ internal fun MainActivity.detachVisualizer() {
 
 internal fun MainActivity.restoreHomeVisualizer() {
     if (!isViewReady(this::visualizerView) || !isViewReady(this::homeVisualHost)) return
-    if (isPlayerPageVisible() || visualizerInPlayer()) return
+    if (isPlayerPageVisible()) return
     if (visualizerView.parent !== homeVisualHost) detachVisualizer()
     if (visualizerView.parent === homeVisualHost) installPcmRenderer()
 }
