@@ -9,6 +9,7 @@ import java.net.URLEncoder
 import java.util.concurrent.ExecutorCompletionService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import j5i.spatial8d.AppExecutors
 
 internal data class CoverCandidate(
     val title: String,
@@ -26,22 +27,24 @@ internal object CoverSearch {
         title: String,
         artist: String,
         canonical: (String) -> String = { it },
+        itunesOnly: Boolean = false,
         log: (() -> String) -> Unit = {}
     ): CoverSearchResult {
         val query = "$title $artist".trim()
-        val sources = linkedMapOf<String, () -> List<CoverCandidate>>(
+        val sources = if (itunesOnly) mapOf<String, () -> List<CoverCandidate>>("iTunes" to { itunes(query) })
+        else linkedMapOf<String, () -> List<CoverCandidate>>(
             "QQ音乐" to { qq(query) },
             "酷狗" to { kugou(query) },
-            "网易云" to { netease(query, title, artist, canonical) },
-            "iTunes" to { itunes(query) }
+            "网易云" to { netease(query, title, artist, canonical) }
         )
-        val executor = Executors.newFixedThreadPool(sources.size)
+        val executor = AppExecutors.io
         val completion = ExecutorCompletionService<Pair<String, Result<List<CoverCandidate>>>>(executor)
         val rows = mutableListOf<CoverCandidate>()
         val statuses = mutableMapOf<String, String>()
+        val futures = mutableListOf<java.util.concurrent.Future<*>>()
         try {
             sources.forEach { (source, fetch) ->
-                completion.submit {
+                futures += completion.submit {
                     log { "search 检索歌曲封面 source=$source title=${title.take(80)} artist=${artist.take(60)}" }
                     source to runCatching(fetch)
                 }
@@ -62,7 +65,7 @@ internal object CoverSearch {
                 }
             }
         } finally {
-            executor.shutdownNow()
+            futures.forEach { it.cancel(true) }
         }
         val ordered = rows.sortedBy { sources.keys.indexOf(it.source) }
         return CoverSearchResult(rankCoverCandidates(title, artist, ordered, canonical),

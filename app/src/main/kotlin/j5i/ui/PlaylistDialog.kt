@@ -787,7 +787,7 @@ class PlaylistDialog(
         lateinit var sheet: Dialog
         val displayName = song.name.replace(Regex("\\.[A-Za-z0-9]{1,8}$"), "")
         sheet = ThemeUi.showSheet(context, p, displayName.take(28),
-            "${AppLanguage.artist(context, song.artist)} · ${AppLanguage.album(context, song.album)}") {
+            "${AppLanguage.artist(context, song.artist)} · ${AppLanguage.album(context, song.album)}", compactPicker = true) {
             fun action(label: String, role: String = ThemeUi.ROLE_CONTROL, run: () -> Unit) =
                 Triple(label, role, { sheet.dismiss(); run() })
             fun section(title: String) {
@@ -796,20 +796,9 @@ class PlaylistDialog(
                 })
             }
             fun grid(actions: List<Triple<String, String, () -> Unit>>) {
-                actions.chunked(2).forEach { chunk ->
-                    addView(ThemeUi.row(context).apply {
-                        chunk.forEachIndexed { index, (label, role, run) ->
-                            addView(ThemeUi.button(context, p, label, role) { run() },
-                                LinearLayout.LayoutParams(0, dp(42), 1f).apply {
-                                    topMargin = dp(5)
-                                    if (index > 0) leftMargin = dp(6)
-                                })
-                        }
-                        if (chunk.size == 1) addView(View(context),
-                            LinearLayout.LayoutParams(0, dp(42), 1f).apply {
-                                topMargin = dp(5); leftMargin = dp(6)
-                            })
-                    })
+                ThemeUi.addPickerGrid(this, actions.size) { index ->
+                    val (label, _, run) = actions[index]
+                    ThemeUi.pickerOption(context, p, label, twoColumns = true, action = run)
                 }
             }
             val online = j5i.spatial8d.provider.ProviderTrackRef.isOnline(song)

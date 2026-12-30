@@ -566,6 +566,7 @@ class SpatialPlayer(context: Context) {
                 // 在最终 8D PCM 写出后 tee 一份，录音与耳机听到的效果完全一致。
                 recorder?.write(output, 0, count * 4)
                 current.consumed += count
+                current.signalSpace()
                 playPos = current.sourceFrame(current.consumed)
                 // 只能回收硬件播放头之前的 PCM；已写入但尚未听到的预滚仍可能用于轨道恢复。
                 if (!reverse) decoded?.releaseBefore(lastHeardFrame())
@@ -663,7 +664,7 @@ class SpatialPlayer(context: Context) {
                         continue
                     }
                     val count = min(CHUNK, end - start)
-                    while (own == generation && cache === current && !current.write(ByteArray(count * 4))) Thread.sleep(8)
+                    if (!current.writeSilenceAwait(count * 4) { own == generation && cache === current }) break
                     if (own != generation || cache !== current) break
                     inputFrames += count
                     val lead = current.produced.get() - current.consumed
@@ -683,7 +684,7 @@ class SpatialPlayer(context: Context) {
                     val leftEnd = if (source.decodeDone) (source.frames.toLong() * sampleRate / source.sampleRate).coerceAtMost(Int.MAX_VALUE.toLong()).toInt() else Int.MAX_VALUE
                     val rightEnd = if (right.decodeDone) (right.frames.toLong() * sampleRate / right.sampleRate).coerceAtMost(Int.MAX_VALUE.toLong()).toInt() else Int.MAX_VALUE
                     dualBalancer.process(rendered, start, count, min(leftEnd, rightEnd))
-                    while (own == generation && cache === current && !current.write(rendered)) Thread.sleep(8)
+                    if (!current.writeAwait(rendered) { own == generation && cache === current }) break
                     if (own != generation || cache !== current) break
                     inputFrames += count
                     val lead = current.produced.get() - current.consumed
@@ -697,7 +698,7 @@ class SpatialPlayer(context: Context) {
                             val rendered = current.render { NativeSpatialPlayer.render(current.native, tail,
                                 4, 2, false, 0, tail.size / 4, false, source.frames.toLong(),
                                 (current.startFrame / current.speed).toLong(), current.produced.get()) }
-                            while (own == generation && cache === current && !current.write(rendered)) Thread.sleep(8)
+                            if (!current.writeAwait(rendered) { own == generation && cache === current }) break
                         }
                         current.finish()
                     } else Thread.sleep(8)
@@ -729,7 +730,7 @@ class SpatialPlayer(context: Context) {
                         4, 2, false, 0, shifted.size / 4, false,
                         source.frames.toLong(), (current.startFrame / current.speed).toLong(), current.produced.get())
                 }
-                while (own == generation && cache === current && !current.write(rendered)) Thread.sleep(8)
+                if (!current.writeAwait(rendered) { own == generation && cache === current }) break
                 val lead = current.produced.get() - current.consumed
                 // 保持约 8 秒预滚；环形缓存写满后由背压暂停渲染。
                 if (lead > sampleRate * PREROLL_SECONDS) Thread.sleep((count * 800L / sampleRate).coerceIn(8, 250))
@@ -1054,12 +1055,15 @@ class SpatialPlayer(context: Context) {
         val produced = AtomicInteger()
         val done = java.util.concurrent.atomic.AtomicBoolean()
         @Volatile var consumed = 0
-        private val bufferLock = Any()
+        private val bufferLock = java.lang.Object()
         fun finish() { done.set(true); closeOutput() }
-        fun closeOutput() = synchronized(bufferLock) {
-            if (!writerActive && released) return
-            releaseNative()
-            writerActive = false
+        fun closeOutput() {
+            synchronized(bufferLock) {
+                if (!writerActive && released) return@synchronized
+                releaseNative()
+                writerActive = false
+                bufferLock.notifyAll()
+            }
         }
         fun writerFinished() = closeOutput()
         @Synchronized fun discardWhenIdle() = synchronized(bufferLock) {
@@ -1080,6 +1084,43 @@ class SpatialPlayer(context: Context) {
             produced.addAndGet(bytes.size / 4)
             true
         }
+        fun writeAwait(bytes: ByteArray, active: () -> Boolean): Boolean = synchronized(bufferLock) {
+            while (active()) {
+                val data = buffer ?: return false
+                if ((produced.get() - consumed) * 4L + bytes.size <= data.size) {
+                    var offset = 0
+                    while (offset < bytes.size) {
+                        val count = min(bytes.size - offset, data.size - writePosition)
+                        bytes.copyInto(data, writePosition, offset, offset + count)
+                        writePosition = (writePosition + count) % data.size
+                        offset += count
+                    }
+                    produced.addAndGet(bytes.size / 4)
+                    return true
+                }
+                try { bufferLock.wait(32L) } catch (_: InterruptedException) { return false }
+            }
+            false
+        }
+        fun writeSilenceAwait(bytes: Int, active: () -> Boolean): Boolean = synchronized(bufferLock) {
+            while (active()) {
+                val data = buffer ?: return false
+                if ((produced.get() - consumed) * 4L + bytes <= data.size) {
+                    var remaining = bytes
+                    while (remaining > 0) {
+                        val count = min(remaining, data.size - writePosition)
+                        data.fill(0, writePosition, writePosition + count)
+                        writePosition = (writePosition + count) % data.size
+                        remaining -= count
+                    }
+                    produced.addAndGet(bytes / 4)
+                    return true
+                }
+                try { bufferLock.wait(32L) } catch (_: InterruptedException) { return false }
+            }
+            false
+        }
+        fun signalSpace() { synchronized(bufferLock) { bufferLock.notifyAll() } }
         fun read(dst: ByteArray, bytes: Int): Boolean = synchronized(bufferLock) {
             val data = buffer ?: return false
             if (bytes < 0 || bytes > dst.size || bytes > data.size || (produced.get() - consumed) * 4L < bytes) return false

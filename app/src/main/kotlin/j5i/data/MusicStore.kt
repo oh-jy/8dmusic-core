@@ -20,6 +20,7 @@ internal fun isAutoScannedMusic(duration: Long, folder: String): Boolean {
 /** 本机歌曲索引、手动添加歌曲、队列视图与播放列表的持久化入口。 */
 class MusicStore(private val context: Context) {
     private val preferences = context.getSharedPreferences("spatial8d", Context.MODE_PRIVATE)
+    @Volatile private var cachedSnapshot: List<MusicItem>? = null
     init {
         splitOnlineReferences()
     }
@@ -275,14 +276,16 @@ class MusicStore(private val context: Context) {
     }
 
     fun cached(): List<MusicItem> {
+        cachedSnapshot?.let { return it }
         val manuallyAdded = loadAdded().map { it.uri }.toSet()
         return jsonSongs(preferences.getString("songs", "[]")).filter {
             !isBiliAudio(it) && (it.uri in manuallyAdded || !it.uri.startsWith("content://media/") ||
                 isAutoScannedMusic(it.duration, it.folder))
-        }
+        }.also { cachedSnapshot = it }
     }
 
     fun saveLibrary(songs: List<MusicItem>) {
+        cachedSnapshot = null
         save("songs", JSONArray().apply { songs.forEach { put(songJson(it)) } }.toString())
     }
 
@@ -546,6 +549,7 @@ class MusicStore(private val context: Context) {
     }
 
     private fun saveAdded(items: List<MusicItem>) {
+        cachedSnapshot = null
         val array = JSONArray()
         items.forEach { array.put(songJson(it)) }
         preferences.edit().putString("added", array.toString()).apply()

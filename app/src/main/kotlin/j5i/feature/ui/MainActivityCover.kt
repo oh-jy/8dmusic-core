@@ -37,6 +37,21 @@ internal fun MainActivity.coverBytesForExport(item: MusicItem): ByteArray? {
     }.getOrNull()
 }
 
+private fun decodeCover(bytes: ByteArray, targetPx: Int): Bitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    var sample = 1
+    val target = targetPx.coerceAtLeast(64)
+    while (bounds.outWidth / sample > target * 2 || bounds.outHeight / sample > target * 2) sample *= 2
+    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply {
+        inSampleSize = sample
+        inPreferredConfig = Bitmap.Config.ARGB_8888
+    })
+}
+
+private fun MainActivity.coverTargetPx(): Int = maxOf(disc.width, disc.height, ThemeUi.dp(this, 192f))
+
 internal fun MainActivity.refreshCover() {
     if (!isViewReady(this::disc)) return
     if (isLive) {
@@ -51,7 +66,7 @@ internal fun MainActivity.refreshCover() {
         ensureRadioArt(station) { path ->
             main.post {
                 if (isDestroyed || !isLive || currentStationId != stationId) return@post
-                val bitmap = path?.let { BitmapFactory.decodeFile(it) }
+                val bitmap = path?.let { decodeCover(File(it).readBytes(), coverTargetPx()) }
                 if (bitmap != null) {
                     coverHasImage = true
                     disc.setImageBitmap(bitmap.toCircularCover())
@@ -71,7 +86,7 @@ internal fun MainActivity.refreshCover() {
     val generation = ++coverGeneration
     if (item == null) return
     Thread {
-        val bitmap = coverBytesForExport(item)?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+        val bitmap = coverBytesForExport(item)?.let { decodeCover(it, coverTargetPx()) }
         main.post {
             if (generation != coverGeneration || currentItem?.uri != item.uri || isDestroyed) return@post
             if (bitmap != null) {
@@ -96,6 +111,7 @@ private fun Bitmap.toCircularCover(): Bitmap {
         shader = android.graphics.BitmapShader(square, android.graphics.Shader.TileMode.CLAMP, android.graphics.Shader.TileMode.CLAMP)
     }
     canvas.drawCircle(edge / 2f, edge / 2f, edge / 2f, paint)
+    if (square !== this && !square.isRecycled) square.recycle()
     return result
 }
 
@@ -111,7 +127,7 @@ internal fun MainActivity.showCoverActions() {
     var previews: java.util.concurrent.ExecutorService? = null
     fun isActive() = !isDestroyed && !isFinishing && dialog.isShowing &&
         coverGeneration == sheetGeneration && currentItem?.uri == item.uri && !isLive
-    fun search() {
+    fun search(itunesOnly: Boolean = false) {
         if (!isActive()) return
         val title = titleInput.text.toString().trim()
         val artist = artistInput.text.toString().trim()
@@ -121,7 +137,7 @@ internal fun MainActivity.showCoverActions() {
         results.removeAllViews()
         status.text = t("cover.searching")
         Thread {
-            val result = runCatching { searchMatchingCovers(title, artist) }
+            val result = runCatching { searchMatchingCovers(title, artist, itunesOnly) }
             main.post {
                 if (!isActive() || generation != searchGeneration) return@post
                 result.onSuccess { found ->
@@ -147,6 +163,9 @@ internal fun MainActivity.showCoverActions() {
         addView(artistInput)
         addView(ThemeUi.button(this@showCoverActions, palette, t("cover.search"), ThemeUi.ROLE_ACCENT) {
             search()
+        })
+        addView(ThemeUi.button(this@showCoverActions, palette, t("cover.search_itunes")) {
+            search(itunesOnly = true)
         })
         if (coverHasImage) addView(ThemeUi.button(this@showCoverActions, palette, t("cover.restore_auto")) {
             if (!isActive()) return@button
@@ -211,12 +230,12 @@ internal fun MainActivity.artistNameForImage(item: MusicItem?): String {
     return cleanArtistName(ArtistImageStore(this).assignedArtist(item.uri)).orEmpty()
 }
 
-private fun searchMatchingCovers(title: String, artist: String): CoverSearchResult {
+private fun searchMatchingCovers(title: String, artist: String, itunesOnly: Boolean = false): CoverSearchResult {
     val converters = object : ThreadLocal<android.icu.text.Transliterator?>() {
         override fun initialValue() = if (android.os.Build.VERSION.SDK_INT >= 29)
             android.icu.text.Transliterator.getInstance("Traditional-Simplified") else null
     }
-    return CoverSearch.search(title, artist, { converters.get()?.transliterate(it) ?: it }) { message ->
+    return CoverSearch.search(title, artist, { converters.get()?.transliterate(it) ?: it }, itunesOnly) { message ->
         if (android.util.Log.isLoggable("8DCover", android.util.Log.INFO)) android.util.Log.i("8DCover", message())
     }
 }
@@ -288,7 +307,7 @@ private fun MainActivity.showCoverCandidates(item: MusicItem, ordered: List<Cove
                     if (Thread.currentThread().isInterrupted || isDestroyed) return@execute
                     val bitmap = runCatching {
                         val bytes = CoverSearch.imageBytes(url)
-                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                        decodeCover(bytes, ThemeUi.dp(this@showCoverCandidates, 104f))
                     }.getOrNull()
                     if (bitmap != null) main.post {
                         if (isActive() && image.isAttachedToWindow) image.setImageBitmap(bitmap)

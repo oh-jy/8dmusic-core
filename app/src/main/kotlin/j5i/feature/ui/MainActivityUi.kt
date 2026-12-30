@@ -603,7 +603,7 @@ internal fun MainActivity.refreshPlayback() {
         playerBar.findViewWithTag<TextView>("miniArtist")?.let { artist ->
             artist.visibility = View.GONE
         }
-        val statusLine = if (isLive) "● LIVE · ${asrTranscript.takeIf { it.isNotBlank() } ?: "${t("ui.radio.processing")} · $effectiveStatus"}"
+        val statusLine = if (isLive) "● LIVE · ${latestAsrText ?: "${t("ui.radio.processing")} · $effectiveStatus"}"
             else if (isRadioReplay) effectiveStatus
             else if (dual != null) {
                 val leftDuration = player?.dualLeftDuration?.takeIf { it > 0 } ?: dual.first.duration / 1000.0
@@ -709,6 +709,65 @@ internal fun MainActivity.refreshPlayback() {
         updateDriving()
         equalizer.sync(service?.player, service?.radio)
     }
+
+internal fun MainActivity.refreshPlaybackProgress() {
+    val player = service?.player
+    val radio = service?.radio
+    val playing = if (isLive) radio?.isPlaying == true else player?.isPlaying == true
+    visualization.playing = playing
+    curve.playing = playing
+    val position = if (isLive) 0.0 else service?.playbackPosition ?: 0.0
+    val duration = if (isLive) 0.0 else service?.playbackDuration ?: 0.0
+    val positionMs = (position * 1000.0).toLong()
+    if (isViewReady(this@refreshPlaybackProgress::seek)) {
+        ThemeUi.setPlaybackSeekBarPlaying(seek, playing && !isLive && pageActive)
+    }
+    if (!seeking && isViewReady(this@refreshPlaybackProgress::seek)) {
+        seek.progress = if (duration > 0.0) (position / duration * 1000.0).toInt() else 0
+    }
+    if (isViewReady(this@refreshPlaybackProgress::currentTime)) {
+        val text = if (seeking) currentTime.text?.toString() ?: time(position) else time(position)
+        if (currentTime.text?.toString() != text) currentTime.text = text
+    }
+    if (isViewReady(this@refreshPlaybackProgress::durationTime)) {
+        val text = time(duration)
+        if (durationTime.text?.toString() != text) durationTime.text = text
+    }
+    if (isViewReady(this@refreshPlaybackProgress::durationHint)) {
+        val text = if (duration > 0.0) time(duration / transform.speed) else "--:--"
+        if (durationHint.text?.toString() != text) durationHint.text = text
+    }
+    service?.updateMedia(currentItem?.name ?: t("app.name"),
+        if (isLive) t("ui.radio.media") else currentItem?.artist?.let { AppLanguage.artist(this, it) } ?: playbackStatus,
+        playing, position, duration)
+    if (playing) disc.rotation = (SystemClock.uptimeMillis() / 83f) % 360f
+    if (isViewReady(this@refreshPlaybackProgress::lyricsView)) lyricsView.setPosition(positionMs)
+    if (isViewReady(this@refreshPlaybackProgress::visualizerView)) visualizerView.setPosition(positionMs)
+    popupVisualizer?.setPosition(positionMs)
+    maybeAutoRecognizeStaff(positionMs)
+    refreshMiniPlayerLyricProgress(positionMs, playing)
+    playerPage?.refreshProgress()
+}
+
+private fun MainActivity.refreshMiniPlayerLyricProgress(positionMs: Long, playing: Boolean) {
+    val statusView = playerBar.findViewWithTag<TextView>("playerStatus") ?: return
+    val visualLyrics = (isViewReady(this@refreshMiniPlayerLyricProgress::visualizerView) && visualizerView.showsLyrics) ||
+        visualizerInPlayer() || popupVisualizer?.showsLyrics == true
+    val currentLine = if (!isLive && !isRadioReplay && !visualLyrics && service?.dualTracks == null) {
+        currentLyrics?.lines?.let { lines ->
+            val index = lines.indexOfLast { it.timeMs <= positionMs }
+            lines.getOrNull(index)?.text?.takeIf { it.isNotBlank() }
+        }
+    } else null
+    val effectiveStatus = when {
+        playing -> t("status.playing")
+        playbackStatus == t("status.preparing") && service?.player?.isPrepared == true -> t("status.ready")
+        else -> playbackStatus
+    }
+    val finalText = if (isLive) "● LIVE · " + (latestAsrText ?: effectiveStatus)
+        else currentLine ?: effectiveStatus
+    if (statusView.text?.toString() != finalText) statusView.text = finalText
+}
 
 internal fun MainActivity.applyPreset() {
         service?.player?.preset = preset
@@ -1017,53 +1076,12 @@ internal fun MainActivity.pickOption(title: String, names: List<String>, selecte
                     }
                 })
             }
-            fun option(index: Int) = ThemeUi.text(this@pickOption, names[index],
-                if (twoColumns) 11f else 13f, palette,
-                    bold = index == selected, role = if (index == selected) ThemeUi.ROLE_ACCENT else ThemeUi.ROLE_TEXT).apply {
-                    val preview = optionPalette(index)
-                    if (preview != null) setTextColor(if (index == selected) preview.accent else preview.text)
-                    gravity = Gravity.CENTER_VERTICAL
-                    ThemeUi.hideOverflow(this)
-                    if (columnLabels.isNotEmpty()) {
-                        maxLines = 1
-                        ellipsize = android.text.TextUtils.TruncateAt.END
-                    }
-                    isSelected = index == selected
-                    setPadding(ThemeUi.dp(this@pickOption, 10f), 0, ThemeUi.dp(this@pickOption, 10f), 0)
-                    optionIcons(index)?.let { icon ->
-                        val drawable = androidx.core.content.ContextCompat.getDrawable(this@pickOption, icon)
-                        drawable?.setTint(preview?.accent ?: palette.accent)
-                        val iconSize = ThemeUi.dp(this@pickOption, if (twoColumns) 13f else 15f)
-                        drawable?.setBounds(0, 0, iconSize, iconSize)
-                        setCompoundDrawablesRelative(drawable, null, null, null)
-                        compoundDrawablePadding = ThemeUi.dp(this@pickOption, 6f)
-                    }
-                    val optionColors = preview ?: palette
-                    val optionSurface = if (index == selected) optionColors.surfaceAlt else optionColors.surface
-                    background = if (preview != null) {
-                        ThemeUi.surfaceDrawable(this@pickOption, preview, 8f, color = optionSurface,
-                            selected = index == selected)
-                    } else ThemeUi.bgDrawable(this@pickOption, optionSurface, 8f, optionColors)
-                    setOnClickListener { dialog.dismiss(); action(index) }
-                }
+            fun option(index: Int) = ThemeUi.pickerOption(this@pickOption, palette, names[index], twoColumns,
+                selected = index == selected, preview = optionPalette(index), icon = optionIcons(index)) {
+                dialog.dismiss(); action(index)
+            }
             if (twoColumns) {
-                names.indices.chunked(2).forEach { rowIndices ->
-                    addView(ThemeUi.row(this@pickOption).apply {
-                        rowIndices.forEach { index ->
-                            addView(option(index), LinearLayout.LayoutParams(0,
-                                ThemeUi.controlHeight(this@pickOption, if (columnLabels.isEmpty()) 38f else 36f), 1f).apply {
-                                if (index % 2 == 0) rightMargin = ThemeUi.dp(this@pickOption, 4f)
-                                topMargin = ThemeUi.dp(this@pickOption, 2f)
-                                bottomMargin = ThemeUi.dp(this@pickOption, if (columnLabels.isEmpty()) 4f else 2f)
-                            })
-                        }
-                        // 奇数个选项时保留右侧空白，不让最后一项拉伸成整行。
-                        if (rowIndices.size == 1) addView(View(this@pickOption),
-                            LinearLayout.LayoutParams(0, 1, 1f).apply {
-                                leftMargin = ThemeUi.dp(this@pickOption, 4f)
-                            })
-                    })
-                }
+                ThemeUi.addPickerGrid(this, names.size, labeled = columnLabels.isNotEmpty(), option = ::option)
             } else {
                 names.forEachIndexed { index, _ ->
                     addView(option(index), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,

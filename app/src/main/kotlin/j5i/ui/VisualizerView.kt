@@ -48,6 +48,10 @@ import kotlin.math.sqrt
 /** 本地 PCM 可视化，不增加原生依赖；组合图表与独占动效共用同一份输出样本。 */
 class VisualizerView(context: Context) : LinearLayout(context) {
     internal data class SandImage(val bitmap: Bitmap, val background: Int)
+    private val exportWatermarkPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var exportWatermarkSeed = 0L
+    private var exportWatermarkPhase = -1L
+    private val exportWatermarkOffsets = FloatArray(WATERMARK_COUNTS.last * 2)
     val pcmClock = PcmVisualClock()
     private fun t(key: String) = AppLanguage.text(context, key)
     var onExpand: (() -> Unit)? = null
@@ -470,18 +474,17 @@ class VisualizerView(context: Context) : LinearLayout(context) {
         effectButton.animate().cancel()
         effectButton.alpha = 1f
         effectButton.visibility = View.VISIBLE
-        postDelayed(hideControls, delayMs)
     }
 
     private fun layoutEmbeddedControls() {
-        effectButton.layoutParams = FrameLayout.LayoutParams(-2, dp(26f), Gravity.BOTTOM or Gravity.START).apply {
+        effectButton.layoutParams = FrameLayout.LayoutParams(-2, dp(30f), Gravity.BOTTOM or Gravity.START).apply {
             leftMargin = dp(8f)
             bottomMargin = dp(8f)
         }
     }
 
     private fun layoutFullscreenControls() {
-        effectButton.layoutParams = FrameLayout.LayoutParams(-2, dp(44f), Gravity.TOP or Gravity.END).apply {
+        effectButton.layoutParams = FrameLayout.LayoutParams(-2, dp(34f), Gravity.TOP or Gravity.END).apply {
             topMargin = dp(2f)
             rightMargin = dp(4f)
         }
@@ -526,8 +529,12 @@ class VisualizerView(context: Context) : LinearLayout(context) {
         stage.addView(lyricOverlay, FrameLayout.LayoutParams(-1, -1))
         stage.addView(sandButton, FrameLayout.LayoutParams(-2, dp(44f), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
         stage.addView(sandLiveLabel, FrameLayout.LayoutParams(-1, -1))
-        stage.addView(graphStyle, FrameLayout.LayoutParams(dp(126f), dp(40f), Gravity.TOP or Gravity.START))
-        stage.addView(natureVisualStyle, FrameLayout.LayoutParams(dp(126f), dp(40f), Gravity.TOP or Gravity.START))
+        stage.addView(graphStyle, FrameLayout.LayoutParams(dp(140f), dp(32f), Gravity.TOP or Gravity.START).apply {
+            leftMargin = dp(4f); topMargin = dp(4f)
+        })
+        stage.addView(natureVisualStyle, FrameLayout.LayoutParams(dp(140f), dp(32f), Gravity.TOP or Gravity.START).apply {
+            leftMargin = dp(4f); topMargin = dp(4f)
+        })
         layoutEmbeddedControls()
         stage.addView(effectButton)
         updateMode()
@@ -596,6 +603,9 @@ class VisualizerView(context: Context) : LinearLayout(context) {
         dark, ThemeUi.palette(dark), creative, touches.toList(), creativeBackground, graphView.style, canvas.sandImages, canvas.sandDuration, kotlin.random.Random.nextLong(), natureVisual = natureVisual, spatialPreset = spatialCurve.preset)
 
     internal fun prepareExport(state: ExportState, lyrics: LyricsResult?, width: Int, height: Int, sampleRate: Int) {
+        creative = state.creative
+        exportWatermarkSeed = state.randomSeed
+        exportWatermarkPhase = -1L
         exportDualLyrics = state.dualLyrics
         exportDualSwap = state.dualSwap
         exportDualDurations = state.dualDurations
@@ -627,6 +637,7 @@ class VisualizerView(context: Context) : LinearLayout(context) {
         natureVisualStyle.visibility = View.GONE
         effectButton.visibility = View.GONE
         setLyrics(lyrics)
+        Log.i("8DExport", "watermark prepare enabled=${state.creative.watermark} random=${state.creative.watermarkRandom}")
         measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY))
         layout(0, 0, width, height)
     }
@@ -672,6 +683,51 @@ class VisualizerView(context: Context) : LinearLayout(context) {
         if (canvas.mode == 39) canvas.updateSand()
         target.drawColor((canvas.exportPalette ?: ThemeUi.palette(dark)).surface)
         draw(target)
+        drawExportWatermark(target, timeUs)
+    }
+
+    private fun drawExportWatermark(target: Canvas, timeUs: Long) {
+        val current = creative
+        if (!current.watermark) return
+        val paint = exportWatermarkPaint
+        paint.color = Color.WHITE
+        paint.textSize = min(width, height) * .027f
+        paint.setShadowLayer(paint.textSize * .10f, 0f, 1f, Color.BLACK)
+        paint.style = Paint.Style.FILL
+        if (current.watermarkRandom) {
+            paint.alpha = 112
+            paint.textAlign = Paint.Align.CENTER
+            val count = current.watermarkCount.coerceIn(WATERMARK_COUNTS)
+            val columns = kotlin.math.ceil(sqrt(count * width.toDouble() / height.coerceAtLeast(1))).toInt().coerceIn(1, count)
+            val rows = (count + columns - 1) / columns
+            val cellHeight = height.toFloat() / rows
+            val maxTextWidth = width.toFloat() / columns * .85f
+            val initialTextWidth = paint.measureText(current.watermarkText)
+            if (initialTextWidth > maxTextWidth && maxTextWidth > 0f) paint.textSize *= maxTextWidth / initialTextWidth
+            val textWidth = paint.measureText(current.watermarkText)
+            val phase = timeUs / 2_000_000L
+            if (phase != exportWatermarkPhase) {
+                exportWatermarkPhase = phase
+                val random = kotlin.random.Random(exportWatermarkSeed + phase)
+                for (index in 0 until count * 2) exportWatermarkOffsets[index] = random.nextFloat() * .8f + .1f
+            }
+            for (index in 0 until count) {
+                val rowStart = index / columns * columns
+                val cellWidth = width.toFloat() / minOf(columns, count - rowStart)
+                val x = (index - rowStart) * cellWidth + textWidth / 2f +
+                    (cellWidth - textWidth) * exportWatermarkOffsets[index * 2]
+                val baseline = (index / columns) * cellHeight + paint.textSize +
+                    (cellHeight - paint.textSize * 1.4f).coerceAtLeast(0f) * exportWatermarkOffsets[index * 2 + 1]
+                target.drawText(current.watermarkText, x, baseline, paint)
+            }
+        } else {
+            paint.alpha = 220
+            val right = current.watermarkPosition % 2 == 1
+            val bottom = current.watermarkPosition >= 2
+            paint.textAlign = if (right) Paint.Align.RIGHT else Paint.Align.LEFT
+            target.drawText(current.watermarkText, if (right) width - ThemeUi.dp(context, 10f).toFloat() else ThemeUi.dp(context, 10f).toFloat(),
+                if (bottom) height - ThemeUi.dp(context, 10f).toFloat() else ThemeUi.dp(context, 36f).toFloat(), paint)
+        }
     }
     fun restoreVisualState(state: Pair<Boolean, Int>, single: Int = -1) {
         val normalized = normalizeVisualMode(state.second)
@@ -711,9 +767,11 @@ class VisualizerView(context: Context) : LinearLayout(context) {
                     if (entry.sampleRate > 0) canvas.applySampleRate(entry.sampleRate)
                     canvas.accept(entry.data, entry.data.size, entry.atNs, index == drained.lastIndex)
                 }
-                val latest = drained.last().data
-                graphView.accept(latest, latest.size)
-                if (graphView.visibility == View.VISIBLE) graphView.setSpectrum(canvas.spectrumSnapshot())
+                if (graphView.visibility == View.VISIBLE) {
+                    val latest = drained.last().data
+                    graphView.accept(latest, latest.size)
+                    graphView.setSpectrum(canvas.spectrumSnapshot())
+                }
                 consumedPcm += drained.size
             }
             diagnoseRender()
@@ -872,12 +930,12 @@ class VisualizerView(context: Context) : LinearLayout(context) {
         graphStyle.adapter = ArrayAdapter(context, android.R.layout.simple_spinner_item, graphStyleKeys.map { t(it) }).apply {
             setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
         }
-        ThemeUi.configureSpinner(graphStyle, palette)
+        ThemeUi.configureSpinner(graphStyle, palette, compact = true)
         graphStyle.setSelection(selectedGraphStyle)
         natureVisualStyle.adapter = ArrayAdapter(context, android.R.layout.simple_spinner_item, natureVisualKeys.map { t(it) }).apply {
             setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
         }
-        ThemeUi.configureSpinner(natureVisualStyle, palette)
+        ThemeUi.configureSpinner(natureVisualStyle, palette, compact = true)
         natureVisualStyle.setSelection(selectedNatureVisual)
         effectButton.setTextColor(palette.accent)
         effectButton.background = ColorDrawable(Color.TRANSPARENT)
@@ -1474,15 +1532,6 @@ class VisualizerView(context: Context) : LinearLayout(context) {
                 }
                 paint.style = Paint.Style.FILL
                 paint.alpha = 255
-                if (exporting && creative.watermark) {
-                    paint.shader = null; paint.style = Paint.Style.FILL; paint.alpha = 180
-                    paint.color = (exportPalette ?: ThemeUi.palette(dark)).sub
-                    val right = creative.watermarkPosition % 2 == 1
-                    val bottom = creative.watermarkPosition >= 2
-                    paint.textAlign = if (right) Paint.Align.RIGHT else Paint.Align.LEFT; paint.textSize = dp(10f)
-                    c.drawText(creative.watermarkText, if (right) width - dp(10f) else dp(10f), if (bottom) height - dp(10f) else dp(36f), paint)
-                    paint.textAlign = Paint.Align.LEFT
-                }
                 drawEffectTitle(c, visualTitleKey(mode))
                 if (mode >= 2 && mode != 4 && pcmClock.active && isShown &&
                     getGlobalVisibleRect(visibleBounds)) postInvalidateDelayed(33L)
@@ -1720,7 +1769,7 @@ class VisualizerView(context: Context) : LinearLayout(context) {
                     ((System.nanoTime() - spectrogramPhaseAtNs).coerceIn(0L, SPECTROGRAM_INTERVAL_NS).toFloat() /
                             SPECTROGRAM_INTERVAL_NS)
                     val scrolled = y + phase
-                    val sourcePosition = scrolled * (available - 1f) / SPECTROGRAM_ROWS
+                    val sourcePosition = scrolled * (available - 1f) / (SPECTROGRAM_ROWS - 1f)
                     val left = sourcePosition.toInt().coerceAtMost(available - 1)
                     val right = min(left + 1, available - 1)
                     val fraction = sourcePosition - left

@@ -243,11 +243,19 @@ class StaffView(context: Context) : AnimatedCanvasView(context) {
             }
         }
 
-        // 音符。
-        for (note in currentScore.notes) {
+        // 音符：按结束时间二分定位可见窗口，避免长曲目每帧扫描全部音符。
+        val notes = currentScore.notes
+        var noteLow = 0
+        var noteHigh = notes.size
+        val noteWindowStart = pos - 400.0
+        while (noteLow < noteHigh) {
+            val middle = (noteLow + noteHigh) ushr 1
+            if (currentScore.endMs(notes[middle]) < noteWindowStart) noteLow = middle + 1 else noteHigh = middle
+        }
+        for (noteIndex in noteLow until notes.size) {
+            val note = notes[noteIndex]
             val startMs = currentScore.startMs(note)
             val endMs = currentScore.endMs(note)
-            if (endMs < pos - 400.0) continue
             val x = playheadX + ((startMs - pos) * pxPerMs).toFloat()
             if (x < clipLeft - spacing * 3.5f) continue
             if (x > right + spacing * 3.5f) break
@@ -280,7 +288,15 @@ class StaffView(context: Context) : AnimatedCanvasView(context) {
         textPaint.typeface = Typeface.DEFAULT
         textPaint.textAlign = Paint.Align.CENTER
         textPaint.textSize = dp(9f)
-        for (entry in chars) {
+        var lyricLow = 0
+        var lyricHigh = chars.size
+        val lyricWindowStart = pos - 1200.0
+        while (lyricLow < lyricHigh) {
+            val middle = (lyricLow + lyricHigh) ushr 1
+            if (chars[middle].endMs < lyricWindowStart) lyricLow = middle + 1 else lyricHigh = middle
+        }
+        for (entryIndex in lyricLow until chars.size) {
+            val entry = chars[entryIndex]
             val x = playheadX + ((entry.noteStartMs - pos) * pxPerMs).toFloat() +
                 (entry.slot - (entry.slots - 1) * 0.5f) * gap
             if (x < clipLeft - gap || x > right + gap) continue

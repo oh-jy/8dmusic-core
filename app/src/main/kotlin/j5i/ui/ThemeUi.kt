@@ -742,6 +742,49 @@ object ThemeUi {
             this.gravity = gravity
         }
 
+    internal fun addPickerGrid(body: LinearLayout, count: Int, labeled: Boolean = false, option: (Int) -> View) {
+        val context = body.context
+        val height = controlHeight(context, if (labeled) 36f else 38f)
+        val gap = dp(context, 4f)
+        (0 until count).chunked(2).forEach { indices ->
+            body.addView(row(context).apply {
+                indices.forEachIndexed { column, index ->
+                    addView(option(index), LinearLayout.LayoutParams(0, height, 1f).apply {
+                        if (column == 0) marginEnd = gap
+                        topMargin = dp(context, 2f)
+                        bottomMargin = if (labeled) dp(context, 2f) else gap
+                    })
+                }
+                if (indices.size == 1) addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
+            })
+        }
+    }
+
+    internal fun pickerOption(context: Context, p: Palette, label: String, twoColumns: Boolean,
+                              selected: Boolean = false, preview: Palette? = null, icon: Int? = null,
+                              action: () -> Unit): TextView =
+        text(context, label, if (twoColumns) 11f else 13f, p, bold = selected,
+            role = if (selected) ROLE_ACCENT else ROLE_TEXT).apply {
+            if (preview != null) setTextColor(if (selected) preview.accent else preview.text)
+            gravity = Gravity.CENTER_VERTICAL
+            hideOverflow(this)
+            isSelected = selected
+            setPadding(dp(context, 10f), 0, dp(context, 10f), 0)
+            if (icon != null) {
+                val drawable = androidx.core.content.ContextCompat.getDrawable(context, icon)
+                drawable?.setTint(preview?.accent ?: p.accent)
+                val size = dp(context, if (twoColumns) 13f else 15f)
+                drawable?.setBounds(0, 0, size, size)
+                setCompoundDrawablesRelative(drawable, null, null, null)
+                compoundDrawablePadding = dp(context, 6f)
+            }
+            val colors = preview ?: p
+            val surface = if (selected) colors.surfaceAlt else colors.surface
+            background = if (preview != null) surfaceDrawable(context, preview, 8f, color = surface, selected = selected)
+                else bgDrawable(context, surface, 8f, colors)
+            setOnClickListener { action() }
+        }
+
     fun showSheet(
         context: Context,
         p: Palette,
@@ -942,10 +985,10 @@ object ThemeUi {
         (bar.progressDrawable as? PlaybackProgressDrawable)?.updatePlaying(playing)
     }
 
-    fun configureSpinner(spinner: Spinner, p: Palette) {
+    fun configureSpinner(spinner: Spinner, p: Palette, compact: Boolean = false) {
         spinner.background = bgDrawable(spinner.context, p.control, 8f)
         spinner.setPopupBackgroundDrawable(bgDrawable(spinner.context, p.surfaceAlt, 8f))
-        spinner.adapter?.let { if (it !is StyledAdapter) spinner.adapter = StyledAdapter(spinner.context, it, p) }
+        spinner.adapter?.let { if (it !is StyledAdapter) spinner.adapter = StyledAdapter(spinner.context, it, p, compact) }
     }
 
     fun bgDrawable(context: Context, color: Int, radiusDp: Float, palette: Palette = paletteForColor(color)): GradientDrawable =
@@ -1063,7 +1106,8 @@ object ThemeUi {
     class StyledAdapter(
         context: Context,
         private val original: SpinnerAdapter,
-        private val p: Palette
+        private val p: Palette,
+        private val compact: Boolean
     ) : android.widget.BaseAdapter() {
         override fun getCount(): Int = original.count
         override fun getItem(position: Int): Any? = original.getItem(position)
@@ -1073,8 +1117,10 @@ object ThemeUi {
                 (this as? TextView)?.setTextColor(p.text)
                 (this as? TextView)?.apply {
                     textSize = 12f
+                    isSingleLine = true
+                    ellipsize = android.text.TextUtils.TruncateAt.END
                     gravity = Gravity.CENTER
-                    setPadding(dp(context, 10f), dp(context, 8f), dp(context, 24f), dp(context, 8f))
+                    setPadding(dp(context, 8f), dp(context, if (compact) 4f else 8f), dp(context, 20f), dp(context, if (compact) 4f else 8f))
                 }
                 setBackgroundColor(Color.TRANSPARENT)
             }
@@ -1082,7 +1128,9 @@ object ThemeUi {
             (original as? android.widget.BaseAdapter)?.getDropDownView(position, convertView, parent)?.apply {
                 (this as? TextView)?.setTextColor(p.text)
                 (this as? TextView)?.textSize = 12f
-                setPadding(dp(context, 12f), dp(context, 10f), dp(context, 12f), dp(context, 10f))
+                (this as? TextView)?.isSingleLine = true
+                (this as? TextView)?.ellipsize = android.text.TextUtils.TruncateAt.END
+                setPadding(dp(context, 10f), dp(context, if (compact) 4f else 10f), dp(context, 10f), dp(context, if (compact) 4f else 10f))
             } ?: getView(position, convertView, parent)
     }
 }

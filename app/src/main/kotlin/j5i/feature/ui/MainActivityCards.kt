@@ -19,11 +19,14 @@ import j5i.spatial8d.visual.PerfTrace
 import j5i.spatial8d.ui.LyricsView
 import j5i.spatial8d.ui.VisualizerView
 import j5i.spatial8d.ui.VisualCreative
+import j5i.spatial8d.ui.DEFAULT_WATERMARK_TEXT
+import j5i.spatial8d.ui.WATERMARK_COUNTS
 import j5i.spatial8d.core.SLIDERS
 import j5i.spatial8d.core.PITCH_PRESETS
 import j5i.spatial8d.core.clampSlider
 import j5i.spatial8d.core.formatValue
 import j5i.spatial8d.ui.ThemeUi
+import j5i.spatial8d.ui.PlaybackProgressDrawable
 import j5i.spatial8d.ui.AppLanguage
 import j5i.spatial8d.ui.exclusiveVisualModes
 import j5i.spatial8d.ui.visualModeGroups
@@ -905,13 +908,35 @@ internal fun MainActivity.showVisualCreative(scrollY: Int = 0) {
                 (it as android.widget.Button).text = "${t("creative.position")}: ${positions[index]}"
             }
         })
+        val watermarkCountLabel = t("creative.watermark.count")
+        val watermarkCountButton = ThemeUi.button(this@showVisualCreative, palette,
+            "$watermarkCountLabel: ${current.watermarkCount}", ThemeUi.ROLE_CONTROL) { button ->
+            val counts = WATERMARK_COUNTS.map(Int::toString)
+            pickOption(watermarkCountLabel, counts, current.watermarkCount - WATERMARK_COUNTS.first, twoColumns = true) { index ->
+                current = current.copy(watermarkCount = WATERMARK_COUNTS.first + index)
+                visualizerView.setCreative(current)
+                (button as android.widget.Button).text = "$watermarkCountLabel: ${current.watermarkCount}"
+            }
+        }.apply { visibility = if (current.watermarkRandom) View.VISIBLE else View.GONE }
+        addView(android.widget.CheckBox(this@showVisualCreative).apply {
+            text = t("creative.watermark.random")
+            setTextColor(palette.text)
+            buttonTintList = android.content.res.ColorStateList.valueOf(palette.accent)
+            isChecked = current.watermarkRandom
+            setOnCheckedChangeListener { _, checked ->
+                current = current.copy(watermarkRandom = checked)
+                visualizerView.setCreative(current)
+                watermarkCountButton.visibility = if (checked) View.VISIBLE else View.GONE
+            }
+        })
+        addView(watermarkCountButton)
         val watermarkText = ThemeUi.input(this@showVisualCreative, palette, t("creative.watermark.text")).apply {
             setText(current.watermarkText)
             filters = arrayOf(android.text.InputFilter.LengthFilter(32))
             addTextChangedListener(object : android.text.TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                    current = current.copy(watermarkText = s?.toString()?.trim().orEmpty().ifEmpty { "8D Music" })
+                    current = current.copy(watermarkText = s?.toString()?.trim().orEmpty().ifEmpty { DEFAULT_WATERMARK_TEXT })
                     visualizerView.setCreative(current)
                 }
                 override fun afterTextChanged(s: android.text.Editable?) = Unit
@@ -1059,6 +1084,7 @@ internal fun MainActivity.openLyricsTab() {
 internal fun MainActivity.installPcmRenderer() {
         var lastHistoryAt = 0L
         visualizerView.pcmClock.onBeat = { energy ->
+            PlaybackProgressDrawable.setRhythmDrive(energy.coerceIn(0.0, 1.0).toFloat())
             if (visualizerView.creative.rhythmFlash) onRhythmFlashPulse(energy.coerceIn(0.0, 1.0).toFloat())
         }
         val render: (ByteArray, Int, Int) -> Unit = { data, bytes, sampleRate ->

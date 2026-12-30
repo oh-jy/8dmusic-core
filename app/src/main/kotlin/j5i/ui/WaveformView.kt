@@ -18,44 +18,43 @@ class WaveformView(context: Context) : View(context) {
         set(value) { field = value.coerceIn(graphStyleKeys.indices); invalidate() }
     var dark = true
         set(value) { field = value; invalidate() }
-    private val samples = ShortArray(4096 * 2)
+    private val samples = ShortArray(16384 * 2)
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private var count = 0
     private var peak = 0
     private var jump = 0
     private var rms = 0.0
     private var spectrum = DoubleArray(256)
+    private val sampleSnapshot = ShortArray(samples.size)
+    private val spectrumSnapshot = DoubleArray(256)
 
     fun setSpectrum(value: DoubleArray) {
-        synchronized(lock) { spectrum = value.copyOf() }
+        synchronized(lock) {
+            if (spectrum.size != value.size) spectrum = DoubleArray(value.size)
+            value.copyInto(spectrum)
+        }
         invalidate()
     }
 
     fun accept(data: ByteArray, bytes: Int) {
-        val input = ByteBuffer.wrap(data, 0, bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
-        val nextSamples = samples.clone()
-        var nextCount = count
-        var nextPeak = peak
-        while (input.hasRemaining()) {
-            val value = input.get()
-            nextSamples[nextCount % nextSamples.size] = value
-            nextCount++
-            nextPeak = maxOf(nextPeak, abs(value.toInt()))
-        }
-        var energy = 0.0
-        var largest = 0
-        val visible = minOf(nextCount, nextSamples.size)
-        for (i in 1 until visible) {
-            val at = (nextCount - visible + i) % nextSamples.size
-            val before = (at + nextSamples.size - 1) % nextSamples.size
-            val value = nextSamples[at].toInt()
-            energy += value.toDouble() * value
-            largest = maxOf(largest, abs(value - nextSamples[before]))
-        }
         synchronized(lock) {
-            System.arraycopy(nextSamples, 0, samples, 0, samples.size)
-            count = nextCount
-            peak = nextPeak
+            val input = ByteBuffer.wrap(data, 0, bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+            while (input.hasRemaining()) {
+                val value = input.get()
+                samples[count % samples.size] = value
+                count++
+                peak = maxOf(peak, abs(value.toInt()))
+            }
+            var energy = 0.0
+            var largest = 0
+            val visible = minOf(count, samples.size)
+            for (i in 1 until visible) {
+                val at = (count - visible + i) % samples.size
+                val before = (at + samples.size - 1) % samples.size
+                val value = samples[at].toInt()
+                energy += value.toDouble() * value
+                largest = maxOf(largest, abs(value - samples[before]))
+            }
             jump = largest
             rms = if (visible > 0) sqrt(energy / visible) else 0.0
         }
@@ -66,7 +65,10 @@ class WaveformView(context: Context) : View(context) {
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val (snapshotSamples, snapshotCount, snapshotPeak, snapshotJump, snapshotRms) = synchronized(lock) {
-            Snapshot(samples.clone(), count, peak, jump, rms)
+            val visible = minOf(count, samples.size)
+            val start = ((count - visible) % samples.size + samples.size) % samples.size
+            for (index in 0 until visible) sampleSnapshot[index] = samples[(start + index) % samples.size]
+            Snapshot(sampleSnapshot, visible, peak, jump, rms)
         }
         val h = height.toFloat()
         val visible = minOf(snapshotCount, snapshotSamples.size)
@@ -79,7 +81,9 @@ class WaveformView(context: Context) : View(context) {
         val contentBottom = h
         val contentHeight = (contentBottom - contentTop).coerceAtLeast(24f * density)
         val middle = contentTop + contentHeight * 0.5f
-        if (style == 0) {
+        if (visible < 2 || (snapshotRms == 0.0 && snapshotSamples[0] == 0.toShort())) {
+            canvas.drawLine(0f, h * .5f, width.toFloat(), h * .5f, paint)
+        } else if (style == 0) {
             for (x in 0 until width) {
                 val index = (snapshotCount - visible + x * visible / width) % snapshotSamples.size
                 val y = middle - snapshotSamples[index] / 32768f * contentHeight * 0.42f
@@ -122,7 +126,13 @@ class WaveformView(context: Context) : View(context) {
         val middle = height * .5f
         val amplitude = height * .48f
         val frames = visible / 2
-        val bands = synchronized(lock) { spectrum.copyOf() }
+        val bands = synchronized(lock) {
+            if (spectrumSnapshot.size != spectrum.size) spectrum.copyOf()
+            else {
+                spectrum.copyInto(spectrumSnapshot)
+                spectrumSnapshot
+            }
+        }
         val palette = ThemeUi.palette(dark)
         val primary = palette.accent
         val secondary = palette.accentAlt
@@ -141,6 +151,9 @@ class WaveformView(context: Context) : View(context) {
             for (frame in first until last) peak = maxOf(peak, abs(sample(frame)))
             return peak
         }
+        val levels = if (style in 1..4 || style in 9..12) {
+            FloatArray(columns) { level(it) }
+        } else null
         if (style in 5..8) {
             for (column in 0 until columns) {
                 val value = spectrumColumnLevel(bands, column, columns)
@@ -168,7 +181,7 @@ class WaveformView(context: Context) : View(context) {
                 paint.strokeWidth = density * if (style == 12) 1.5f else .8f
                 paint.alpha = if (style == 9) 45 else (95 + line * 12).coerceAtMost(230)
                 for (column in 0 until columns) {
-                    val value = level(column)
+                    val value = levels?.get(column) ?: level(column)
                     val u = column.toFloat() / (columns - 1)
                     val direction = if (style == 12 && line == 1) -1f else 1f
                     val shape = if (style == 12) value else value * sin(u * PI * (3 + line % 3) + line * .4).toFloat()
@@ -184,7 +197,7 @@ class WaveformView(context: Context) : View(context) {
             paint.strokeWidth = if (style == 1) maxOf(1f, cell) else density
             paint.color = primary
             for (column in 0 until columns) {
-                val value = level(column)
+                val value = levels?.get(column) ?: level(column)
                 val x = (column + .5f) * cell
                 val extent = value * amplitude
                 when (style) {

@@ -258,7 +258,7 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
     internal var stationListBody: LinearLayout? = null
     internal var onlineProvider = 0
     /** 0=音频分析，1=空间曲线，2=图谱，3=声谱，4=歌词。 */
-    internal var curvePanel = 0
+    internal var curvePanel = 2
     internal var onlinePage = 1
     internal var onlineQuery = ""
     internal var onlineCategory: String? = null
@@ -342,6 +342,10 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
     }
     internal val offlineAsr get() = offlineAsrLazy.value
     internal var asrTranscript = ""
+    internal val latestAsrText: String?
+        get() = if (offlineAsrEnabled && asrTranscript.isNotEmpty())
+            asrCurrentResult.ifBlank { asrHistory.lastOrNull().orEmpty() }.takeIf { it.isNotBlank() }
+        else null
     internal val asrHistory = mutableListOf<String>()
     private var asrCurrentResult = ""
     @Volatile internal var offlineAsrEnabled = false
@@ -374,6 +378,8 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
     internal lateinit var recordingLabel: TextView
     internal lateinit var transformCardRoot: LinearLayout
     internal var lastStateSavedAt = 0L
+    internal var providerSearchThread: Thread? = null
+    internal var lastTickerPlaybackState: String? = null
 
     // 扩展模块通过属性引用查询初始化状态，不直接访问 lateinit backing field。
     internal fun isViewReady(view: KProperty0<*>): Boolean = runCatching { view.get(); true }.getOrDefault(false)
@@ -381,7 +387,23 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
     internal val ticker = object : Runnable {
         override fun run() {
             if (!pageActive) return
-            refreshPlayback()
+            val track = service?.currentTrack
+            val tickerState = listOf(
+                track?.uri ?: currentUri.orEmpty(),
+                track?.name.orEmpty(),
+                isLive,
+                service?.player?.isPlaying == true || service?.radio?.isPlaying == true,
+                isPlaybackLoading,
+                playbackStatus,
+                service?.dualTracks?.first?.uri.orEmpty(),
+                service?.dualTracks?.second?.uri.orEmpty()
+            ).joinToString("|")
+            if (tickerState != lastTickerPlaybackState) {
+                lastTickerPlaybackState = tickerState
+                refreshPlayback()
+            } else {
+                refreshPlaybackProgress()
+            }
             val playbackPosition = (if (isLive) service?.radio?.position else service?.player?.position) ?: 0.0
             visualization.position = playbackPosition
             curve.position = playbackPosition
@@ -701,6 +723,8 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
         if (offlineAsrLazy.isInitialized()) offlineAsrLazy.value.release()
         homeVisualHideTask?.let(main::removeCallbacks)
         main.removeCallbacks(ticker)
+        providerSearchThread?.interrupt()
+        providerSearchThread = null
         service?.controls = null
         service?.onTrackChanged = null
         service?.onPlaybackError = null

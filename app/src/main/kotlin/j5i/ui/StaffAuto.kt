@@ -83,13 +83,16 @@ internal object StaffAutoRecognizer {
             state = State(key, Phase.RUNNING, 0, preview = hasPreview)
         }
         main.post(onUpdate)
+        Log.i("8DStaff", "auto queued track=${key.take(120)} positionMs=$positionMs preview=$hasPreview")
         val appContext = context.applicationContext
         Thread({
+            val startedAt = SystemClock.elapsedRealtime()
             var phase = Phase.DONE
             var message = ""
             var previewReady = false
             val output = File(appContext.cacheDir, "jianpu-auto/${System.currentTimeMillis()}")
             try {
+                Log.i("8DStaff", "auto plugin lookup track=${key.take(120)}")
                 val entry = JianpuPluginStore(appContext).current()
                 if (entry == null) {
                     phase = Phase.UNAVAILABLE
@@ -98,7 +101,10 @@ internal object StaffAutoRecognizer {
                     phase = Phase.UNAVAILABLE
                     message = "runtime"
                 } else {
+                    Log.i("8DStaff", "auto plugin ready version=${entry.descriptor.versionName} track=${key.take(120)}")
                     val readable = MusicStore(appContext).readableUri(item)
+                    Log.i("8DStaff", "auto start track=${key.take(120)} positionMs=$positionMs preview=$hasPreview")
+                    var lastLoggedProgress = -10
                     val raw = JianpuPluginRunner.analyzeWithPreview(
                         context = appContext,
                         entry = entry,
@@ -108,6 +114,10 @@ internal object StaffAutoRecognizer {
                         positionMs = positionMs,
                         progress = { value ->
                             val progress = value.coerceIn(0, 100)
+                            if (progress / 10 > lastLoggedProgress / 10) {
+                                lastLoggedProgress = progress
+                                Log.i("8DStaff", "auto progress=$progress track=${key.take(120)} elapsedMs=${SystemClock.elapsedRealtime() - startedAt}")
+                            }
                             val current = state
                             if (current.trackKey == key && current.phase == Phase.RUNNING) {
                                 state = current.copy(progress = progress)
@@ -143,6 +153,7 @@ internal object StaffAutoRecognizer {
                             }
                         },
                     )
+                    Log.i("8DStaff", "auto plugin returned track=${key.take(120)} elapsedMs=${SystemClock.elapsedRealtime() - startedAt}")
                     val result = JSONObject(raw)
                     if (result.optInt("noteCount", 0) <= 0) {
                         phase = Phase.FAILED

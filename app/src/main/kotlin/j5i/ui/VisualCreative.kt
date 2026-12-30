@@ -5,9 +5,14 @@ import org.json.JSONArray
 
 internal data class VisualTouch(val x: Float, val y: Float, val positionMs: Long, val drag: Boolean = false)
 
+internal const val DEFAULT_WATERMARK_TEXT = "空间音频"
+internal const val DEFAULT_WATERMARK_COUNT = 5
+internal val WATERMARK_COUNTS = 2..10
+
 internal data class VisualCreative(val hue: Int = 0, val overlay: Int = 0, val watermark: Boolean = false, val mode: Int? = null,
     val backgroundAlpha: Int = 43, val density: Int = 100, val brightness: Int = 100, val watermarkPosition: Int = 3,
-    val intensity: Int = 100, val backgroundMask: Boolean = false, val watermarkText: String = "8D Music",
+    val intensity: Int = 100, val backgroundMask: Boolean = false, val watermarkText: String = DEFAULT_WATERMARK_TEXT,
+    val watermarkRandom: Boolean = false,
     val backgroundBlur: Int = 0, val outroText: String = "", val outroMotif: Int = 3, val outroDuration: Int = 2,
     val outroMotifs: Int = when (outroMotif) { 1 -> 1; 2 -> 2; else -> 7 },
     val randomVisual: Boolean = false, val randomMinSeconds: Int = 5, val randomMaxSeconds: Int = 10,
@@ -15,11 +20,12 @@ internal data class VisualCreative(val hue: Int = 0, val overlay: Int = 0, val w
     val lyricVisible: Boolean = true, val lyricLines: Int = 3,
     val lyricOffset: Int = 0, val lyricEffect: Int = 0, val lyricFontSize: Int = 100,
     val lyricBackgroundAlpha: Int = 100, val lyricBackgroundBlur: Int = 28,
-    val rhythmFlash: Boolean = false) {
+    val rhythmFlash: Boolean = false, val watermarkCount: Int = DEFAULT_WATERMARK_COUNT) {
     fun encode(): String = JSONObject().put("version", 1).put("hue", hue).put("overlay", overlay)
         .put("watermark", watermark).put("backgroundAlpha", backgroundAlpha).put("density", density)
         .put("brightness", brightness).put("watermarkPosition", watermarkPosition).put("intensity", intensity)
-        .put("backgroundMask", backgroundMask).put("watermarkText", watermarkText).put("backgroundBlur", backgroundBlur)
+        .put("backgroundMask", backgroundMask).put("watermarkText", watermarkText)
+        .put("watermarkRandom", watermarkRandom).put("watermarkCount", watermarkCount).put("backgroundBlur", backgroundBlur)
         .put("outroText", outroText).put("outroMotif", outroMotif).put("outroDuration", outroDuration).put("outroMotifs", outroMotifs)
         .put("randomVisual", randomVisual).put("randomMinSeconds", randomMinSeconds).put("randomMaxSeconds", randomMaxSeconds)
         .put("randomModes", JSONArray(randomModes))
@@ -42,7 +48,11 @@ internal data class VisualCreative(val hue: Int = 0, val overlay: Int = 0, val w
             val brightness = json.optInt("brightness", 100)
             val watermarkPosition = json.optInt("watermarkPosition", 3)
             val intensity = json.optInt("intensity", 100)
-            val watermarkText = json.optString("watermarkText", "8D Music").trim().take(32)
+            val storedWatermarkText = json.optString("watermarkText", DEFAULT_WATERMARK_TEXT).trim().take(32)
+            val watermarkText = if (storedWatermarkText == "8D Music" || storedWatermarkText == "空间音乐" || storedWatermarkText.isEmpty())
+                DEFAULT_WATERMARK_TEXT else storedWatermarkText
+            val watermarkRandom = json.optBoolean("watermarkRandom", false)
+            val watermarkCount = json.optInt("watermarkCount", DEFAULT_WATERMARK_COUNT).coerceIn(WATERMARK_COUNTS)
             val backgroundBlur = json.optInt("backgroundBlur", 0)
             val outroText = json.optString("outroText", "").trim().take(24)
             val outroMotif = json.optInt("outroMotif", 3)
@@ -70,11 +80,11 @@ internal data class VisualCreative(val hue: Int = 0, val overlay: Int = 0, val w
                 lyricEffect in 0..16 && lyricFontSize in 50..200 &&
                 lyricBackgroundAlpha in 0..100 && lyricBackgroundBlur in 0..28)
             return VisualCreative(hue, overlay, json.optBoolean("watermark", false), mode, backgroundAlpha, density,
-                brightness, watermarkPosition, intensity, json.optBoolean("backgroundMask", false), watermarkText, backgroundBlur,
+                brightness, watermarkPosition, intensity, json.optBoolean("backgroundMask", false), watermarkText, watermarkRandom, backgroundBlur,
                 outroText, outroMotif, outroDuration, outroMotifs, json.optBoolean("randomVisual", false), randomMinSeconds,
                 randomMaxSeconds, randomModes, lyricVisible, lyricLines, lyricOffset, lyricEffect, lyricFontSize,
                 lyricBackgroundAlpha, lyricBackgroundBlur,
-                json.optBoolean("rhythmFlash", false))
+                json.optBoolean("rhythmFlash", false), watermarkCount)
         }
     }
 }

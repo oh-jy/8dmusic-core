@@ -16,6 +16,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.ExecutorCompletionService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import j5i.spatial8d.AppExecutors
 
 internal class ArtistImageStore(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("artist_images", Context.MODE_PRIVATE)
@@ -280,7 +281,7 @@ internal fun collectArtistImages(
     onProgress: (List<ArtistImageCandidate>, String) -> Unit = { _, _ -> }
 ): Pair<List<ArtistImageCandidate>, String> {
     if (sources.isEmpty()) return emptyList<ArtistImageCandidate>() to ""
-    val executor = Executors.newFixedThreadPool(minOf(4, sources.size))
+    val executor = AppExecutors.io
     val completion = ExecutorCompletionService<Pair<String, Result<List<ArtistImageCandidate>>>>(executor)
     val rows = mutableListOf<ArtistImageCandidate>()
     val statuses = mutableMapOf<String, String>()
@@ -305,6 +306,5 @@ internal fun collectArtistImages(
         return snapshot("超时")
     } finally {
         futures.forEach { it.cancel(true) }
-        executor.shutdownNow()
     }
 }

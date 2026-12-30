@@ -26,6 +26,7 @@ import kotlin.concurrent.thread
 import kotlin.math.abs
 import j5i.spatial8d.data.MusicItem
 import j5i.spatial8d.ui.AppLanguage
+import j5i.spatial8d.AppExecutors
 
 /** 一行带时间轴的歌词；时间以歌曲播放位置为基准，不包含设备延时。 */
 data class LyricLine(val timeMs: Long, val text: String)
@@ -232,7 +233,8 @@ class Lyrics(context: Context) {
 
     private fun searchCandidates(title: String, artist: String, duration: Double): List<LyricsCandidate> {
         // 各来源并行检索，单一来源失败不影响其它候选。
-        val executor = Executors.newFixedThreadPool(4)
+        val executor = AppExecutors.io
+        val futures = mutableListOf<java.util.concurrent.Future<*>>()
         try {
             val lrclibFuture = executor.submit<List<LyricsCandidate>> {
                 try {
@@ -249,6 +251,7 @@ class Lyrics(context: Context) {
             val neteaseFuture = executor.submit<List<LyricsCandidate>> {
                 try { fetchNeteaseCandidates(title, artist) } catch (_: Exception) { emptyList() }
             }
+            futures += listOf(lrclibFuture, qqFuture, kugouFuture, neteaseFuture)
             val merged = LinkedHashSet<LyricsCandidate>()
             merged += lrclibFuture.get(12, TimeUnit.SECONDS)
             merged += qqFuture.get(12, TimeUnit.SECONDS)
@@ -257,7 +260,7 @@ class Lyrics(context: Context) {
             if (merged.isEmpty()) throw NoSuchElementException(text("lyrics.error.no_candidates"))
             return merged.sortedByDescending { scoreCandidate(it, title, artist, duration) }
         } finally {
-            executor.shutdown()
+            futures.forEach { it.cancel(true) }
         }
     }
 

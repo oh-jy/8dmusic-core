@@ -6,6 +6,7 @@ import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
+import android.graphics.RadialGradient
 import android.graphics.Rect
 import android.graphics.Shader
 import android.graphics.drawable.Drawable
@@ -43,9 +44,31 @@ internal class PlaybackProgressDrawable(
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val path = Path()
     private val visibleBounds = Rect()
-    private val cometShader = LinearGradient(0f, 0f, -39f, 0f,
+    private val cometShader = LinearGradient(0f, 0f, -25f, 0f,
         intArrayOf(palette.text, ColorUtils.setAlphaComponent(progressColor, 110), 0),
         floatArrayOf(0f, .32f, 1f), Shader.TileMode.CLAMP)
+    private val accentShade = ColorUtils.blendARGB(palette.accent, palette.darkInk, .32f)
+    private val accentHighlight = ColorUtils.blendARGB(palette.accentAlt, 0xffffffff.toInt(), .24f)
+    private val gourdBody by lazy {
+        Path().apply {
+            moveTo(0f, -9f)
+            cubicTo(3.2f, -9f, 5.3f, -6.3f, 3.3f, -2.3f)
+            cubicTo(2.2f, -.5f, 4.2f, -.2f, 5.5f, 1.4f)
+            cubicTo(9.3f, 5.8f, 5.9f, 10f, 0f, 10f)
+            cubicTo(-5.9f, 10f, -9.3f, 5.8f, -5.5f, 1.4f)
+            cubicTo(-4.2f, -.2f, -2.2f, -.5f, -3.3f, -2.3f)
+            cubicTo(-5.3f, -6.3f, -3.2f, -9f, 0f, -9f)
+            close()
+        }
+    }
+    private val gourdShade by lazy {
+        LinearGradient(-7f, 0f, 7f, 3f,
+            intArrayOf(accentShade, accentHighlight, palette.accent, ColorUtils.blendARGB(palette.accent, palette.darkInk, .58f)),
+            floatArrayOf(0f, .32f, .60f, 1f), Shader.TileMode.CLAMP)
+    }
+    private val gourdGloss by lazy {
+        RadialGradient(0f, 0f, 1f, 0x78ffffff, 0x00ffffff, Shader.TileMode.CLAMP)
+    }
     private var opacity = 255
     private var elapsed = 0f
     private var startedAt = 0L
@@ -75,6 +98,7 @@ internal class PlaybackProgressDrawable(
         previousFrameAt = now
         val end = width * fraction
         val time = elapsed + if (playing) (now - startedAt) / 1000f else 0f
+        val rhythm = rhythmDrive(now)
         val save = canvas.save()
         canvas.clipRect(bounds.left.toFloat(), bounds.exactCenterY() - 14f * density,
             bounds.right.toFloat(), bounds.exactCenterY() + 14f * density)
@@ -90,7 +114,7 @@ internal class PlaybackProgressDrawable(
         canvas.translate(if (style == PlaybackProgressStyle.COMET) end else center, 0f)
         when (style) {
             PlaybackProgressStyle.COMET -> drawComet(canvas)
-            PlaybackProgressStyle.RUNNER -> drawRunner(canvas, time)
+            PlaybackProgressStyle.RUNNER -> drawRunner(canvas, time, rhythm)
             PlaybackProgressStyle.GOURD -> drawGourd(canvas, time)
             PlaybackProgressStyle.FLOWER -> drawFlower(canvas, time)
             PlaybackProgressStyle.SNOWFLAKE -> drawSnowflake(canvas, time)
@@ -119,10 +143,10 @@ internal class PlaybackProgressDrawable(
 
     private fun drawComet(canvas: Canvas) {
         path.rewind()
-        path.moveTo(0f, -1.6f)
-        path.cubicTo(-13f, -6f, -29f, -8f, -39f, -6.5f)
-        path.lineTo(-39f, 6.5f)
-        path.cubicTo(-29f, 8f, -13f, 6f, 0f, 1.6f)
+        path.moveTo(0f, -1.4f)
+        path.cubicTo(-9f, -4.5f, -18f, -5.5f, -25f, -4.5f)
+        path.lineTo(-25f, 4.5f)
+        path.cubicTo(-18f, 5.5f, -9f, 4.5f, 0f, 1.4f)
         path.close()
         ink(progressColor)
         paint.shader = cometShader
@@ -131,45 +155,58 @@ internal class PlaybackProgressDrawable(
         canvas.drawRoundRect(-12f, -1.6f, 1.5f, 1.6f, 1.6f, 1.6f, paint)
     }
 
-    private fun drawRunner(canvas: Canvas, time: Float) {
-        val gait = time * 9f
-        val stride = sin(gait) * 2.8f
-        canvas.translate(0f, -(1f - cos(gait * 2f)) * .55f)
-        canvas.rotate(sin(gait) * 1.5f)
-        ink(palette.accentAlt, 1.7f)
-        canvas.drawLine(-5f, 3f, -7f + stride, 9f, paint)
-        canvas.drawLine(1f, 3f, 4f - stride, 9f, paint)
-        ink(palette.accent)
-        canvas.drawOval(-10f, -3f, 4f, 7f, paint)
-        canvas.drawCircle(6f, -1f, 4.5f, paint)
-        val ears = canvas.save()
-        canvas.rotate(sin(gait - .6f) * 5f, 5f, -2f)
-        canvas.drawOval(2f, -11f, 5.5f, -2f, paint)
-        canvas.drawOval(6f, -10f, 9f, -2f, paint)
-        ink(palette.accentAlt)
-        canvas.drawOval(3.2f, -9f, 4.5f, -4f, paint)
-        canvas.restoreToCount(ears)
-        canvas.drawCircle(-10f, 0f, 2.8f, paint)
-        ink(palette.darkInk)
-        canvas.drawCircle(7.3f, -2f, .9f, paint)
-        ink(palette.accentAlt, 1.7f)
-        canvas.drawLine(-4f, 4f, -6f - stride, 9f, paint)
-        canvas.drawLine(2f, 4f, 5f + stride, 8f, paint)
+    private fun drawRunner(canvas: Canvas, time: Float, rhythm: Float) {
+        val frame = catFrame(time * (0.72f + rhythm * 0.95f))
+        val wasAntialiased = paint.isAntiAlias
+        paint.isAntiAlias = false
+        for ((row, pixels) in frame.withIndex()) {
+            for ((column, pixel) in pixels.withIndex()) {
+                val color = when (pixel) {
+                    '#' -> palette.accent
+                    '+' -> accentHighlight
+                    'o' -> accentShade
+                    '@' -> palette.darkInk
+                    else -> continue
+                }
+                ink(color)
+                val left = column - pixels.length / 2f
+                val top = row - frame.size / 2f
+                canvas.drawRect(left, top, left + 1f, top + 1f, paint)
+            }
+        }
+        paint.isAntiAlias = wasAntialiased
     }
 
     private fun drawGourd(canvas: Canvas, time: Float) {
-        canvas.translate(0f, sin(time * 2.2f) * .5f)
-        canvas.rotate(time * 85f + sin(time * 1.8f) * 7f)
+        val rotation = time * 1.8f
+        val facing = cos(rotation)
+        val side = sin(rotation)
+        val leafX = side * 4.5f
+        val leafHalfWidth = 1f + 1.8f * abs(facing)
+        ink(accentShade, 1.3f)
+        canvas.drawLine(0f, -8f, leafX * .42f, -11.5f, paint)
+        canvas.drawLine(leafX * .28f, -10.4f, leafX, -11f, paint)
+        ink(palette.accentAlt, alpha = (220f + 35f * facing).toInt())
+        canvas.drawOval(leafX - leafHalfWidth, -12.5f, leafX + leafHalfWidth, -9.5f, paint)
         ink(palette.accent)
-        canvas.drawCircle(0f, 3.5f, 6.5f, paint)
-        canvas.drawCircle(0f, -5f, 4.2f, paint)
-        ink(palette.accentAlt, 1.5f)
-        canvas.drawLine(0f, -8.5f, 1f, -11f, paint)
-        ink(palette.accentAlt)
-        canvas.drawOval(1f, -10f, 6f, -7f, paint)
-        ink(palette.darkInk, 1.2f, 150)
-        canvas.drawArc(-4.5f, 0f, 4.5f, 7f, 100f, 90f, false, paint)
-        canvas.drawLine(-3f, -1f, 3f, -1f, paint)
+        paint.shader = gourdShade
+        canvas.drawPath(gourdBody, paint)
+        if (facing > 0f) {
+            ink(accentShade, .65f, (facing * 166f).toInt())
+            path.rewind()
+            path.moveTo(side * 2.4f, .9f)
+            path.quadTo(side * 6.6f + 1.5f, 4.5f, side * 3.5f, 8.5f)
+            canvas.drawPath(path, paint)
+        }
+        ink(palette.accent)
+        paint.shader = gourdGloss
+        for (lobe in 0..1) {
+            val gloss = canvas.save()
+            canvas.translate(if (lobe == 0) -1.5f else -2.4f, if (lobe == 0) -6.3f else 3.4f)
+            canvas.scale(if (lobe == 0) 1.4f else 2.3f, if (lobe == 0) 2f else 2.8f)
+            canvas.drawCircle(0f, 0f, 1f, paint)
+            canvas.restoreToCount(gloss)
+        }
     }
 
     private fun drawFlower(canvas: Canvas, time: Float) {
@@ -342,6 +379,70 @@ internal class PlaybackProgressDrawable(
     override fun getIntrinsicWidth(): Int = -1
 
     companion object {
+        @Volatile private var rhythmLevel = 0f
+        @Volatile private var rhythmAtMs = 0L
+
+        fun setRhythmDrive(level: Float) {
+            rhythmLevel = level.coerceIn(0f, 1f)
+            rhythmAtMs = SystemClock.uptimeMillis()
+        }
+
+        private fun rhythmDrive(now: Long): Float {
+            val age = (now - rhythmAtMs).coerceAtLeast(0L)
+            return if (rhythmAtMs == 0L || age >= 600L) 0f
+            else rhythmLevel * (1f - age / 600f)
+        }
+
+        private val catFrames = listOf(
+            listOf(
+                "...............#.#..",
+                "o#.............####.",
+                ".o##....++++++##@##.",
+                "...o############++##",
+                "......o##########oo.",
+                "......##o.....o.##..",
+                "....o##........o.##.",
+                "...o#.............#.",
+                "....................",
+            ),
+            listOf(
+                ".o#.................",
+                "..##..........#.#...",
+                "...o#.........####..",
+                "....##..++++++##@#..",
+                "......###########++#",
+                ".......o#########oo.",
+                "........##o...##o...",
+                ".........o##..##....",
+                "..........o#..o#....",
+            ),
+            listOf(
+                "....................",
+                "..............#.#...",
+                "o##...........####..",
+                "..o##...++++++##@#..",
+                "....o###########++##",
+                ".......o#########o..",
+                ".......o.###.##.##..",
+                "........o##.##....o#",
+                "..........o#........",
+            ),
+            listOf(
+                "...............#.#..",
+                "...............####.",
+                "o##......+++++###@##",
+                "..o############+++##",
+                ".......o##########o.",
+                "......o###....o##...",
+                ".....o##.......##...",
+                "....o#...........o##",
+                "....................",
+            ),
+        )
+
+        internal fun catFrame(seconds: Float): List<String> =
+            catFrames[(seconds * 12f).toInt() % catFrames.size]
+
         internal fun smoothFraction(current: Float, target: Float, elapsedMillis: Long): Float {
             if (abs(target - current) > .05f || elapsedMillis >= 250L) return target
             val blend = 1f - exp(-elapsedMillis.coerceAtLeast(0L) / 65f)

@@ -34,6 +34,7 @@ import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
+import j5i.spatial8d.AppExecutors
 import org.json.JSONArray
 
 internal fun orderedRadioStationIds(stationIds: List<String>, pinnedIds: List<String>, unfiltered: Boolean): List<String> {
@@ -1216,8 +1217,10 @@ private fun MainActivity.searchAggregateProviders(body: LinearLayout, providers:
         .lastOrNull()?.scrollY ?: 0
     if (!append) { providerResults = emptyList(); pluginResults = emptyList() }
     toast(t("source.search.count").format(providers.size + plugins.size))
-    Thread {
-        val pool = java.util.concurrent.Executors.newFixedThreadPool(minOf(6, providers.size + plugins.size))
+    providerSearchThread?.interrupt()
+    val worker = Thread {
+        val pool = AppExecutors.io
+        val futures = mutableListOf<java.util.concurrent.Future<*>>()
         try {
             val tasks = mutableListOf<java.util.concurrent.Callable<Triple<String, Result<List<ProviderSearch.Track>>?, Result<List<org.json.JSONObject>>?>>>()
             tasks += providers.map { provider -> java.util.concurrent.Callable {
@@ -1227,7 +1230,7 @@ private fun MainActivity.searchAggregateProviders(body: LinearLayout, providers:
                 Triple(entry.descriptor.id, null as Result<List<ProviderSearch.Track>>?, runCatching { pluginSearch(entry, query, page) })
             } }
             val completion = java.util.concurrent.ExecutorCompletionService<Triple<String, Result<List<ProviderSearch.Track>>?, Result<List<org.json.JSONObject>>?>>(pool)
-            tasks.forEach(completion::submit)
+            futures += tasks.map(completion::submit)
             val enabledData = providers.map { it.id }.toSet()
             val enabledPlugins = plugins.map { it.descriptor.id }.toSet()
             var received = 0
@@ -1262,8 +1265,12 @@ private fun MainActivity.searchAggregateProviders(body: LinearLayout, providers:
                 if (failed.isNotEmpty()) toast(t("source.search.unavailable").format(failed.distinct().joinToString(", ")))
                 else if (added == 0) toast(t(if (append) "source.search.no_more" else "plugin.search.empty"))
             }
-        } finally { pool.shutdownNow() }
-    }.start()
+        } finally {
+            futures.forEach { it.cancel(true) }
+        }
+    }.apply { name = "provider-search"; isDaemon = true }
+    providerSearchThread = worker
+    worker.start()
 }
 
 internal fun MainActivity.refreshProviderUi() {

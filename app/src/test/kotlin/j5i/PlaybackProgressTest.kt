@@ -5,6 +5,13 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class PlaybackProgressTest {
+    @Test fun pixelCatCyclesThroughFourPoses() {
+        val frames = (0..3).map { PlaybackProgressDrawable.catFrame((it + .5f) / 12f) }
+        assertEquals(4, frames.distinct().size)
+        assertTrue(frames.all { frame -> frame.size == 9 && frame.all { it.length == 20 } })
+        assertEquals(frames.first(), PlaybackProgressDrawable.catFrame(4.5f / 12f))
+    }
+
     @Test fun styleKeysRoundTripAndUnknownValuesUseComet() {
         assertEquals(10, PlaybackProgressStyle.entries.size)
         assertEquals(10, PlaybackProgressStyle.entries.map { it.key }.distinct().size)

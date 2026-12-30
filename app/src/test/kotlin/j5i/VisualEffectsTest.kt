@@ -405,7 +405,7 @@ class VisualEffectsTest {
     }
     @Test fun creativeRecipesRoundTripAndRejectInvalidValues() {
         val original = VisualCreative(hue = 125, overlay = 19, watermark = true, mode = 3,
-            intensity = 145, backgroundMask = true, watermarkText = "听见星河")
+            intensity = 145, backgroundMask = true, watermarkText = "听见星河", watermarkRandom = true, watermarkCount = 8)
         assertEquals(original, VisualCreative.decode(original.encode()))
         assertEquals(100, VisualCreative.decode("{\"version\":1,\"hue\":0,\"overlay\":0}").intensity)
         assertEquals("", VisualCreative.decode("{\"version\":1,\"hue\":0,\"overlay\":0}").outroText)
@@ -423,6 +423,16 @@ class VisualEffectsTest {
         )
         assertEquals(12, legacyLyrics.lyricOffset)
         assertEquals(100, legacyLyrics.lyricFontSize)
+        val legacyWatermark = VisualCreative.decode(
+            org.json.JSONObject().put("version", 1).put("hue", 0).put("overlay", 0)
+                .put("watermarkText", "8D Music").toString()
+        )
+        assertEquals("空间音频", legacyWatermark.watermarkText)
+        assertEquals("空间音频", VisualCreative().watermarkText)
+        assertEquals("空间音频", VisualCreative.decode(legacyWatermark.copy(watermarkText = "空间音乐").encode()).watermarkText)
+        assertEquals(5, legacyWatermark.watermarkCount)
+        assertEquals(10, VisualCreative.decode(legacyWatermark.copy(watermarkCount = 99).encode()).watermarkCount)
+        assertEquals(false, legacyWatermark.watermarkRandom)
         assertFailsWith<IllegalArgumentException> { VisualCreative.decode("{\"version\":1,\"hue\":0,\"overlay\":0,\"outroMotifs\":0}") }
         assertFailsWith<IllegalArgumentException> { VisualCreative.decode("{\"version\":1,\"hue\":999,\"overlay\":0}") }
         assertFailsWith<IllegalArgumentException> { VisualCreative.decode("{\"version\":1,\"hue\":0,\"overlay\":0,\"mode\":999}") }

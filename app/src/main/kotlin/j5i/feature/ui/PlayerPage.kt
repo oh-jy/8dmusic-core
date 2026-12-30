@@ -1196,6 +1196,26 @@ internal class PlayerPage(private val activity: MainActivity) {
         refreshImageMotion()
     }
 
+    fun refreshProgress() {
+        val live = activity.isLive
+        val player = activity.service?.player
+        val playing = if (live) activity.service?.radio?.isPlaying == true else player?.isPlaying == true
+        currentTime.text = when {
+            live -> "● LIVE · ${activity.t("ui.radio.live")}"
+            activity.seeking -> currentTime.text?.toString() ?: activity.time(player?.position ?: 0.0)
+            else -> activity.time(activity.service?.playbackPosition ?: 0.0)
+        }
+        durationTime.text = if (live) activity.t("status.playing").takeIf { playing } ?: activity.playbackStatus
+            else activity.time(activity.service?.playbackDuration ?: 0.0)
+        seek.isEnabled = !live
+        ThemeUi.setPlaybackSeekBarPlaying(seek, playing && !live && activity.pageActive)
+        if (live || !activity.seeking) {
+            val position = activity.service?.playbackPosition ?: 0.0
+            val duration = activity.service?.playbackDuration ?: 0.0
+            seek.progress = if (duration > 0.0) (position / duration * 1000.0).toInt() else 0
+        }
+    }
+
     private fun dominantCoverColor(bitmap: Bitmap, darkBackground: Boolean): Int {
         val swatches = Palette.from(bitmap).maximumColorCount(24).generate().swatches
         val dominant = swatches.maxByOrNull { it.population }

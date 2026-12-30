@@ -195,8 +195,12 @@ internal fun mapLyricsToNotes(score: StaffScore, lines: List<LyricLine>): List<S
         val charCount = chars.size
         val noteCount = notes.size
         val assignments = IntArray(charCount) { charIndex ->
-            if (charCount <= noteCount) charIndex
-            else ((charIndex.toLong() * noteCount) / charCount).toInt().coerceIn(0, noteCount - 1)
+            if (charCount <= noteCount) {
+                if (charCount == 1) 0
+                else (charIndex.toLong() * (noteCount - 1) / (charCount - 1)).toInt()
+            } else {
+                ((charIndex.toLong() * noteCount) / charCount).toInt().coerceIn(0, noteCount - 1)
+            }
         }
         val slots = IntArray(noteCount)
         for (noteIndex in assignments) slots[noteIndex]++

@@ -201,6 +201,8 @@ class StaffScoreParserTest {
         assertEquals(1_500.0, mapped[3].endMs, 0.0001)
         assertEquals(1, mapped[3].slot)
         assertEquals(2, mapped[3].slots)
+        val spread = mapLyricsToNotes(score, listOf(LyricLine(0L, "歌词")))
+        assertEquals(listOf(0.0, 1_500.0), spread.map { it.noteStartMs })
     }
 
     @Test fun mergesPreviewExtensionsOnAbsoluteGridAndKeepsIncomplete() {
