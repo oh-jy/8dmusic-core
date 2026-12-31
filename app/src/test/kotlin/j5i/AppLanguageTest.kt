@@ -10,7 +10,7 @@ class AppLanguageTest {
             "player.image.motion.off", "cover.search", "cover.search_hint", "cover.saved_linked")
         for (language in listOf(AppLanguage.SIMPLIFIED, AppLanguage.TRADITIONAL, AppLanguage.ENGLISH)) {
             for (key in keys) kotlin.test.assertNotEquals(key, AppLanguage.textForLanguage(language, key))
-            kotlin.test.assertTrue(AppLanguage.textForLanguage(language, "player.sleep_timer.remaining").format(60L).contains("60"))
+            kotlin.test.assertTrue(AppLanguage.textForLanguage(language, "player.sleep_timer.remaining").format("00:59").contains("00:59"))
             kotlin.test.assertTrue(AppLanguage.textForLanguage(language, "cover.found").format(8).contains("8"))
         }
     }

@@ -20,6 +20,8 @@ import j5i.spatial8d.feature.playback.togglePlaybackRecording
 import j5i.spatial8d.feature.source.downloadOnlineFavorite
 import j5i.spatial8d.feature.source.openCurrentRadioSchedule
 import j5i.spatial8d.feature.source.openOnlineSearch
+import j5i.spatial8d.feature.source.playbackCommentTrack
+import j5i.spatial8d.feature.source.showOnlineTrackComments
 import j5i.spatial8d.feature.source.showProviderManager
 import j5i.spatial8d.feature.source.showSourceSheet
 import j5i.spatial8d.feature.source.tryRadioSource
@@ -522,22 +524,30 @@ internal fun MainActivity.showMiniPlayerMoreSheet() {
             Triple(t("settings.transfer"), R.drawable.ic_list_music) { showTransferSheet() },
             Triple(t("settings"), R.drawable.ic_settings) { showSettingsSheet() }
         )
-        pickOption(t("player.more"), actions.map { it.first }, -1,
+        pickOption(t("player.more"), actions.map { it.first }, -1, twoColumns = true,
             optionIcons = { actions[it].second }) { actions[it].third() }
         return
     }
-    val actions = listOf<Triple<String, Int?, () -> Unit>>(
-        Triple(t("practice.ab"), R.drawable.ic_timer) { showAbLoopSheet() },
-        Triple(t("practice.separate"), R.drawable.ic_audio_lines) { showSeparationSheet() },
-        Triple(t("settings.transfer"), R.drawable.ic_list_music) { showTransferSheet() },
-        Triple(t("player.related_search"), R.drawable.ic_search) { showLyricsSearch() },
-        Triple(t("metadata.edit"), R.drawable.ic_note) { if (!isLive) showMetadataEditor() },
-        Triple(t("tools.jianpu"), R.drawable.ic_note) { showJianpuSheet() },
-        Triple(t("player.song_list"), R.drawable.ic_list_music) { showPlaylist() },
-        Triple(t("settings"), R.drawable.ic_settings) { showSettingsSheet() }
-    )
-    pickOption(t("player.more"), actions.map { it.first }, -1,
+    val actions = buildList<Triple<String, Int?, () -> Unit>> {
+        add(Triple(t("practice.ab"), R.drawable.ic_timer) { showAbLoopSheet() })
+        add(Triple(t("practice.separate"), R.drawable.ic_audio_lines) { showSeparationSheet() })
+        add(Triple(t("settings.transfer"), R.drawable.ic_list_music) { showTransferSheet() })
+        add(Triple(t("player.related_search"), R.drawable.ic_search) { showLyricsSearch() })
+        add(Triple(t("metadata.edit"), R.drawable.ic_note) { if (!isLive) showMetadataEditor() })
+        add(Triple(t("tools.jianpu"), R.drawable.ic_note) { showJianpuSheet() })
+        add(Triple(t("player.song_list"), R.drawable.ic_list_music) { showPlaylist() })
+        add(Triple(t("settings"), R.drawable.ic_settings) { showSettingsSheet() })
+    }
+    pickOption(t("player.more"), actions.map { it.first }, -1, twoColumns = true,
         optionIcons = { actions[it].second }) { actions[it].third() }
+}
+
+internal fun MainActivity.showCurrentTrackComments() {
+    if (isLive) return
+    val item = currentItem ?: return
+    val track = playbackCommentTrack(item, onlineCommentReference)
+        ?: playbackCommentTrack(item, onlineQueue.firstOrNull { it.id == item.id })
+    showOnlineTrackComments(item, track)
 }
 
 internal fun MainActivity.toggleCurrentFavorite() {

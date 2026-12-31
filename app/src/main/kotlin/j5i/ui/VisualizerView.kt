@@ -202,7 +202,7 @@ class VisualizerView(context: Context) : LinearLayout(context) {
         updateMode()
     }
     var dark = true
-        set(value) { field = value; canvas.dark = value; staffView.dark = value; updateMode() }
+        set(value) { field = value; canvas.dark = value; staffView.dark = value; danmakuOverlay.dark = value; updateMode() }
     private val canvas = AudioCanvas(context, pcmClock).apply {
         onRhythmFlashPulse = { level -> this@VisualizerView.onRhythmFlashPulse?.invoke(level) }
     }
@@ -233,6 +233,7 @@ class VisualizerView(context: Context) : LinearLayout(context) {
         creative = value
         creativePreferences.edit().putString("settings", value.encode()).apply()
         canvas.creative = value
+        danmakuOverlay.configure(value.danmaku)
         lyricOverlay.applyStyle(value.lyricLines, value.lyricOffset, value.lyricEffect, value.lyricFontSize)
         staffView.lyricsVisible = value.lyricVisible
         if (previous.lyricVisible != value.lyricVisible) updateMode() else canvas.invalidate()
@@ -455,6 +456,13 @@ class VisualizerView(context: Context) : LinearLayout(context) {
         postDelayed(hideNatureVisualStyle, 5000L)
     }
     private val lyricOverlay = LyricOverlay(context, pcmClock)
+    private val danmakuOverlay = CommentDanmakuView(context)
+    internal fun setCommentDanmaku(comments: List<String>) = danmakuOverlay.setComments(comments)
+    internal fun appendCommentDanmaku(comments: List<String>) = danmakuOverlay.appendComments(comments)
+    internal var onCommentDanmakuBatchFinished: (() -> Unit)?
+        get() = danmakuOverlay.onBatchFinished
+        set(value) { danmakuOverlay.onBatchFinished = value }
+    internal fun setCommentDanmakuPlaying(playing: Boolean) { danmakuOverlay.playing = playing }
     private var exclusive = false
     private var visualMode = 0
     private val layers = booleanArrayOf(true, true, true, true)
@@ -527,6 +535,7 @@ class VisualizerView(context: Context) : LinearLayout(context) {
         staffView.setOnTouchListener { _, event -> handleCanvasTouch(event) }
         stage.addView(staffView, FrameLayout.LayoutParams(-1, -1))
         stage.addView(lyricOverlay, FrameLayout.LayoutParams(-1, -1))
+        stage.addView(danmakuOverlay, FrameLayout.LayoutParams(-1, -1))
         stage.addView(sandButton, FrameLayout.LayoutParams(-2, dp(44f), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
         stage.addView(sandLiveLabel, FrameLayout.LayoutParams(-1, -1))
         stage.addView(graphStyle, FrameLayout.LayoutParams(dp(140f), dp(32f), Gravity.TOP or Gravity.START).apply {
@@ -539,6 +548,7 @@ class VisualizerView(context: Context) : LinearLayout(context) {
         stage.addView(effectButton)
         updateMode()
         canvas.creative = creative
+        danmakuOverlay.configure(creative.danmaku)
         lyricOverlay.applyStyle(creative.lyricLines, creative.lyricOffset, creative.lyricEffect, creative.lyricFontSize)
         staffView.lyricsVisible = creative.lyricVisible
         lyricOverlay.onOffsetChanged = { offset ->
@@ -890,6 +900,7 @@ class VisualizerView(context: Context) : LinearLayout(context) {
         sandLiveLabel.setTextColor(ThemeUi.palette(dark).text)
         if (avatar) spatialAvatar.bringToFront()
         if (showsLyrics) lyricOverlay.bringToFront()
+        danmakuOverlay.bringToFront()
         canvas.invalidate()
         stage.invalidate()
         effectButton.bringToFront()

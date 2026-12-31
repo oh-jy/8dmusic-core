@@ -717,6 +717,7 @@ internal fun MainActivity.populateSourceSheet(body: LinearLayout, online: Boolea
         return
     }
     val sources = listOf("@aggregate" to t("source.aggregate")) + entries.map { it.definition.id to it.definition.name } + visiblePlugins.map { it.descriptor.id to it.descriptor.name }
+    val sourceNames = sources.toMap()
     val selected = sources.firstOrNull { it.first == providerSelection } ?: sources.first()
     providerSelection = selected.first
     val sourceButtons = ThemeUi.row(this)
@@ -902,11 +903,12 @@ internal fun MainActivity.populateSourceSheet(body: LinearLayout, online: Boolea
         addView(compactButton(t("source.playlist.save")) { showOnlinePlaylistPicker(visibleTracks) })
     })
     val rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-    fun addTrack(title: String, artist: String, sourceId: String, item: MusicItem, available: Boolean = true,
-        badges: List<String> = emptyList(), details: String = "", showMore: Boolean = true, play: () -> Unit) {
-        val index = rows.childCount
-        rows.addView(ThemeUi.row(this).apply {
-            tag = "track:${item.id}"
+    fun addTrack(target: LinearLayout, track: OnlineTrackRow, rowTag: String = "track:${track.item.id}",
+        closeParent: () -> Unit = {}) {
+        val item = track.item
+        val index = target.childCount
+        target.addView(ThemeUi.row(this).apply {
+            tag = rowTag
             val active = !isLive && currentItem?.id == item.id
             setPadding(ThemeUi.dp(this@populateSourceSheet, 8f), ThemeUi.dp(this@populateSourceSheet, 4f),
                 ThemeUi.dp(this@populateSourceSheet, 8f), ThemeUi.dp(this@populateSourceSheet, 4f))
@@ -914,7 +916,7 @@ internal fun MainActivity.populateSourceSheet(body: LinearLayout, online: Boolea
             addView(LinearLayout(this@populateSourceSheet).apply {
                 orientation = LinearLayout.VERTICAL
                 addView(ThemeUi.row(this@populateSourceSheet).apply {
-                    badges.forEach { badge ->
+                    track.badges.forEach { badge ->
                         addView(ThemeUi.text(this@populateSourceSheet, badge, 9f, palette,
                             bold = true, role = ThemeUi.ROLE_ACCENT).apply {
                             background = ThemeUi.bgDrawable(this@populateSourceSheet, palette.control, 4f)
@@ -926,31 +928,35 @@ internal fun MainActivity.populateSourceSheet(body: LinearLayout, online: Boolea
                             }
                         })
                     }
-                    addView(ThemeUi.text(this@populateSourceSheet, (if (active) "▶ " else "") + title,
+                    addView(ThemeUi.text(this@populateSourceSheet, (if (active) "▶ " else "") + item.name,
                         11f, palette, bold = active, role = if (active) ThemeUi.ROLE_ACCENT else ThemeUi.ROLE_TEXT).apply {
                         ThemeUi.hideOverflow(this)
                         layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
                     })
                 })
                 val duration = if (item.duration > 0) " · ${item.duration / 60000}:${"%02d".format(item.duration / 1000 % 60)}" else ""
-                addView(ThemeUi.text(this@populateSourceSheet, "$artist · ${sources.firstOrNull { it.first == sourceId }?.second ?: sourceId}$duration", 9f, palette, role = ThemeUi.ROLE_SUB).apply {
+                val source = sourceNames[track.sourceId] ?: track.sourceId
+                addView(ThemeUi.text(this@populateSourceSheet, "${item.artist} · $source$duration", 9f, palette, role = ThemeUi.ROLE_SUB).apply {
                     ThemeUi.hideOverflow(this)
                 })
-                if (details.isNotBlank()) addView(ThemeUi.text(this@populateSourceSheet, details, 9f, palette, role = ThemeUi.ROLE_FAINT).apply {
+                if (track.details.isNotBlank()) addView(ThemeUi.text(this@populateSourceSheet, track.details, 9f, palette, role = ThemeUi.ROLE_FAINT).apply {
                     ThemeUi.hideOverflow(this)
                 })
             }, LinearLayout.LayoutParams(0, -2, 1f))
-            if (showMore) addView(ThemeUi.text(this@populateSourceSheet, "⋯", 18f, palette, role = ThemeUi.ROLE_ACCENT).apply {
-                    contentDescription = "$title, ${t("playlist.more")}"
+            if (!track.isCatalog) addView(ThemeUi.text(this@populateSourceSheet, "⋯", 18f, palette, role = ThemeUi.ROLE_ACCENT).apply {
+                    contentDescription = "${item.name}, ${t("playlist.more")}"
                     setPadding(ThemeUi.dp(this@populateSourceSheet, 10f), 0, ThemeUi.dp(this@populateSourceSheet, 10f), 0)
-                    setOnClickListener { showOnlineTrackActions(item) }
+                    setOnClickListener {
+                        closeParent()
+                        showOnlineTrackActions(item)
+                    }
                 })
-            addView(ThemeUi.text(this@populateSourceSheet, if (available) "${t("play")} ▸" else t("source.no_audio"), 10f, palette, role = ThemeUi.ROLE_ACCENT))
-            setOnClickListener { play() }
+            addView(ThemeUi.text(this@populateSourceSheet, if (track.available) "${t("play")} ▸" else t("source.no_audio"), 10f, palette, role = ThemeUi.ROLE_ACCENT))
+            setOnClickListener { closeParent(); track.play() }
             ThemeUi.pressFeedback(this)
         })
     }
-    visiblePluginResults.forEach { (id, track) ->
+    val pluginRows = visiblePluginResults.map { (id, track) ->
         val item = j5i.spatial8d.provider.ProviderTrackRef.plugin(id, track)
         val isCatalog = track.optBoolean("playlist")
         val parts = track.optInt("partCount", 1)
@@ -959,45 +965,85 @@ internal fun MainActivity.populateSourceSheet(body: LinearLayout, online: Boolea
             if (track.optString("mvUrl").isNotBlank()) add("【MV】")
             if (track.optBoolean("compilation")) add(t("source.collection.count").format(parts)) else if (id == "platform.bilibili") add(t("video.title"))
         }
-            addTrack(item.name, item.artist, id, item, available = !isCatalog, badges = badges,
-                details = onlinePluginTrackDetail(track), showMore = !isCatalog) {
-                if (isCatalog) { expandPluginCatalog(id, track); return@addTrack }
-                val visibleResults = visiblePluginResults
-                val visibleItems = visibleResults.map { (providerId, result) ->
-                    j5i.spatial8d.provider.ProviderTrackRef.plugin(providerId, result)
-                }
-                stageOnlineQueue(visibleItems, id, item.id)
+        OnlineTrackRow(item, id, track.getString("id"), available = !isCatalog, badges = badges,
+            details = onlinePluginTrackDetail(track), isCatalog = isCatalog,
+            groupable = !isCatalog && id != "platform.bilibili" && !track.optBoolean("compilation")) {
+            if (isCatalog) { expandPluginCatalog(id, track); return@OnlineTrackRow }
+            val visibleItems = visiblePluginResults.map { (providerId, result) ->
+                j5i.spatial8d.provider.ProviderTrackRef.plugin(providerId, result)
+            }
+            stageOnlineQueue(visibleItems, id, item.id)
             // Search metadata can under-report Bilibili's P count; already
             // expanded BV:cid entries are individual playable parts.
             if (shouldExpandPluginTrack(id, track.optString("id"), track.optBoolean("compilation"))) expandPluginTrack(id, track)
             else playPluginTrack(id, track)
         }
     }
-    visibleProviderResults.forEach { (id, track) ->
+    val providerRows = visibleProviderResults.map { (id, track) ->
         val item = j5i.spatial8d.provider.ProviderTrackRef.declarative(id, track)
-            val badges = buildList {
-                if (track.vip) add("【V】")
-                if (track.mvUrl.isNotBlank()) add("【MV】")
+        val badges = buildList {
+            if (track.vip) add("【V】")
+            if (track.mvUrl.isNotBlank()) add("【MV】")
+        }
+        OnlineTrackRow(item, id, track.id, track.audioUrl != null, badges = badges,
+            details = onlineDeclarativeTrackDetail(track)) {
+            val visibleItems = visibleProviderResults.map { (providerId, result) ->
+                j5i.spatial8d.provider.ProviderTrackRef.declarative(providerId, result)
             }
-            addTrack(track.title, track.artist, id, item, track.audioUrl != null, badges = badges,
-                details = onlineDeclarativeTrackDetail(track)) {
-                val visibleResults = visibleProviderResults
-                val visibleItems = visibleResults.map { (providerId, result) ->
-                    j5i.spatial8d.provider.ProviderTrackRef.declarative(providerId, result)
-                }
-                stageOnlineQueue(visibleItems, id, item.id)
+            stageOnlineQueue(visibleItems, id, item.id)
             val entry = providerStore.list().firstOrNull { it.enabled && it.definition.id == id }
             val url = track.audioUrl
-            if (entry == null || url == null) { toast(t("source.unavailable")); return@addTrack }
+            if (entry == null || url == null) { toast(t("source.unavailable")); return@OnlineTrackRow }
             if (url.startsWith("http://", true) && !entry.definition.usesHttp) {
                 toast(t("source.http.denied"))
-                return@addTrack
+                return@OnlineTrackRow
             }
-            if (recordingKind.isNotEmpty()) { toast(t("plugin.stop_recording")); return@addTrack }
+            if (recordingKind.isNotEmpty()) { toast(t("plugin.stop_recording")); return@OnlineTrackRow }
             onlinePlayingUri = item.uri
             dismissSource()
             load(item)
         }
+    }
+    val trackRows = pluginRows + providerRows
+    if (selected.first == "@aggregate") {
+        groupOnlineTrackRows(trackRows).forEach { (key, variants) ->
+            val rowTag = "track:group:$key"
+            if (variants.size == 1) {
+                addTrack(rows, variants.first(), rowTag)
+            } else {
+                val title = variants.first().item.name
+                val sourceList = variants.map { it.sourceId }.distinct().joinToString(" · ") { sourceNames[it] ?: it }
+                val active = !isLive && variants.any { it.item.id == currentItem?.id }
+                rows.addView(ThemeUi.row(this).apply {
+                    tag = rowTag
+                    val inset = ThemeUi.dp(this@populateSourceSheet, 8f)
+                    setPadding(inset, inset, inset, inset)
+                    minimumHeight = ThemeUi.controlHeight(this@populateSourceSheet, 44f)
+                    background = ThemeUi.alternatingRowBackground(this, palette, rows.childCount, active)
+                    addView(LinearLayout(this@populateSourceSheet).apply {
+                        orientation = LinearLayout.VERTICAL
+                        addView(ThemeUi.text(this@populateSourceSheet, (if (active) "▶ " else "") + title,
+                            ThemeUi.TEXT_BODY, palette, bold = active).apply { ThemeUi.hideOverflow(this) })
+                        addView(ThemeUi.text(this@populateSourceSheet, sourceList, ThemeUi.TEXT_META, palette,
+                            role = ThemeUi.ROLE_SUB).apply { ThemeUi.hideOverflow(this) })
+                    }, LinearLayout.LayoutParams(0, -2, 1f))
+                    val count = t("source.group.versions").format(variants.size)
+                    addView(ThemeUi.text(this@populateSourceSheet, "$count ›", ThemeUi.TEXT_META, palette, role = ThemeUi.ROLE_ACCENT))
+                    contentDescription = "$title, $sourceList, $count"
+                    isFocusable = true
+                    setOnClickListener {
+                        lateinit var picker: android.app.Dialog
+                        picker = ThemeUi.showSheet(this@populateSourceSheet, palette, title, t("source.group.choose")) {
+                            variants.forEach { variant -> addTrack(this, variant) { picker.dismiss() } }
+                        }
+                        picker.show()
+                    }
+                    ThemeUi.pressFeedback(this)
+                })
+            }
+        }
+    } else {
+        trackRows.forEach { addTrack(rows, it) }
     }
     if (providerResults.any { selected.first == "@aggregate" || it.first == selected.first } || pluginResults.any { selected.first == "@aggregate" || it.first == selected.first }) rows.addView(ThemeUi.button(this, palette, t("source.more")) {
         onlinePage++
@@ -1014,6 +1060,7 @@ internal fun shouldExpandPluginTrack(source: String, trackId: String, compilatio
     if (source == "platform.bilibili") !trackId.matches(Regex("BV[0-9A-Za-z]+:[0-9]+")) else compilation
 
 internal fun MainActivity.showOnlineTrackActions(item: MusicItem) {
+    val commentTrack = onlineCommentTrack(item.uri)
     lateinit var sheet: android.app.Dialog
     sheet = ThemeUi.showSheet(this, palette, item.name.take(28), "${item.artist} · ${t("source.online.hint")}") {
         addView(ThemeUi.button(this@showOnlineTrackActions, palette, t("source.queue.add")) {
@@ -1026,6 +1073,10 @@ internal fun MainActivity.showOnlineTrackActions(item: MusicItem) {
         })
         addView(ThemeUi.button(this@showOnlineTrackActions, palette, t("download.title")) {
             sheet.dismiss(); downloadOnlineTrack(item)
+        })
+        if (commentTrack != null) addView(ThemeUi.button(this@showOnlineTrackActions, palette, t("source.comments")) {
+            sheet.dismiss()
+            showOnlineTrackComments(item, commentTrack)
         })
         if (item.uri.startsWith("online://plugin/")) {
             val mv = Uri.parse(item.uri).getQueryParameter("mv").orEmpty()
@@ -1147,9 +1198,10 @@ internal fun MainActivity.addOnlineToPlaylist(index: Int, items: List<MusicItem>
     return count
 }
 
-private fun MainActivity.pluginSearch(entry: j5i.spatial8d.provider.ProviderPluginStore.Entry, query: String, page: Int): List<org.json.JSONObject> {
+internal fun MainActivity.pluginSearch(entry: j5i.spatial8d.provider.ProviderPluginStore.Entry, query: String, page: Int,
+    useCredentials: Boolean = true): List<org.json.JSONObject> {
     val request = org.json.JSONObject().put("version", 1).put("operation", "search").put("query", query).put("page", page)
-        .put("cookie", ProviderCredentials(this).get(entry.descriptor.id))
+        .put("cookie", if (useCredentials) ProviderCredentials(this).get(entry.descriptor.id) else "")
     val response = org.json.JSONObject(j5i.spatial8d.provider.ProviderPluginRunner.invoke(this, entry, request.toString()))
     val rows = response.getJSONArray("tracks")
     require(rows.length() <= 100)

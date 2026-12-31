@@ -208,7 +208,7 @@ private val placeholderArtistNames = setOf(
 )
 
 /** 过滤占位歌手名和常见乱码，避免把无效名称当成真实歌手去匹配图片。 */
-private fun cleanArtistName(value: String): String? {
+internal fun cleanArtistName(value: String): String? {
     val name = value.trim()
     if (name.isBlank() || name.lowercase(Locale.ROOT) in placeholderArtistNames) return null
     val garbled = name.any { it == '\uFFFD' || (it.isISOControl() && !it.isWhitespace()) } ||

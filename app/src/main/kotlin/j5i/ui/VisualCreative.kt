@@ -20,7 +20,8 @@ internal data class VisualCreative(val hue: Int = 0, val overlay: Int = 0, val w
     val lyricVisible: Boolean = true, val lyricLines: Int = 3,
     val lyricOffset: Int = 0, val lyricEffect: Int = 0, val lyricFontSize: Int = 100,
     val lyricBackgroundAlpha: Int = 100, val lyricBackgroundBlur: Int = 28,
-    val rhythmFlash: Boolean = false, val watermarkCount: Int = DEFAULT_WATERMARK_COUNT) {
+    val rhythmFlash: Boolean = false, val watermarkCount: Int = DEFAULT_WATERMARK_COUNT,
+    val danmaku: DanmakuSettings = DanmakuSettings()) {
     fun encode(): String = JSONObject().put("version", 1).put("hue", hue).put("overlay", overlay)
         .put("watermark", watermark).put("backgroundAlpha", backgroundAlpha).put("density", density)
         .put("brightness", brightness).put("watermarkPosition", watermarkPosition).put("intensity", intensity)
@@ -34,6 +35,7 @@ internal data class VisualCreative(val hue: Int = 0, val overlay: Int = 0, val w
         .put("lyricFontSize", lyricFontSize)
         .put("lyricBackgroundAlpha", lyricBackgroundAlpha).put("lyricBackgroundBlur", lyricBackgroundBlur)
         .put("rhythmFlash", rhythmFlash)
+        .put("danmaku", danmaku.encode())
         .apply { mode?.let { put("mode", it) } }.toString()
 
     companion object {
@@ -84,7 +86,7 @@ internal data class VisualCreative(val hue: Int = 0, val overlay: Int = 0, val w
                 outroText, outroMotif, outroDuration, outroMotifs, json.optBoolean("randomVisual", false), randomMinSeconds,
                 randomMaxSeconds, randomModes, lyricVisible, lyricLines, lyricOffset, lyricEffect, lyricFontSize,
                 lyricBackgroundAlpha, lyricBackgroundBlur,
-                json.optBoolean("rhythmFlash", false), watermarkCount)
+                json.optBoolean("rhythmFlash", false), watermarkCount, DanmakuSettings.decode(json.optJSONObject("danmaku")))
         }
     }
 }

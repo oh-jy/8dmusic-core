@@ -12,6 +12,7 @@ import android.graphics.Path
 import android.graphics.RectF
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.Gravity
 import android.view.MotionEvent
@@ -24,6 +25,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
+import androidx.core.view.children
 import j5i.spatial8d.MainActivity
 import j5i.spatial8d.R
 import j5i.spatial8d.core.RadioStation
@@ -40,6 +42,9 @@ import j5i.spatial8d.ui.ThemeUi
 import j5i.spatial8d.ui.updatePlaybackIcon
 import kotlin.math.min
 import kotlin.math.roundToInt
+
+internal fun sleepCountdownSeconds(deadlineMillis: Long, nowMillis: Long): Long =
+    ((deadlineMillis - nowMillis).coerceAtLeast(0L) + 999L) / 1000L
 
 /**
  * 独立播放页：媒体区（专辑/歌手/歌词）、快捷入口、标题进度、播放控制与底部四项固定功能。
@@ -142,6 +147,8 @@ internal class PlayerPage(private val activity: MainActivity) {
     private val loopButton: LinearLayout
     private val favoriteButton: LinearLayout
     private val timerButton: LinearLayout
+    private val commentButton: LinearLayout
+    private var shownSleepCountdown: Long? = null
     private val searchButton: LinearLayout
     private val listButton: LinearLayout
     private val recordButton: LinearLayout
@@ -205,6 +212,9 @@ internal class PlayerPage(private val activity: MainActivity) {
         favoriteLabel = favoriteButton.getChildAt(1) as TextView
         timerButton = bottomAction(R.drawable.ic_timer, activity.t("player.sleep_timer")) {
             activity.showSleepTimerSheet()
+        }
+        commentButton = bottomAction(R.drawable.ic_comment, activity.t("source.comments")) {
+            activity.showCurrentTrackComments()
         }
         searchButton = bottomAction(R.drawable.ic_search, activity.t("player.related_search")) {
             activity.showLyricsSearch()
@@ -653,7 +663,8 @@ internal class PlayerPage(private val activity: MainActivity) {
             addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
                 val inset = ThemeUi.space(activity, 9f)
                 val gap = ThemeUi.space(activity, 4f)
-                val cell = (view.width - 2 * inset - 4 * gap) / 5f
+                val actionCount = actionHost.children.count { it.visibility != View.GONE }.coerceAtLeast(1)
+                val cell = (view.width - 2 * inset - (actionCount - 1) * gap) / actionCount.toFloat()
                 val margin = (inset + cell / 2f - ThemeUi.dp(activity, 19f))
                     .roundToInt().coerceAtLeast(0)
                 val lp = moreButton.layoutParams as FrameLayout.LayoutParams
@@ -680,7 +691,7 @@ internal class PlayerPage(private val activity: MainActivity) {
                 ThemeUi.space(activity, 9f), ThemeUi.space(activity, 8f)
             )
         }
-        listOf(loopButton, favoriteButton, timerButton, searchButton, listButton).forEachIndexed { index, action ->
+        listOf(loopButton, favoriteButton, timerButton, commentButton, searchButton, listButton).forEachIndexed { index, action ->
             actionHost.addView(action, LinearLayout.LayoutParams(0, ThemeUi.controlHeight(activity, 48f), 1f).apply {
                 if (index > 0) leftMargin = ThemeUi.space(activity, 4f)
             })
@@ -1091,16 +1102,13 @@ internal class PlayerPage(private val activity: MainActivity) {
         if (live || replay) searchButton.setOnClickListener { activity.openCurrentRadioSchedule() }
         else searchButton.setOnClickListener { activity.showLyricsSearch() }
         val timerActive = activity.sleepTimerTask != null
-        val remainingMinutes = ((activity.sleepTimerDeadline - android.os.SystemClock.elapsedRealtime() + 59_999L)
-            / 60_000L).coerceAtLeast(0)
-        (timerButton.getChildAt(1) as TextView).text = if (timerActive)
-            activity.t("player.sleep_timer.remaining").format(remainingMinutes) else activity.t("player.sleep_timer")
+        commentButton.visibility = if (live) View.GONE else View.VISIBLE
+        commentButton.isEnabled = activity.currentItem != null
+        commentButton.alpha = if (commentButton.isEnabled) 1f else .4f
+        refreshSleepTimerLabel(force = true)
         timerButton.isSelected = timerActive
         (timerButton.getChildAt(0) as ImageView).imageTintList = ColorStateList.valueOf(
             if (timerActive) activity.palette.accent else activity.palette.sub)
-        timerButton.contentDescription = if (timerActive)
-            "${activity.t("player.sleep_timer")} · ${activity.t("player.sleep_timer.remaining").format(remainingMinutes)}"
-            else activity.t("player.sleep_timer")
         val recording = if (live) activity.recordingKind == "playback" else activity.isMicRecording()
         recordLabel.text = activity.t(if (recording) "playlist.record.stop" else if (live) "ui.record.radio" else "playlist.record")
         recordIcon.setImageResource(if (recording) R.drawable.ic_record_stop else R.drawable.ic_record)
@@ -1196,7 +1204,21 @@ internal class PlayerPage(private val activity: MainActivity) {
         refreshImageMotion()
     }
 
+    private fun refreshSleepTimerLabel(force: Boolean = false) {
+        val remaining = if (activity.sleepTimerTask != null) {
+            sleepCountdownSeconds(activity.sleepTimerDeadline, SystemClock.elapsedRealtime())
+        } else null
+        if (!force && remaining == shownSleepCountdown) return
+        shownSleepCountdown = remaining
+        val title = activity.t("player.sleep_timer")
+        val countdown = remaining?.let { activity.time(it.toDouble()) }
+        (timerButton.getChildAt(1) as TextView).text = countdown ?: title
+        timerButton.contentDescription = if (countdown == null) title
+            else "$title · ${activity.t("player.sleep_timer.remaining").format(countdown)}"
+    }
+
     fun refreshProgress() {
+        if (root.visibility == View.VISIBLE) refreshSleepTimerLabel()
         val live = activity.isLive
         val player = activity.service?.player
         val playing = if (live) activity.service?.radio?.isPlaying == true else player?.isPlaying == true

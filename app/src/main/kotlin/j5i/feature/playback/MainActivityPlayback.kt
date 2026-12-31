@@ -107,6 +107,7 @@ internal fun MainActivity.loadRadioReplay(station: j5i.spatial8d.core.RadioStati
 }
 
 internal fun MainActivity.prepareOnlineSelection(item: MusicItem, status: String): Int {
+    onlineCommentReference = item
     val generation = ++loadGeneration
     playbackLoadingHintGeneration = generation
     ++radioGeneration

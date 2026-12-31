@@ -473,6 +473,10 @@ internal fun MainActivity.showVisualEffectPicker() {
             dialog.dismiss()
             showVisualCreative()
         })
+        addView(ThemeUi.button(this@showVisualEffectPicker, palette, t("visual.danmaku.title")) {
+            dialog.dismiss()
+            showCommentDanmakuSettings()
+        })
         addView(ThemeUi.text(this@showVisualEffectPicker, t("visual.group.spatial"), 12f, palette,
             bold = true, role = ThemeUi.ROLE_SUB).apply {
             setPadding(0, ThemeUi.dp(context, 4f), 0, ThemeUi.dp(context, 2f))
@@ -634,6 +638,88 @@ internal fun MainActivity.showVisualEffectPicker() {
         }
     }
     dialog.show()
+}
+
+internal fun MainActivity.showCommentDanmakuSettings() {
+    fun update(settings: j5i.spatial8d.ui.DanmakuSettings) {
+        visualizerView.setCreative(visualizerView.creative.copy(danmaku = settings))
+        refreshDanmaku()
+    }
+    val status = ThemeUi.text(this, commentDanmaku.statusText(), ThemeUi.TEXT_META, palette, role = ThemeUi.ROLE_SUB).apply {
+        accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+    }
+    val retry = ThemeUi.button(this, palette, t("source.comments.retry")) { commentDanmaku.retry() }
+    fun renderStatus() {
+        status.text = commentDanmaku.statusText()
+        retry.visibility = if (visualizerView.creative.danmaku.enabled) View.VISIBLE else View.GONE
+        retry.isEnabled = !commentDanmaku.loading
+    }
+    val sheet = ThemeUi.showSheet(this, palette, t("visual.danmaku.title")) {
+        addView(ThemeUi.row(this@showCommentDanmakuSettings).apply {
+            addView(ThemeUi.text(context, t("visual.danmaku.show"), ThemeUi.TEXT_BODY, palette),
+                LinearLayout.LayoutParams(0, -2, 1f))
+            addView(SwitchCompat(context).apply {
+                isChecked = visualizerView.creative.danmaku.enabled
+                ThemeUi.applySwitch(this, palette)
+                contentDescription = t("visual.danmaku.show")
+                setOnCheckedChangeListener { _, checked -> update(visualizerView.creative.danmaku.copy(enabled = checked)) }
+            })
+        })
+        val sources = listOf("platform.netease", "platform.qq")
+        lyricChoiceRow(this, "visual.danmaku.source", sources.mapIndexed { index, source ->
+            t("cover.source.${source.substringAfter('.')}") to index
+        }, sources.indexOf(visualizerView.creative.danmaku.preferredSource)) { index ->
+            update(visualizerView.creative.danmaku.copy(preferredSource = sources[index]))
+        }
+        addView(ThemeUi.text(this@showCommentDanmakuSettings, t("visual.danmaku.fallback"), ThemeUi.TEXT_META,
+            palette, role = ThemeUi.ROLE_SUB))
+        lyricChoiceRow(this, "visual.danmaku.position", listOf("top", "center", "bottom").mapIndexed { index, position ->
+            t("visual.danmaku.$position") to index
+        }, visualizerView.creative.danmaku.position) { value ->
+            update(visualizerView.creative.danmaku.copy(position = value))
+        }
+        lyricStepperRow(this, t("visual.lyrics.font_size"), visualizerView.creative.danmaku.fontSize,
+            50, 200, 5, "%", 75) { value -> update(visualizerView.creative.danmaku.copy(fontSize = value)) }
+        lyricStepperRow(this, t("visual.danmaku.density"), visualizerView.creative.danmaku.density,
+            25, 200, 25, "%", 100) { value -> update(visualizerView.creative.danmaku.copy(density = value)) }
+        val minimum = ThemeUi.button(this@showCommentDanmakuSettings, palette, "")
+        val maximum = ThemeUi.button(this@showCommentDanmakuSettings, palette, "")
+        fun renderRows() {
+            val settings = visualizerView.creative.danmaku
+            minimum.text = t("visual.danmaku.min_rows").format(settings.minRows)
+            maximum.text = t("visual.danmaku.max_rows").format(settings.maxRows)
+        }
+        minimum.setOnClickListener {
+            val current = visualizerView.creative.danmaku
+            pickOption(t("visual.danmaku.rows"), (1..20).map(Int::toString), current.minRows - 1, twoColumns = true) { index ->
+                val settings = visualizerView.creative.danmaku
+                update(settings.copy(minRows = index + 1, maxRows = maxOf(settings.maxRows, index + 1)))
+                renderRows()
+            }
+        }
+        maximum.setOnClickListener {
+            val current = visualizerView.creative.danmaku
+            pickOption(t("visual.danmaku.rows"), (1..20).map(Int::toString), current.maxRows - 1, twoColumns = true) { index ->
+                val settings = visualizerView.creative.danmaku
+                update(settings.copy(maxRows = index + 1, minRows = minOf(settings.minRows, index + 1)))
+                renderRows()
+            }
+        }
+        renderRows()
+        addView(ThemeUi.row(this@showCommentDanmakuSettings).apply {
+            addView(minimum, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(maximum, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = ThemeUi.dp(context, 4f) })
+        })
+        addView(ThemeUi.text(this@showCommentDanmakuSettings, t("visual.danmaku.motion"), ThemeUi.TEXT_META,
+            palette, role = ThemeUi.ROLE_SUB))
+        addView(status)
+        addView(retry)
+    }
+    commentDanmaku.onChanged = ::renderStatus
+    sheet.setOnDismissListener { commentDanmaku.onChanged = null }
+    sheet.show()
+    refreshDanmaku()
+    renderStatus()
 }
 
 private fun MainActivity.lyricChoiceRow(host: LinearLayout, labelKey: String,

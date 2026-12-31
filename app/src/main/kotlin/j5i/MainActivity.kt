@@ -216,6 +216,7 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
         }
     }
     internal var popupVisualizer: j5i.spatial8d.ui.VisualizerView? = null
+    internal val commentDanmaku by lazy { CommentDanmakuController(this) }
     internal lateinit var transportRow: LinearLayout
     internal lateinit var playerBar: LinearLayout
     internal lateinit var exportButton: ImageButton
@@ -275,6 +276,7 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
     internal var staffAutoSince = 0L
     internal var providerRequest = 0
     internal var onlinePlayingUri: String? = null
+    internal var onlineCommentReference: MusicItem? = null
     internal var onlinePlayingId: String? = null
     internal var onlineSelectedId: String? = null
     internal var onlinePlayingProvider = 0
@@ -704,6 +706,8 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
     }
 
     override fun onDestroy() {
+        commentDanmaku.cancel()
+        commentDanmaku.onChanged = null
         rhythmFlashEnabled = false
         main.removeCallbacks(rhythmFlashOff)
         setDeviceTorch(false)
@@ -935,6 +939,7 @@ class MainActivity : AppCompatActivity(), PlaylistHost, PlaylistMetadataHost, Pl
         // 视频允许在后台继续播放：仅切页或退到后台不主动暂停，只有用户改播音频时才停止视频。
         // 取消而不是只 return，避免后台保留无意义的 UI 任务。
         pageActive = false
+        if (isViewReady(this::visualizerView)) commentDanmaku.pause()
         main.removeCallbacks(rhythmFlashOff)
         setDeviceTorch(false)
         playerPage?.stopImageMotion()

@@ -25,7 +25,8 @@ import j5i.spatial8d.ui.ThemeUi
  * 首页底部迷你播放条：浮动卡片。
  */
 internal fun MainActivity.buildMiniPlayerBar(): LinearLayout {
-    val controlSize = ThemeUi.dp(this, minOf(44f, (resources.configuration.screenWidthDp - 36f) / 7f))
+    val controlCount = if (preferences.getInt("miniPlayerLayout", 0) == 1) 8f else 7f
+    val controlSize = ThemeUi.dp(this, minOf(44f, (resources.configuration.screenWidthDp - 36f) / controlCount))
     val rowHeight = ThemeUi.controlHeight(this, 48f)
     val lineHeight = rowHeight / 2
     val coverSize = ThemeUi.dp(this, 44f)
@@ -82,6 +83,7 @@ internal fun MainActivity.buildMiniPlayerBar(): LinearLayout {
         layoutParams = LinearLayout.LayoutParams(0, rowHeight, 1f)
     }
     val titleRow = ThemeUi.row(this).apply {
+        tag = "miniTitleRow"
         gravity = Gravity.CENTER_VERTICAL
         layoutParams = LinearLayout.LayoutParams(-1, lineHeight)
     }
@@ -265,6 +267,16 @@ internal fun MainActivity.buildMiniPlayerBar(): LinearLayout {
     }
     val listAction = actionColumn(listIcon, t("player.song_list"))
 
+    val commentIcon = ImageButton(this).apply {
+        setImageResource(R.drawable.ic_comment)
+        scaleType = ImageView.ScaleType.CENTER_INSIDE
+        imageTintList = ColorStateList.valueOf(palette.controlText)
+        background = null
+        tag = "homeNeutralIcon"
+        setOnClickListener { showCurrentTrackComments() }
+    }
+    val commentAction = actionColumn(commentIcon, t("source.comments")).apply { tag = "miniCommentAction" }
+
     miniLoopButton = ImageButton(this).apply {
         setImageResource(R.drawable.ic_mini_loop)
         scaleType = ImageView.ScaleType.CENTER_INSIDE
@@ -285,6 +297,7 @@ internal fun MainActivity.buildMiniPlayerBar(): LinearLayout {
     loopAction.tag = "loopAction"
     actions.addView(loopAction)
     actions.addView(favoriteAction)
+    actions.addView(commentAction)
     actions.addView(listAction)
     actions.addView(moreAction)
     bar.addView(top)
@@ -364,20 +377,27 @@ internal fun MainActivity.updateMiniPlayerLayout() {
     val timeline = playerBar.findViewWithTag<FrameLayout>("miniTimeline")
     val actions = playerBar.findViewWithTag<LinearLayout>("miniActions")
     val more = playerBar.findViewWithTag<LinearLayout>("miniMoreAction")
-    listOf(header, timeline, actions, more, transportRow).forEach {
+    val comments = playerBar.findViewWithTag<LinearLayout>("miniCommentAction")
+    listOf(header, timeline, actions, more, comments, transportRow).forEach {
         (it.parent as? android.view.ViewGroup)?.removeView(it)
     }
     playerBar.removeAllViews()
     playerBar.addView(header)
     actions.background = null
-    val controlSize = ThemeUi.dp(this, minOf(44f, (resources.configuration.screenWidthDp - 36f) / 7f))
+    val controlSize = ThemeUi.dp(this, minOf(44f, (resources.configuration.screenWidthDp - 36f) / if (focus) 8f else 7f))
     val actionHeight = if (focus) minOf(controlSize, ThemeUi.dp(this, 40f)) else controlSize
+    val commentIcon = comments.getChildAt(0)
+    val commentPadding = ThemeUi.dp(this, if (focus) 9f else 3f)
+    commentIcon.setPadding(commentPadding, commentPadding, commentPadding, commentPadding)
+    val commentHeight = if (focus) actionHeight else header.layoutParams.height / 2
+    commentIcon.layoutParams.height = commentHeight
     for (index in 0 until actions.childCount) {
         val column = actions.getChildAt(index) as? LinearLayout ?: continue
         val icon = column.getChildAt(0) as? ImageButton ?: continue
         icon.layoutParams.height = actionHeight
     }
     if (focus) {
+        actions.addView(comments, 2, LinearLayout.LayoutParams(0, -2, 1f))
         header.addView(more, LinearLayout.LayoutParams(controlSize, -2))
         val playback = ThemeUi.row(this).apply { gravity = Gravity.CENTER_VERTICAL }
         playback.addView(timeline, LinearLayout.LayoutParams(0, ThemeUi.dp(this, 32f), 1f))
@@ -386,6 +406,8 @@ internal fun MainActivity.updateMiniPlayerLayout() {
         playerBar.addView(playback)
         playerBar.addView(actions)
     } else {
+        header.findViewWithTag<LinearLayout>("miniTitleRow").addView(comments,
+            LinearLayout.LayoutParams(ThemeUi.dp(this, 30f), commentHeight).apply { marginStart = ThemeUi.dp(this@updateMiniPlayerLayout, 4f) })
         playerBar.addView(timeline, LinearLayout.LayoutParams(-1, ThemeUi.dp(this, 28f)))
         playButton.layoutParams = LinearLayout.LayoutParams(0, controlSize, 1f)
         actions.addView(transportRow, 2, LinearLayout.LayoutParams(0, -2, 3f))

@@ -553,6 +553,7 @@ internal fun MainActivity.refreshPlayback() {
             visualizerView.setVisualTrack(currentItem?.uri?.toString())
             visualizerView.setSandPlayback((player?.duration?.times(1000))?.toLong() ?: 0L, isLive)
             visualizerView.setPosition(lyricPositionMs)
+            refreshDanmaku()
         }
         popupVisualizer?.setPosition(lyricPositionMs)
         maybeAutoRecognizeStaff(lyricPositionMs)
@@ -702,6 +703,13 @@ internal fun MainActivity.refreshPlayback() {
         }
         playerBar.findViewWithTag<ImageButton>("miniQueue")?.contentDescription =
             t(if (isLive || isRadioReplay) "source.radio.schedule" else "player.song_list")
+        playerBar.findViewWithTag<LinearLayout>("miniCommentAction")?.let { action ->
+            action.visibility = if (isLive) View.GONE else View.VISIBLE
+            val enabled = currentItem != null && !isLive
+            action.isEnabled = enabled
+            action.getChildAt(0).isEnabled = enabled
+            action.alpha = if (enabled) 1f else .4f
+        }
         playerPage?.refresh()
         homeQueuePanel?.refresh()
         refreshHomeVisualLabel()
